@@ -98,16 +98,42 @@ export function parseDestination(raw: unknown): StoredDestination | null {
   };
 }
 
+/** Refused before it is sent: there is no connection to send it over. */
+const OFFLINE: ResourceError = { kind: "NETWORK", detail: "offline" };
+
 export function createDestinationStore(db: Database): DestinationStore {
+  // RTDB queues a write made while disconnected and sends it whenever the
+  // socket comes back. For a position that is the point; for this it is a
+  // defect: a Navigate tap made with no signal would land minutes later,
+  // from a page nobody is looking at, over whatever the session had agreed
+  // in the meantime. So a write is refused while the socket is known to be
+  // down, and the tap is simply not a stored one.
+  //
+  // Subscribed from the first `watch`, not here: `.info/connected` opens
+  // nothing, but this store is built at the composition root, and the rest
+  // of the app keeps listeners out of construction (see `presence-rtdb.ts`).
+  let watching = false;
+  let connected: boolean | null = null;
+  const watchConnection = () => {
+    if (watching) return;
+    watching = true;
+    onValue(ref(db, ".info/connected"), (snapshot) => {
+      connected = snapshot.val() === true;
+    });
+  };
+
   return {
-    watch: (code, onChange, onError) =>
-      onValue(
+    watch: (code, onChange, onError) => {
+      watchConnection();
+      return onValue(
         ref(db, destinationPath(code)),
         (snapshot) => onChange(parseDestination(snapshot.val())),
         onError,
-      ),
+      );
+    },
 
     write: async (code, slot, point) => {
+      if (connected === false) return err(OFFLINE);
       try {
         // The server stamps the time, as it does every other timestamp here:
         // the rules require `ts` to equal their `now`.
@@ -124,6 +150,7 @@ export function createDestinationStore(db: Database): DestinationStore {
     },
 
     clear: async (code) => {
+      if (connected === false) return err(OFFLINE);
       try {
         await remove(ref(db, destinationPath(code)));
         return ok(undefined);

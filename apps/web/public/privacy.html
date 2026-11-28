@@ -101,8 +101,9 @@
         <li>
           When someone in a session taps a navigation button, the
           <strong>meeting point</strong> on their screen is stored with the session,
-          so it stays put after people set off. It is a place between you, not
-          anyone's position, and anyone in the session can clear it.
+          so it stays put after people set off. It is worked out from where the
+          people sharing were at that moment, and it can be cleared while more than
+          one person is sharing.
         </li>
         <li>
           A small <strong>session record</strong> &mdash; the code, when it was created,
@@ -152,8 +153,10 @@
         &mdash; with the time and which of the five places in the session the person
         who tapped holds. Everyone in the session is then shown that point and routed
         to it. Without it the meeting point would vanish as people set off, because
-        their positions are deleted when they leave the page. It is one point between
-        the people in the session; nobody's own position is stored with it.
+        their positions are deleted when they leave the page. Nobody's position is
+        stored as such, but the point is worked out from them: for two people it is
+        halfway between them, so someone who knows where one of them was can work out
+        where the other was, and for people standing together it is where they stood.
       </p>
 
       <h2>Who can see it</h2>
@@ -201,8 +204,9 @@
         </li>
         <li>
           <strong>The stored meeting point</strong> is kept until someone in the
-          session taps Recalculate, which deletes it, or another navigation tap
-          replaces it. Otherwise it stays with the session record, below.
+          session taps Recalculate, which deletes it. Recalculate is offered while at
+          least one other person is sharing, and for 24 hours after the session was
+          created. Otherwise the point stays with the session record, below.
         </li>
         <li>
           <strong>The session record</strong> holds the session code, when the session

@@ -102,7 +102,11 @@ snapshot says which one is on screen:
 `lib/destination-rtdb.ts`), because setting off is what stops people
 reporting. It is the session's, not a participant's, so no disconnect removes
 it; a reload into an empty session still finds it. While one is stored the
-matrix is not asked. Recalculate clears it. The write is a user's tap, not a
+matrix is not asked, and neither is Places: a venue pick is per device, and
+one made over a stored point routed that phone somewhere the others were not
+going. Recalculate clears it. A write or clear is refused while
+`.info/connected` is false — RTDB would otherwise queue it and send it when
+the socket returned, over whatever the session had agreed in the meantime. The write is a user's tap, not a
 derivation, so it is not a `ResourcePolicy` — like `presence.remove`, it lives
 in the session adapter and returns a `Result`. A refused listener or write
 leaves the session as it was before the field existed and reports to Sentry.
@@ -119,8 +123,21 @@ that joined later would not have them.
 **Away.** `useLiveSession` remembers who it has seen publish (slot and name,
 never position) and reports those missing from the snapshot as `away`. They
 keep a row in the card and a greyed pill. Slot claims are not used for this:
-they are never released, so a tab reloaded under a new anonymous id would
-stand there as a second person, away for good.
+they are never released, so every tab that ever reloaded under a new
+anonymous id would stand there as another person, away for good, on every
+device. Remembering sightings narrows that and does not close it: a device
+that saw such a tab publish at its old slot lists the old slot as away, and
+the same person as present at the new one, until it reloads. Nothing in a
+record says two uids are one person.
+
+**What a held or stored point costs.** Alone used to mean no meeting point,
+so no input to `routes` or `venues` and no request. Now the input persists,
+and both policies refreshed on age: a tab left open after everyone had gone
+paid for a Directions request a minute and a Places search every five, for
+as long as it stayed open (measured in review: 52 and 12 in an hour, against
+none). Neither refreshes on age while fewer than two people are counted;
+moving still does. A peer who drops and returns costs three Directions
+requests where it cost none — one for own route alone, two on the return.
 
 The card renders whenever there is a meeting point and an own position, not
 only while `phase` is connected.

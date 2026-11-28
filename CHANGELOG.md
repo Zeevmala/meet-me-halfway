@@ -23,6 +23,11 @@ All notable changes to this project will be documented in this file.
     moment someone reports again
   - *People who left keep their row.* The card and the badge list them as
     away — name and colour, no position: where they were is not kept
+  - *What it does not cost.* A device on its own keeps its route until it
+    moves; routes and venues refresh on age only while two people are
+    counted, so a tab left open alone asks for nothing. While a destination
+    is stored no venue is searched for or pickable, and a Navigate tap made
+    with the socket down is dropped rather than queued to land later
 - **A name people will actually set.** Everyone was named after their device
   ("Android", "iPhone") unless they found that the "You" pill was editable.
   With no name chosen the pill now reads "Add your name"; other people's

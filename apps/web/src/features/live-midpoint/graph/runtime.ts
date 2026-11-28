@@ -409,6 +409,17 @@ export function createRuntime(
             // their way stop reporting — and the matrix is not asked about a
             // question already settled.
             meeting.request(null);
+            // The creator's record goes on carrying the last balanced point,
+            // unasked. Dropped while a destination stood, it was missing at
+            // the moment of Recalculate: joiners went to the centroid, then
+            // to the point a presence write later, fetching routes twice.
+            if (
+              slots.ownSlot === CREATOR_SLOT &&
+              ports.meetingEnabled &&
+              sources.ownPosition !== null
+            ) {
+              published = meeting.getState().value?.point ?? null;
+            }
           } else if (centroid === null) {
             meeting.request(null);
           } else if (slots.ownSlot === CREATOR_SLOT) {
@@ -477,8 +488,14 @@ export function createRuntime(
           break;
         }
         case "venues": {
-          if (ports.placesEnabled && midpoint !== null) {
-            venues.request({ center: midpoint });
+          // No venues while a destination is stored. Where the session is
+          // going is settled, and a pick is per device: left available, one
+          // phone routed to a café while the others drove to the stored
+          // point, and its next Navigate tap moved the destination under
+          // people already on their way. Recalculate brings the list back.
+          const center = sources.storedDestination === null ? midpoint : null;
+          if (ports.placesEnabled && center !== null) {
+            venues.request({ center, alone: slots.counted.length < 2 });
           } else {
             venues.request(null);
           }
@@ -486,17 +503,17 @@ export function createRuntime(
           // Re-rank per tick against the live midpoint: scores are relative
           // to the max distance within the returned set, so a ranking
           // computed for an older centre would be subtly wrong.
-          if (raw === null || midpoint === null) {
+          if (raw === null || center === null) {
             ranked = EMPTY_VENUES;
             rankedFromRaw = null;
             rankedAtCenter = null;
           } else if (
             raw !== rankedFromRaw ||
-            !sameLatLng(midpoint, rankedAtCenter)
+            !sameLatLng(center, rankedAtCenter)
           ) {
-            ranked = rankVenues(raw, midpoint, TOP_VENUES);
+            ranked = rankVenues(raw, center, TOP_VENUES);
             rankedFromRaw = raw;
-            rankedAtCenter = midpoint;
+            rankedAtCenter = center;
           }
           break;
         }

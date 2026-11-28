@@ -141,6 +141,10 @@ jobs:
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
           VITE_RECAPTCHA_SITE_KEY: ${{ secrets.VITE_RECAPTCHA_SITE_KEY }}
           VITE_GOOGLE_PLACES_API_KEY: ${{ secrets.VITE_GOOGLE_PLACES_API_KEY }}
+          # A repository variable, not a secret, and normally unset: the
+          # stored destination is on unless this is `false`. Named here so
+          # setting the variable and re-running is all switching it off takes.
+          VITE_STORED_DESTINATION: ${{ vars.VITE_STORED_DESTINATION }}
           VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
       - uses: actions/upload-artifact@v7
         with:

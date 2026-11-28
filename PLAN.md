@@ -40,7 +40,9 @@
       every device routes to it (`VITE_STORED_DESTINATION`, on by default)
 - [ ] The picked venue before anyone sets off is still per device: it is
       shared only by the Navigate tap that stores it, and the others see the
-      point without the venue's name (the rules admit no name field)
+      point without the venue's name (the rules admit no name field). Once a
+      destination is stored there is no venue list to pick from until
+      Recalculate
 - [ ] WhatsApp bot for session creation and invites
 - [ ] Transit/cycling travel profiles
 - [ ] Session history and favorite venues

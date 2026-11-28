@@ -14,6 +14,8 @@ const mockUnsubscribe = vi.fn();
 let emit: (value: unknown) => void = () => {};
 let cancel: (error: Error) => void = () => {};
 let watchedPath: string | undefined;
+/** Plays `.info/connected` to the store. */
+let emitConnected: (connected: boolean) => void = () => {};
 
 vi.mock("firebase/database", () => ({
   ref: (_db: unknown, path?: string) => ({ path }),
@@ -24,6 +26,10 @@ vi.mock("firebase/database", () => ({
     onSnapshot: (snapshot: { val: () => unknown }) => void,
     onError: (error: Error) => void,
   ) => {
+    if (r.path === ".info/connected") {
+      emitConnected = (connected) => onSnapshot({ val: () => connected });
+      return () => {};
+    }
     watchedPath = r.path;
     emit = (value) => onSnapshot({ val: () => value });
     cancel = onError;
@@ -147,6 +153,49 @@ describe("createDestinationStore", () => {
     const result = await store.clear("ABC234");
 
     expect(result.ok).toBe(false);
+  });
+
+  // RTDB queues a write made while disconnected and sends it when the socket
+  // returns. A Navigate tap with no signal would then land minutes later,
+  // from a page in the background, over whatever the session agreed since.
+  describe("while the socket is down", () => {
+    function offlineStore() {
+      const store = createDestinationStore(db);
+      store.watch("ABC234", vi.fn(), vi.fn());
+      emitConnected(false);
+      return store;
+    }
+
+    it("refuses a write instead of queueing it", async () => {
+      const store = offlineStore();
+
+      const result = await store.write("ABC234", 0, POINT);
+
+      expect(result).toEqual({
+        ok: false,
+        error: { kind: "NETWORK", detail: "offline" },
+      });
+      expect(mockSet).not.toHaveBeenCalled();
+    });
+
+    it("refuses a clear instead of queueing it", async () => {
+      const store = offlineStore();
+
+      const result = await store.clear("ABC234");
+
+      expect(result.ok).toBe(false);
+      expect(mockRemove).not.toHaveBeenCalled();
+    });
+
+    it("writes again once it is back", async () => {
+      const store = offlineStore();
+      emitConnected(true);
+
+      const result = await store.write("ABC234", 0, POINT);
+
+      expect(result.ok).toBe(true);
+      expect(mockSet).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("follows the record: stored, replaced, cleared", () => {

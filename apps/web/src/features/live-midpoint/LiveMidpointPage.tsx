@@ -300,8 +300,9 @@ function LiveMidpointInner({ uid }: { uid: string }) {
   // The first Navigate tap writes down the destination this device shows, so
   // it stands once the people it was worked out from stop reporting — which
   // tapping Navigate is itself the cause of. From then on every device shows
-  // and routes to the stored point, so a later tap writes only if this device
-  // shows something else: a venue picked here.
+  // and routes to the stored point — a venue picked here before the tap
+  // becomes that point, and no venue can be picked over it afterwards — so a
+  // later tap finds nothing to write.
   //
   // Read through a ref: the card is memoised, and a handler rebuilt on every
   // GPS fix would re-render it for nothing.
@@ -325,6 +326,15 @@ function LiveMidpointInner({ uid }: { uid: string }) {
       return;
     store(shown);
   }, []);
+
+  // Back to a meeting point worked out from where people are. A venue picked
+  // before the destination was stored goes with it: it would otherwise come
+  // back as this device's destination alone, the moment the list returned.
+  const { clearDestination } = session;
+  const handleRecalculate = useCallback(() => {
+    runtime.setSources({ selectedVenueId: null });
+    clearDestination();
+  }, [runtime, clearDestination]);
 
   // ── Initialize: stream GPS, and create or join the session ──
   // Both effects are plain start/stop pairs with no run-once guard. They used
@@ -547,7 +557,9 @@ function LiveMidpointInner({ uid }: { uid: string }) {
         {session.code &&
           (graph.midpoint && ownPosition ? (
             <>
-              {placesEnabled && (
+              {/* Not while a destination is stored: there is nothing to pick
+                  over it, and an empty "Nearby venues" would say otherwise. */}
+              {placesEnabled && graph.meetingBasis !== "stored" && (
                 <Suspense fallback={null}>
                   <VenueListCard
                     venues={graph.venues}
@@ -572,7 +584,7 @@ function LiveMidpointInner({ uid }: { uid: string }) {
                 onNavigate={handleNavigate}
                 onRecalculate={
                   graph.meetingBasis === "stored" && isConnected
-                    ? session.clearDestination
+                    ? handleRecalculate
                     : null
                 }
               />

@@ -828,6 +828,36 @@ describe("LiveMidpointPage — a session that survives people leaving the app", 
     });
   });
 
+  // A pick is per device; over a stored destination it would route this
+  // phone somewhere the others are not going.
+  it("offers no venue list over a stored destination", async () => {
+    const withPlaces = {
+      ...testServices,
+      graphPorts: { ...testPorts, placesEnabled: true },
+    };
+    mockSession.mockReturnValue({ ...defaultSession(), participants: [PEER] });
+    const { rerender } = render(
+      <ServicesProvider services={withPlaces}>
+        <LiveMidpointPage />
+      </ServicesProvider>,
+    );
+    expect(await screen.findByTestId("venue-list-card")).toBeTruthy();
+
+    mockSession.mockReturnValue({
+      ...defaultSession(),
+      participants: [PEER],
+      destination: { point: STORED, by: 1 },
+    });
+    rerender(
+      <ServicesProvider services={withPlaces}>
+        <LiveMidpointPage />
+      </ServicesProvider>,
+    );
+
+    expect(screen.queryByTestId("venue-list-card")).toBeNull();
+    expect(screen.getByTestId("midpoint-card")).toBeTruthy();
+  });
+
   describe("Recalculate", () => {
     it("is offered for a stored destination while someone else is here", () => {
       const session = {
@@ -838,7 +868,9 @@ describe("LiveMidpointPage — a session that survives people leaving the app", 
       mockSession.mockReturnValue(session);
       renderPage();
 
-      expect(lastCard().onRecalculate).toBe(session.clearDestination);
+      act(() => lastCard().onRecalculate?.());
+
+      expect(session.clearDestination).toHaveBeenCalledTimes(1);
     });
 
     it("is not offered alone: there is nobody to recalculate from", () => {

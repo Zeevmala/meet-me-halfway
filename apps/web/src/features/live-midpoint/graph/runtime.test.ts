@@ -1153,6 +1153,48 @@ describe("createRuntime — a meeting point that holds", () => {
     r.dispose();
   });
 
+  // A pick is per device. Made over a stored point it routed one phone to a
+  // café while the others drove to the point, and that phone's next Navigate
+  // tap moved the destination under people already on their way.
+  it("lets no venue stand over a stored destination", async () => {
+    const h = createHarness();
+    const r = createRuntime(h.ports);
+    r.setSources(session([peer(0, JERUSALEM, h.now())]));
+    await h.advance(15_000);
+    r.setSources({ selectedVenueId: "v1" });
+    expect(r.getSnapshot().destination).toEqual(PLACES[0]?.location);
+    const searches = vi.mocked(h.ports.searchVenues).mock.calls.length;
+
+    r.setSources({ storedDestination: STORED });
+
+    const pinned = r.getSnapshot();
+    expect(pinned.destination).toEqual(STORED);
+    expect(pinned.selectedVenue).toBeNull();
+    expect(pinned.venues).toEqual([]);
+
+    // And Places is not asked about a point nobody can pick around.
+    await h.advance(10 * 60_000);
+    expect(h.ports.searchVenues).toHaveBeenCalledTimes(searches);
+    r.dispose();
+  });
+
+  it("offers venues again once the stored destination is cleared", async () => {
+    const h = createHarness();
+    const r = createRuntime(h.ports);
+    r.setSources({
+      ...session([peer(0, JERUSALEM, h.now())]),
+      storedDestination: STORED,
+    });
+    await h.advance(15_000);
+    expect(r.getSnapshot().venues).toEqual([]);
+
+    r.setSources({ storedDestination: null });
+    await h.advance(15_000);
+
+    expect(r.getSnapshot().venues.length).toBeGreaterThan(0);
+    r.dispose();
+  });
+
   // The matrix is billed per person x candidate, and its answer would be
   // overridden anyway.
   it("asks no matrix while a destination is stored", async () => {
@@ -1168,10 +1210,69 @@ describe("createRuntime — a meeting point that holds", () => {
     await h.advance(30_000);
 
     expect(h.ports.fetchMatrix).not.toHaveBeenCalled();
-    // And the creator's record carries no balanced point beside it.
-    const writes = vi.mocked(h.ports.writePresence).mock.calls;
-    expect(writes.length).toBeGreaterThan(0);
-    for (const write of writes) expect(write[2].meet ?? null).toBeNull();
+    r.dispose();
+  });
+
+  // Alone used to mean no meeting point, so no input and no request. With
+  // the point held, a tab left open after everyone had gone would have paid
+  // for a Directions request a minute and a Places search every five,
+  // for as long as it stayed open.
+  it("stops refreshing on age once it is alone, held or stored", async () => {
+    for (const storedDestination of [null, STORED]) {
+      const h = createHarness({ placesEnabled: true });
+      const r = createRuntime(h.ports);
+      r.setSources({
+        ...session([peer(0, JERUSALEM, h.now())]),
+        storedDestination,
+      });
+      await h.advance(20_000);
+      r.setSources({ participants: [] });
+      // Settle: own route for the new occupancy, and nothing in flight.
+      await h.advance(30_000);
+      const routes = vi.mocked(h.ports.fetchRoute).mock.calls.length;
+      const searches = vi.mocked(h.ports.searchVenues).mock.calls.length;
+
+      await h.advance(60 * 60_000);
+
+      expect(r.getSnapshot().midpoint).not.toBeNull();
+      expect(h.ports.fetchRoute).toHaveBeenCalledTimes(routes);
+      expect(h.ports.searchVenues).toHaveBeenCalledTimes(searches);
+      r.dispose();
+    }
+  });
+
+  it("still refreshes routes on age while two people are in the session", async () => {
+    const h = createHarness({ placesEnabled: false });
+    const r = createRuntime(h.ports);
+    r.setSources(session([peer(0, JERUSALEM, h.now())]));
+    await h.advance(30_000);
+    const before = vi.mocked(h.ports.fetchRoute).mock.calls.length;
+
+    for (let t = 0; t < 5 * 60_000; t += 10_000) {
+      await h.advance(10_000);
+      r.setSources({ participants: [peer(0, JERUSALEM, h.now())] });
+    }
+
+    expect(vi.mocked(h.ports.fetchRoute).mock.calls.length).toBeGreaterThan(
+      before + 4,
+    );
+    r.dispose();
+  });
+
+  it("moves when alone and the device itself moves", async () => {
+    const h = createHarness({ placesEnabled: false });
+    const r = createRuntime(h.ports);
+    r.setSources(session([peer(0, JERUSALEM, h.now())]));
+    await h.advance(20_000);
+    r.setSources({ participants: [] });
+    await h.advance(30_000);
+    const before = vi.mocked(h.ports.fetchRoute).mock.calls.length;
+
+    // A kilometre or so north: still alone, but the route is a different one.
+    r.setSources({ ownPosition: { lat: 32.09, lng: 34.78 } });
+    await h.advance(10_000);
+
+    expect(h.ports.fetchRoute).toHaveBeenCalledTimes(before + 1);
     r.dispose();
   });
 });

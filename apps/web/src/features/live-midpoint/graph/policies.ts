@@ -57,6 +57,11 @@ function cellKey(point: LatLng, cellMeters: number): string {
 
 export interface VenueInput {
   readonly center: LatLng;
+  /**
+   * Nobody else is counted: the centre is a meeting point being held, not one
+   * that is moving. Such a search is not repeated on age — see `admits`.
+   */
+  readonly alone?: boolean;
 }
 
 /**
@@ -86,9 +91,13 @@ export function createVenuePolicy(
       maxOpenMs: 60_000,
       multiplier: 2,
     },
+    // No refresh on age for a device on its own. Alone used to mean no
+    // meeting point and so no input at all; now the last point is held, and
+    // a tab left open after everyone had gone would have paid for a search
+    // every five minutes for as long as it stayed open.
     admits: (previous, next, previousAtMs, nowMs) =>
       haversineDistance(previous.center, next.center) >= VENUE_ADMIT_M ||
-      nowMs - previousAtMs >= VENUE_TTL_MS,
+      (next.alone !== true && nowMs - previousAtMs >= VENUE_TTL_MS),
     identity: (input) => `v:${cellKey(input.center, VENUE_ADMIT_M)}`,
     run: (input, signal) =>
       ports.searchVenues(input.center, SEARCH_RADIUS_M, signal),
@@ -216,6 +225,12 @@ export interface RouteInput {
 
 export function occupancyKey(slots: readonly (LatLng | null)[]): string {
   return slots.map((slot) => (slot === null ? "-" : "x")).join("");
+}
+
+function occupiedCount(slots: readonly (LatLng | null)[]): number {
+  let count = 0;
+  for (const slot of slots) if (slot !== null) count++;
+  return count;
 }
 
 function anySlotMoved(
@@ -403,7 +418,13 @@ export function createRoutePolicy(
       occupancyKey(previous.slots) !== occupancyKey(next.slots) ||
       haversineDistance(previous.dest, next.dest) >= ROUTE_ADMIT_M ||
       anySlotMoved(previous.slots, next.slots, ROUTE_ADMIT_M) ||
-      nowMs - previousAtMs >= ROUTE_TTL_MS,
+      // The refresh on age is for a session: traffic moves under people who
+      // are comparing arrival times. A device on its own — the others in
+      // their navigation apps, or gone — keeps its route to the held or
+      // stored point until it moves, or a tab left open would pay for a
+      // Directions request a minute, indefinitely. Alone used to mean no
+      // destination, and so no request at all.
+      (occupiedCount(next.slots) > 1 && nowMs - previousAtMs >= ROUTE_TTL_MS),
     identity: (input) =>
       `r:${input.profile}:${cellKey(input.dest, ROUTE_ADMIT_M)}:` +
       occupancyKey(input.slots),
