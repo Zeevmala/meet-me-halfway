@@ -70,12 +70,60 @@ alone (below).
 | `slots` | pure | sources, `liveness` | `SlotVector` | — |
 | `presence` | effectful | session + own position, and on the creator's device the `meeting` point | RTDB write | report failed |
 | `midpoint` | pure | `slots` | `LatLng \| null` | — |
-| `meeting` | effectful on the creator's device, a read of `participants/0` elsewhere | counted `slots`, `midpoint`, profile | `MeetingAnswer`: the point balanced by travel time, tagged with the people and profile it answers | fall back to `midpoint` |
+| `meeting` | a read of the stored destination when there is one; else effectful on the creator's device, a read of `participants/0` elsewhere | the stored destination (a source), counted `slots`, `midpoint`, profile | the meeting point and its `meetingBasis`: `stored`, `time`, `distance`, or `held` | fall back to `midpoint`, then to the last point shown |
 | `phase` | pure | status, `slots`, `liveness` | `SessionPhase` | — |
 | `venues` | effectful | `meeting` | raw `PlaceResult[]` | degrade to empty |
 | `destination` | pure | `meeting`, `venues`, selection | `LatLng \| null` | — |
 | `routes` | effectful | counted `slots`, `destination`, profile | `RouteSet`: slot-keyed routes, tagged with the destination and profile they answer | degrade to last-good |
 | `frame` | pure | all of the above | `GraphSnapshot` | — |
+
+### A meeting point that holds
+
+The meeting point used to be a function of the positions in the database and
+nothing else. Positions are deleted the moment their connection drops
+(`onDisconnect`, which the privacy policy promises), and a phone closes a
+page's socket seconds after the page leaves the screen. So the other person
+replying in WhatsApp, locking their phone or tapping Navigate — which opens
+another app — deleted the meeting point, the routes and the card on this
+device, and the page said "Waiting for others to join". It reads as a crash.
+
+`meeting` now resolves the point in this order, and `meetingBasis` in the
+snapshot says which one is on screen:
+
+| Basis | Source | Agreed between devices because |
+|---|---|---|
+| `stored` | `sessions/{code}/destination`, a graph source (`storedDestination`) | it is in the database |
+| `time` | the creator's matrix answer, published in `participants/0` | it is in the database |
+| `distance` | the centroid of everyone counted | it is a pure function of the database |
+| `held` | the last point this device showed | nobody else is present to disagree — see below |
+
+**Stored.** The first Navigate tap writes the destination that device shows
+(`LiveMidpointPage` → `useLiveSession.setDestination` →
+`lib/destination-rtdb.ts`), because setting off is what stops people
+reporting. It is the session's, not a participant's, so no disconnect removes
+it; a reload into an empty session still finds it. While one is stored the
+matrix is not asked. Recalculate clears it. The write is a user's tap, not a
+derivation, so it is not a `ResourcePolicy` — like `presence.remove`, it lives
+in the session adapter and returns a `Result`. A refused listener or write
+leaves the session as it was before the field existed and reports to Sentry.
+
+**Held.** With nothing stored and fewer than two people counted, the runtime
+keeps the last point it showed rather than dropping to `null`. That is local
+history, which a value every device must agree on may not be built from — and
+it is not such a value: it is read only by a device that is alone, and the
+moment a second person reports, both are back on the centroid of the same
+records. It is deliberately not fed by last-known positions of people who
+left: those would enter a centroid two present devices compute, and a device
+that joined later would not have them.
+
+**Away.** `useLiveSession` remembers who it has seen publish (slot and name,
+never position) and reports those missing from the snapshot as `away`. They
+keep a row in the card and a greyed pill. Slot claims are not used for this:
+they are never released, so a tab reloaded under a new anonymous id would
+stand there as a second person, away for good.
+
+The card renders whenever there is a meeting point and an own position, not
+only while `phase` is connected.
 
 ### The meeting point balanced by travel time — built, and switched off
 

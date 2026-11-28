@@ -53,11 +53,35 @@ vi.mock("../../../hooks/useFirebase", () => ({
   }),
 }));
 
-// ── Mock the injected services (the hook only reads the presence writer) ──
+// ── Mock the injected services: the presence writer and the destination
+// store, which is `null` when the feature is switched off ──
 const mockPresenceRemove = vi.fn();
+const mockDestinationWrite = vi.fn();
+const mockDestinationClear = vi.fn();
+const mockDestinationUnsub = vi.fn();
+let destinationChange: ((value: unknown) => void) | null = null;
+let destinationError: ((error: unknown) => void) | null = null;
+const mockDestinationWatch = vi.fn(
+  (
+    _code: string,
+    onChange: (value: unknown) => void,
+    onError: (error: unknown) => void,
+  ) => {
+    destinationChange = onChange;
+    destinationError = onError;
+    return mockDestinationUnsub;
+  },
+);
+const destinationStore = {
+  watch: mockDestinationWatch,
+  write: mockDestinationWrite,
+  clear: mockDestinationClear,
+};
+let mockDestinationStore: typeof destinationStore | null = destinationStore;
 vi.mock("../../../components/ServicesProvider", () => ({
   useServices: () => ({
     presence: { write: vi.fn(), remove: mockPresenceRemove },
+    destination: mockDestinationStore,
   }),
 }));
 
@@ -145,6 +169,11 @@ beforeEach(() => {
   mockRemove.mockResolvedValue(undefined);
   mockOnDisconnectRemove.mockResolvedValue(undefined);
   mockPresenceRemove.mockReset();
+  mockDestinationStore = destinationStore;
+  destinationChange = null;
+  destinationError = null;
+  mockDestinationWrite.mockResolvedValue({ ok: true, value: undefined });
+  mockDestinationClear.mockResolvedValue({ ok: true, value: undefined });
   mockAppCheck = null;
   mockAppCheckReady = Promise.resolve({ ok: true, reason: "token" });
 
@@ -1135,6 +1164,238 @@ describe("useLiveSession", () => {
         error: { code: "JOIN_FAILED", details: "aborted" },
       });
       expect(result.current.error).toBeNull();
+    });
+  });
+
+  /**
+   * The database deletes a position the moment its connection drops, so
+   * someone who switches apps simply stops being in the snapshot. That used
+   * to be all this hook knew, and the page read it as "nobody has joined".
+   */
+  describe("people who leave the app without leaving the session", () => {
+    const record = (uid: string, name?: string) => ({
+      uid,
+      lat: 31.76,
+      lng: 35.21,
+      accuracy: 15,
+      ts: 1000,
+      ...(name === undefined ? {} : { name }),
+    });
+
+    async function created() {
+      const hook = renderHook(() => useLiveSession(TEST_UID));
+      await act(async () => {
+        await hook.result.current.createSession(live());
+      });
+      return hook;
+    }
+
+    it("lists nobody as away before anyone has been seen", async () => {
+      const { result } = await created();
+
+      act(() => onValueCallback?.({ val: () => null }));
+
+      expect(result.current.away).toEqual([]);
+    });
+
+    it("keeps someone whose position was deleted, by slot and name only", async () => {
+      const { result } = await created();
+      act(() =>
+        onValueCallback?.({
+          val: () => ({
+            "0": record(TEST_UID),
+            "1": record(PARTNER_UID, "Dana"),
+          }),
+        }),
+      );
+      expect(result.current.away).toEqual([]);
+
+      act(() => onValueCallback?.({ val: () => ({ "0": record(TEST_UID) }) }));
+
+      expect(result.current.participants).toEqual([]);
+      // No position: where they were is not kept once the database drops it.
+      expect(result.current.away).toEqual([{ index: 1, name: "Dana" }]);
+    });
+
+    it("does the same when the whole node empties", async () => {
+      const { result } = await created();
+      act(() =>
+        onValueCallback?.({
+          val: () => ({ "2": record(PARTNER_UID, "Dana") }),
+        }),
+      );
+
+      act(() => onValueCallback?.({ val: () => null }));
+
+      expect(result.current.away).toEqual([{ index: 2, name: "Dana" }]);
+    });
+
+    it("stops listing them the moment they report again", async () => {
+      const { result } = await created();
+      const both = { "0": record(TEST_UID), "1": record(PARTNER_UID, "Dana") };
+      act(() => onValueCallback?.({ val: () => both }));
+      act(() => onValueCallback?.({ val: () => ({ "0": record(TEST_UID) }) }));
+      expect(result.current.away).toHaveLength(1);
+
+      act(() => onValueCallback?.({ val: () => both }));
+
+      expect(result.current.away).toEqual([]);
+      expect(result.current.participants).toHaveLength(1);
+    });
+
+    it("keeps the same array through heartbeats that change nothing", async () => {
+      const { result } = await created();
+      act(() =>
+        onValueCallback?.({
+          val: () => ({
+            "1": record(PARTNER_UID, "Dana"),
+            "2": record(PARTNER_UID_2, "Omer"),
+          }),
+        }),
+      );
+      const onlyOmer = () => ({ "2": { ...record(PARTNER_UID_2, "Omer") } });
+      act(() => onValueCallback?.({ val: onlyOmer }));
+      const before = result.current.away;
+
+      act(() => onValueCallback?.({ val: onlyOmer }));
+
+      expect(result.current.away).toBe(before);
+    });
+  });
+
+  describe("the stored destination", () => {
+    const POINT = { lat: 31.9, lng: 34.95 };
+
+    async function joined() {
+      mockSession({ created: Date.now(), creatorUid: PARTNER_UID }, {});
+      const hook = renderHook(() => useLiveSession(TEST_UID));
+      await act(async () => {
+        await hook.result.current.joinSession("ABC234", live());
+      });
+      return hook;
+    }
+
+    it("is followed only once the session is joined", async () => {
+      const { result } = renderHook(() => useLiveSession(TEST_UID));
+      expect(mockDestinationWatch).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await result.current.createSession(live());
+      });
+
+      expect(mockDestinationWatch).toHaveBeenCalledTimes(1);
+      expect(mockDestinationWatch.mock.calls[0]?.[0]).toBe("ABC234");
+      expect(result.current.canStoreDestination).toBe(true);
+    });
+
+    it("reports what the session stored, and its clearing", async () => {
+      const { result } = await joined();
+      expect(result.current.destination).toBeNull();
+
+      act(() => destinationChange?.({ point: POINT, by: 0 }));
+      expect(result.current.destination).toEqual({ point: POINT, by: 0 });
+
+      act(() => destinationChange?.(null));
+      expect(result.current.destination).toBeNull();
+    });
+
+    it("keeps the same object when the database repeats itself", async () => {
+      const { result } = await joined();
+      act(() => destinationChange?.({ point: POINT, by: 0 }));
+      const before = result.current.destination;
+
+      act(() => destinationChange?.({ point: { ...POINT }, by: 0 }));
+
+      expect(result.current.destination).toBe(before);
+    });
+
+    // The field is an addition to a session that works without it: a
+    // deployment whose rules are older than its client must not lose the
+    // session to a listener the rules turn away.
+    it("leaves the session standing when the listener is refused", async () => {
+      const { result } = await joined();
+      act(() => destinationChange?.({ point: POINT, by: 0 }));
+
+      act(() => destinationError?.(new Error("permission_denied")));
+
+      expect(result.current.destination).toBeNull();
+      expect(result.current.status).toBe("ready");
+      expect(result.current.error).toBeNull();
+    });
+
+    it("stores a point under the slot this device holds", async () => {
+      mockSession(
+        { created: Date.now(), creatorUid: PARTNER_UID },
+        { "0": PARTNER_UID, "1": PARTNER_UID_2 },
+      );
+      const { result } = renderHook(() => useLiveSession(TEST_UID));
+      await act(async () => {
+        await result.current.joinSession("ABC234", live());
+      });
+      expect(result.current.ownIndex).toBe(2);
+
+      act(() => result.current.setDestination(POINT));
+
+      expect(mockDestinationWrite).toHaveBeenCalledWith("ABC234", 2, POINT);
+    });
+
+    it("clears it for the session", async () => {
+      const { result } = await joined();
+
+      act(() => result.current.clearDestination());
+
+      expect(mockDestinationClear).toHaveBeenCalledWith("ABC234");
+    });
+
+    it("carries on when the database refuses the write", async () => {
+      mockDestinationWrite.mockResolvedValue({
+        ok: false,
+        error: { kind: "DENIED", detail: "permission_denied" },
+      });
+      const { result } = await joined();
+
+      await act(async () => {
+        result.current.setDestination(POINT);
+        await Promise.resolve();
+      });
+
+      expect(result.current.status).toBe("ready");
+      expect(result.current.error).toBeNull();
+    });
+
+    it("writes nothing before there is a session", () => {
+      const { result } = renderHook(() => useLiveSession(TEST_UID));
+
+      act(() => {
+        result.current.setDestination(POINT);
+        result.current.clearDestination();
+      });
+
+      expect(mockDestinationWrite).not.toHaveBeenCalled();
+      expect(mockDestinationClear).not.toHaveBeenCalled();
+    });
+
+    it("stops following on cleanup", async () => {
+      const { result } = await joined();
+
+      act(() => result.current.cleanup());
+
+      expect(mockDestinationUnsub).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads and writes nothing when the feature is off", async () => {
+      mockDestinationStore = null;
+      const { result } = await joined();
+
+      act(() => {
+        result.current.setDestination(POINT);
+        result.current.clearDestination();
+      });
+
+      expect(result.current.canStoreDestination).toBe(false);
+      expect(mockDestinationWatch).not.toHaveBeenCalled();
+      expect(mockDestinationWrite).not.toHaveBeenCalled();
+      expect(mockDestinationClear).not.toHaveBeenCalled();
     });
   });
 });

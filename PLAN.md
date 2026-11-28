@@ -34,9 +34,13 @@
       until they reload — leave a full release between the two steps
 - [ ] Rank venues by the same matrix (fairness of the trip to each venue,
       not straight-line distance from the meeting point)
-- [ ] One destination for the whole session: the picked venue is per device
-      today, so two people can navigate to different places. The same move
-      fixes it — the creator's record carries the pick
+- [x] One destination for the whole session once somebody sets off: the
+      first Navigate tap stores the point that device shows —
+      a venue picked there included — in `sessions/{code}/destination`, and
+      every device routes to it (`VITE_STORED_DESTINATION`, on by default)
+- [ ] The picked venue before anyone sets off is still per device: it is
+      shared only by the Navigate tap that stores it, and the others see the
+      point without the venue's name (the rules admit no name field)
 - [ ] WhatsApp bot for session creation and invites
 - [ ] Transit/cycling travel profiles
 - [ ] Session history and favorite venues

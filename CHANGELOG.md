@@ -6,6 +6,27 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **A session that survives people leaving the app.** A position is deleted
+  the moment its connection drops, and the meeting point, the routes and the
+  card were derived from positions and nothing else — so the other person
+  switching apps, locking their phone or tapping Navigate replaced all of it
+  with "Waiting for others to join". Three changes:
+  - *Navigate writes the destination down.* The first tap stores the meeting
+    point that device shows in `sessions/{code}/destination`; every device
+    then shows and routes to it, whoever is still reporting, and a reload
+    finds it in the database. The card says the point is fixed and offers
+    Recalculate, which clears it. On unless `VITE_STORED_DESTINATION=false`;
+    the privacy policy describes it
+  - *Alone, the last meeting point holds.* With nothing stored and nobody
+    else reporting, the graph keeps the last point it showed (`meetingBasis:
+    "held"`) and own route to it, and goes back to the live centroid the
+    moment someone reports again
+  - *People who left keep their row.* The card and the badge list them as
+    away — name and colour, no position: where they were is not kept
+- **A name people will actually set.** Everyone was named after their device
+  ("Android", "iPhone") unless they found that the "You" pill was editable.
+  With no name chosen the pill now reads "Add your name"; other people's
+  pills carry their names, not one letter, while there is room
 - **The rules accept a stored destination.** `sessions/{code}/destination`,
   writable and readable by the session's slot holders only. Nothing writes
   it yet: the rules deploy a release ahead of the client, because a session
@@ -27,6 +48,14 @@ All notable changes to this project will be documented in this file.
   have changed
 
 ### Fixed
+
+- **A page that survived `pagehide` or `beforeunload` went deaf.** Both
+  stopped GPS and detached the session listener, and nothing restarted
+  either: everyone else went "Outdated", then left the page's session two
+  minutes later while it still showed in theirs. The handlers now only take
+  own position down; a page that really unloads takes the rest with it
+- **The name field zoomed the page on iPhone.** Its text was 12px; iOS zooms
+  into a focused field under 16px and stays zoomed
 
 - **A refused API request was re-sent every few seconds, forever.** A 401 or
   a 422 is not counted against the circuit breaker, rightly, and nothing else

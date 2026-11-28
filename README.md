@@ -154,6 +154,7 @@ Create a `.env` file at the project root:
 | `VITE_RECAPTCHA_SITE_KEY` | Yes | reCAPTCHA Enterprise site key for App Check |
 | `VITE_FIREBASE_APP_ID` | For App Check | Web app ID. Attestation posts to `/apps/{appId}/…` and can only 400 without it, so App Check is skipped with a warning when it is unset — the app runs, entirely unattested |
 | `VITE_GOOGLE_PLACES_API_KEY` | No | Google Places API key — venue search disabled if not set |
+| `VITE_STORED_DESTINATION` | No | `false` switches off the stored destination. On otherwise: a Navigate tap writes the meeting point to the session, so it stays put after people set off |
 
 ---
 
@@ -196,7 +197,7 @@ meet-me-halfway/
 5. **Midpoint** — Client computes geographic centroid in real-time
 6. **Routes** — Mapbox Directions API fetches driving/walking routes for all participants
 7. **Venues** — Google Places API searches nearby; ranked by rating, proximity, popularity, open status
-8. **Navigate** — Tap a venue to pin as meeting point; one-tap Waze/Google Maps navigation
+8. **Navigate** — Tap a venue to pin as meeting point; one-tap Waze/Google Maps navigation. The first tap stores the destination for the whole session, so it holds once people leave the page for their navigation app
 
 ---
 

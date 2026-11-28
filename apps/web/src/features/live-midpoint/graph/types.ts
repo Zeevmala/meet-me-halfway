@@ -19,11 +19,16 @@ export interface RouteSet {
 }
 
 /**
- * What the meeting point is balanced by: `time` once the matrix has answered
- * for the people now counted, `distance` — the geographic centroid — until
- * then and whenever it cannot.
+ * Where the meeting point on screen comes from.
+ *
+ * - `distance` — the geographic centroid of everyone counted.
+ * - `time` — balanced by travel time, once the matrix has answered.
+ * - `stored` — the destination the session wrote down when somebody set off
+ *   (`sources.storedDestination`). It stands whoever is still reporting.
+ * - `held` — nobody else is reporting and nothing is stored: the last point
+ *   this device showed, kept instead of dropping to none.
  */
-export type MeetingBasis = "time" | "distance";
+export type MeetingBasis = "time" | "distance" | "stored" | "held";
 
 /** The matrix's answer. */
 export interface MeetingAnswer {
@@ -117,6 +122,13 @@ export interface GraphSources {
    * this device's clock alone.
    */
   readonly serverTimeOffsetMs: number;
+  /**
+   * The destination stored for the session (`sessions/{code}/destination`),
+   * or `null`: none stored, or the feature is off. While one is stored it is
+   * the meeting point on every device — a value in the database, so nothing
+   * local can make two phones disagree about it.
+   */
+  readonly storedDestination: LatLng | null;
 }
 
 /**

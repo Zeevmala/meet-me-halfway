@@ -277,6 +277,138 @@ test("two devices meet, and the map draws them where they are", async ({
   }
 });
 
+/** Both devices in one session, each seeing the other. */
+async function meet(browser: Browser): Promise<{
+  creator: Device;
+  joiner: Device;
+  code: string;
+}> {
+  const creator = await openDevice(browser, TEL_AVIV, "/", { viewport: PHONE });
+  const codeBadge = creator.page.locator(".live-badge-code");
+  await expect(codeBadge).toHaveText(/^[2-9A-HJKMNP-Z]{6}$/, {
+    timeout: 30_000,
+  });
+  const code = (await codeBadge.textContent()) ?? "";
+  const joiner = await openDevice(browser, HAIFA, `/?code=${code}`, {
+    viewport: PHONE,
+  });
+  for (const { page } of [creator, joiner]) {
+    await expect(page.locator(".live-eta-row")).toHaveCount(2, {
+      timeout: 45_000,
+    });
+  }
+  return { creator, joiner, code };
+}
+
+/**
+ * Leave the app the way a phone does: the page stops, its socket closes, and
+ * the database deletes the position (`onDisconnect`). The page object, and
+ * with it the uid its Auth mock answers for, stays for the return.
+ */
+async function leaveApp(device: Device): Promise<void> {
+  await device.page.goto("about:blank");
+}
+
+/**
+ * A position is deleted the moment its connection drops — that is the privacy
+ * policy's promise — and the session used to be derived from positions and
+ * nothing else. So the other person switching apps, locking their phone or
+ * tapping Navigate took the midpoint, the routes and the card off this screen
+ * and left "Waiting for others to join" about someone who had.
+ */
+test("the session holds when the other person leaves the app, and resumes when they return", async ({
+  browser,
+}) => {
+  test.setTimeout(150_000);
+  const { creator, joiner, code } = await meet(browser);
+  const page = creator.page;
+
+  await leaveApp(joiner);
+
+  // Their row stays, tagged; their position does not.
+  await expect(page.locator(".live-eta-row--away")).toHaveCount(1, {
+    timeout: 20_000,
+  });
+  await expect(page.locator(".live-marker--p1")).toHaveCount(0);
+  // The meeting point, the way there and the card are all still here.
+  await expect(page.locator(".live-marker--mid")).toHaveCount(1);
+  await expect(page.locator(".live-nav-buttons")).toBeVisible();
+  await expect(page.getByText("Waiting for others to join")).toHaveCount(0);
+  await expect(page.locator(".live-error-title")).toHaveCount(0);
+
+  // Back from the other app: same slot, same colour, live again.
+  await joiner.page.goto(`/?code=${code}`);
+  await expect(page.locator(".live-eta-row--away")).toHaveCount(0, {
+    timeout: 45_000,
+  });
+  await expect(page.locator(".live-marker--p1")).toHaveCount(1);
+  for (const device of [creator, joiner]) {
+    await expect(device.page.locator(".live-eta-row")).toHaveCount(2);
+  }
+});
+
+/**
+ * Setting off is what disconnects people, so it is also when the destination
+ * is written down — under the real rules, which accept the field from slot
+ * holders only. Stored, it outlives both the people it was worked out from
+ * and the page that showed it.
+ */
+test("Navigate stores the destination, and it outlives the people it came from", async ({
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  const { creator, joiner, code } = await meet(browser);
+  const title = (device: Device) => device.page.locator(".live-trip-dest");
+  const recalculate = (device: Device) =>
+    device.page.getByRole("button", { name: /^Recalculate/ });
+
+  for (const device of [creator, joiner]) {
+    await expect(title(device)).not.toHaveText("Meeting point");
+  }
+
+  // The link opens the navigation app in a new tab; the app itself is not
+  // under test, so the tab is answered empty and closed.
+  await creator.context.route("**/waze.com/**", (route) =>
+    route.fulfill({ status: 200, contentType: "text/html", body: "" }),
+  );
+  creator.page.on("popup", (popup) => void popup.close());
+  await creator.page.getByRole("link", { name: "Navigate with Waze" }).click();
+
+  // Written once, shown by both — the joiner hears of it from the database.
+  for (const device of [creator, joiner]) {
+    await expect(title(device)).toHaveText("Meeting point", {
+      timeout: 20_000,
+    });
+  }
+
+  // The one who set off is gone; the other still has somewhere to go.
+  await leaveApp(creator);
+  await expect(joiner.page.locator(".live-eta-row--away")).toHaveCount(1, {
+    timeout: 20_000,
+  });
+  await expect(title(joiner)).toHaveText("Meeting point");
+  await expect(joiner.page.locator(".live-marker--mid")).toHaveCount(1);
+  // Alone, there is nobody to recalculate from.
+  await expect(recalculate(joiner)).toHaveCount(0);
+
+  // Nothing this page remembers is doing that: a reload, into a session where
+  // nobody else is publishing, finds the destination in the database.
+  await joiner.page.reload();
+  await expect(title(joiner)).toHaveText("Meeting point", { timeout: 45_000 });
+  await expect(joiner.page.locator(".live-nav-buttons")).toBeVisible();
+
+  // Together again, anyone may hand the meeting point back to the positions.
+  await creator.page.goto(`/?code=${code}`);
+  await expect(recalculate(joiner)).toBeVisible({ timeout: 45_000 });
+  await recalculate(joiner).click();
+  for (const device of [creator, joiner]) {
+    await expect(title(device)).toHaveText(
+      /^(Midpoint|Balanced meeting point)$/,
+      { timeout: 20_000 },
+    );
+  }
+});
+
 // A link to a session the database never held. The rules deny that read rather
 // than answer empty, and the same denial greets a device that may read nothing
 // at all, so the join reads the `probe` rule before it blames the session.

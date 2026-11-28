@@ -5,7 +5,8 @@ import { ServicesProvider } from "../../components/ServicesProvider";
 import type { Services } from "../../lib/services";
 import type { GraphPorts } from "./graph/ports";
 import LiveMidpointPage from "./LiveMidpointPage";
-import type { ParticipantInfo } from "./hooks/useLiveSession";
+import type { AwayParticipant, ParticipantInfo } from "./hooks/useLiveSession";
+import type { StoredDestination } from "./lib/destination-rtdb";
 import { ok, err } from "../../core/dag/result";
 import { DEPARTED_THRESHOLD_MS } from "./graph/nodes";
 
@@ -84,6 +85,9 @@ const testServices = {
   graphPorts: testPorts,
   // Session teardown needs the removal side, which is not a graph node.
   presence: { write: mockWritePresence, remove: mockPresenceRemove },
+  // Off here: the page never touches the store itself, only what the session
+  // hook (mocked below) reports of it.
+  destination: null,
   requestSemaphore: {} as Services["requestSemaphore"],
 } satisfies Services;
 
@@ -133,8 +137,23 @@ vi.mock("./components/WaitingCard", () => ({
 }));
 
 // ── Mock MidpointCard ──
+// Props are recorded: what the card is told — whose rows, which meeting point,
+// what Navigate does — is the page's side of the contract.
+interface RecordedCardProps {
+  otherParticipants: { index: number }[];
+  awayParticipants: { index: number; name: string | null }[];
+  destination: { lat: number; lng: number };
+  meetingBasis: string;
+  onNavigate: () => void;
+  onRecalculate: (() => void) | null;
+}
+const cardProps: RecordedCardProps[] = [];
+const lastCard = () => cardProps[cardProps.length - 1]!;
 vi.mock("./components/MidpointCard", () => ({
-  default: () => <div data-testid="midpoint-card">MidpointCard</div>,
+  default: (props: RecordedCardProps) => {
+    cardProps.push(props);
+    return <div data-testid="midpoint-card">MidpointCard</div>;
+  },
 }));
 
 // ── Mock VenueListCard ──
@@ -171,12 +190,17 @@ function defaultSession() {
     // roster fixture below unassignable — and the spread in the movement test
     // a spread of `never`.
     participants: [] as ParticipantInfo[],
+    away: [] as AwayParticipant[],
+    destination: null as StoredDestination | null,
+    canStoreDestination: true,
     error: null,
     errorDetails: null,
     creatorUid: "test-uid",
     createSession: vi.fn().mockResolvedValue({ ok: true, value: "ABC123" }),
     joinSession: vi.fn().mockResolvedValue({ ok: true, value: "ABC123" }),
     setOwnName: vi.fn(),
+    setDestination: vi.fn(),
+    clearDestination: vi.fn(),
     withdraw: vi.fn(),
     cleanup: vi.fn(),
   };
@@ -185,6 +209,7 @@ function defaultSession() {
 beforeEach(() => {
   vi.clearAllMocks();
   liveMapProps.length = 0;
+  cardProps.length = 0;
   mockSearchVenues.mockResolvedValue({ ok: true, value: [] });
   mockFetchRoute.mockResolvedValue({ ok: true, value: null });
   mockAuth.mockReturnValue({ status: "authenticated", uid: "test-uid" });
@@ -415,8 +440,29 @@ describe("LiveMidpointPage", () => {
     expect(session.createSession).not.toHaveBeenCalled();
   });
 
-  // pagehide tears down the listener and GPS. Restored from the
-  // back/forward cache, nothing restarted them and the map froze.
+  // `pagehide` and `beforeunload` announce a departure the page does not
+  // always make. They used to stop GPS and detach the session listener, which
+  // nothing restarted: the page lived on, deaf, and everyone else aged out of
+  // it two minutes later.
+  it.each(["pagehide", "beforeunload"])(
+    "on %s takes own position down and nothing else",
+    (type) => {
+      const geo = defaultGeo();
+      const session = defaultSession();
+      mockGeo.mockReturnValue(geo);
+      mockSession.mockReturnValue(session);
+      renderPage();
+
+      window.dispatchEvent(new Event(type));
+
+      expect(session.withdraw).toHaveBeenCalledTimes(1);
+      expect(session.cleanup).not.toHaveBeenCalled();
+      expect(geo.stop).not.toHaveBeenCalled();
+    },
+  );
+
+  // Frozen into the back/forward cache, the page comes back with its socket
+  // closed and its GPS watch suspended.
   it("reloads when the page is restored from the back/forward cache", () => {
     const reload = vi.fn();
     vi.stubGlobal("location", { ...window.location, search: "", reload });
@@ -622,6 +668,8 @@ describe("LiveMidpointPage", () => {
     const { rerender } = renderPage();
     expect(screen.getByTestId("midpoint-card")).toBeTruthy();
 
+    expect(lastCard().meetingBasis).toBe("distance");
+
     mockServerTimeOffset.mockReturnValue(DEPARTED_THRESHOLD_MS);
     rerender(
       <ServicesProvider services={testServices}>
@@ -629,8 +677,189 @@ describe("LiveMidpointPage", () => {
       </ServicesProvider>,
     );
 
-    expect(screen.queryByTestId("midpoint-card")).toBeNull();
+    // Departed by the server's clock: no longer counted, so the meeting point
+    // is the one being held rather than a centroid of the two.
+    expect(lastCard().meetingBasis).toBe("held");
+  });
+});
+
+/**
+ * The other person leaving the app deletes their position, and the page used
+ * to answer that with "Waiting for others to join": no midpoint, no routes, no
+ * card, about someone who had joined and was on their way.
+ */
+describe("LiveMidpointPage — a session that survives people leaving the app", () => {
+  const PEER: ParticipantInfo = {
+    uid: "p1",
+    position: { lat: 31.77, lng: 35.21 },
+    accuracy: 15,
+    lastSeen: 0,
+    index: 1,
+    name: "Dana",
+    meet: null,
+  };
+  const STORED = { lat: 31.9, lng: 34.95 };
+
+  function rerenderWith(
+    rerender: ReturnType<typeof renderPage>["rerender"],
+    session: ReturnType<typeof defaultSession>,
+  ) {
+    mockSession.mockReturnValue(session);
+    rerender(
+      <ServicesProvider services={testServices}>
+        <LiveMidpointPage />
+      </ServicesProvider>,
+    );
+  }
+
+  it("keeps the card, the meeting point and their row when the only other person goes", () => {
+    mockSession.mockReturnValue({ ...defaultSession(), participants: [PEER] });
+    const { rerender } = renderPage();
+    const shown = lastCard().destination;
+
+    rerenderWith(rerender, {
+      ...defaultSession(),
+      participants: [],
+      away: [{ index: 1, name: "Dana" }],
+    });
+
+    expect(screen.getByTestId("midpoint-card")).toBeTruthy();
+    expect(screen.queryByTestId("waiting-card")).toBeNull();
+    expect(lastCard().destination).toEqual(shown);
+    expect(lastCard().meetingBasis).toBe("held");
+    expect(lastCard().otherParticipants).toEqual([]);
+    expect(lastCard().awayParticipants).toEqual([{ index: 1, name: "Dana" }]);
+    // And the map still has somewhere to point at.
+    expect(liveMapProps[liveMapProps.length - 1]?.midpoint).toEqual(shown);
+  });
+
+  it("still waits for others when nobody has ever been here", () => {
+    renderPage();
+
     expect(screen.getByTestId("waiting-card")).toBeTruthy();
+    expect(screen.queryByTestId("midpoint-card")).toBeNull();
+  });
+
+  it("shows a stored destination to someone alone in the session", () => {
+    mockSession.mockReturnValue({
+      ...defaultSession(),
+      destination: { point: STORED, by: 1 },
+    });
+    renderPage();
+
+    expect(screen.getByTestId("midpoint-card")).toBeTruthy();
+    expect(lastCard().destination).toEqual(STORED);
+    expect(lastCard().meetingBasis).toBe("stored");
+  });
+
+  describe("Navigate", () => {
+    it("stores the destination this device shows, the first time", () => {
+      const session = { ...defaultSession(), participants: [PEER] };
+      mockSession.mockReturnValue(session);
+      renderPage();
+
+      act(() => lastCard().onNavigate());
+
+      expect(session.setDestination).toHaveBeenCalledTimes(1);
+      expect(session.setDestination).toHaveBeenCalledWith(
+        lastCard().destination,
+      );
+    });
+
+    it("writes nothing when that is already what the session stored", () => {
+      const session = {
+        ...defaultSession(),
+        participants: [PEER],
+        destination: { point: STORED, by: 1 as ParticipantIndex },
+      };
+      mockSession.mockReturnValue(session);
+      renderPage();
+
+      act(() => lastCard().onNavigate());
+
+      expect(session.setDestination).not.toHaveBeenCalled();
+    });
+
+    it("stores a held point too: setting off alone is still setting off", () => {
+      mockSession.mockReturnValue({
+        ...defaultSession(),
+        participants: [PEER],
+      });
+      const { rerender } = renderPage();
+      const alone = { ...defaultSession(), participants: [] };
+      rerenderWith(rerender, alone);
+
+      act(() => lastCard().onNavigate());
+
+      expect(alone.setDestination).toHaveBeenCalledWith(lastCard().destination);
+    });
+
+    it("writes nothing when the feature is off", () => {
+      const session = {
+        ...defaultSession(),
+        participants: [PEER],
+        canStoreDestination: false,
+      };
+      mockSession.mockReturnValue(session);
+      renderPage();
+
+      act(() => lastCard().onNavigate());
+
+      expect(session.setDestination).not.toHaveBeenCalled();
+    });
+
+    // The card is memoised; a handler rebuilt on every GPS fix would
+    // re-render it for nothing.
+    it("hands the card one handler for the life of the page", () => {
+      mockSession.mockReturnValue({
+        ...defaultSession(),
+        participants: [PEER],
+      });
+      const { rerender } = renderPage();
+      const first = lastCard().onNavigate;
+
+      mockGeo.mockReturnValue({
+        ...defaultGeo(),
+        position: { lat: 32.09, lng: 34.79 },
+      });
+      rerenderWith(rerender, { ...defaultSession(), participants: [PEER] });
+
+      expect(lastCard().onNavigate).toBe(first);
+    });
+  });
+
+  describe("Recalculate", () => {
+    it("is offered for a stored destination while someone else is here", () => {
+      const session = {
+        ...defaultSession(),
+        participants: [PEER],
+        destination: { point: STORED, by: 1 as ParticipantIndex },
+      };
+      mockSession.mockReturnValue(session);
+      renderPage();
+
+      expect(lastCard().onRecalculate).toBe(session.clearDestination);
+    });
+
+    it("is not offered alone: there is nobody to recalculate from", () => {
+      mockSession.mockReturnValue({
+        ...defaultSession(),
+        destination: { point: STORED, by: 1 },
+      });
+      renderPage();
+
+      expect(lastCard().onRecalculate).toBeNull();
+    });
+
+    it("is not offered for a live midpoint", () => {
+      mockSession.mockReturnValue({
+        ...defaultSession(),
+        participants: [PEER],
+      });
+      renderPage();
+
+      expect(lastCard().onRecalculate).toBeNull();
+    });
   });
 });
 

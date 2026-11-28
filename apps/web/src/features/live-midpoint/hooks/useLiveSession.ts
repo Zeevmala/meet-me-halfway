@@ -20,6 +20,8 @@ import {
 } from "../lib/display-name";
 import type { LatLng } from "../lib/geo-math";
 import type { ParticipantIndex } from "../lib/participant-config";
+import type { StoredDestination } from "../lib/destination-rtdb";
+import { describeResourceError } from "../../../core/dag/errors";
 import type { SessionStatus } from "../graph/types";
 import { ok, err } from "../../../core/dag/result";
 import type { Result } from "../../../core/dag/result";
@@ -75,6 +77,23 @@ export interface ParticipantInfo {
   meet: LatLng | null;
 }
 
+/**
+ * Someone this device has seen in the session whose position is no longer
+ * published: they switched apps, locked the phone, lost signal or closed the
+ * page. The database deletes a position the moment its connection drops, so
+ * all that is kept is what tells them apart — a slot and a name, never where
+ * they were.
+ *
+ * Known only to a device that saw them: after a reload the list starts empty.
+ * Slot claims would say who ever joined, but they are never released, so a
+ * tab that reloaded under a new anonymous id would stand there as a second
+ * person, away for good.
+ */
+export interface AwayParticipant {
+  index: ParticipantIndex;
+  name: string | null;
+}
+
 /** Why a session handshake failed, and what the raw error said. */
 export interface SessionFailure {
   readonly code: SessionErrorCode;
@@ -93,6 +112,15 @@ export interface LiveSessionState {
   ownIndex: ParticipantIndex | null;
   ownName: string;
   participants: ParticipantInfo[];
+  /** Seen earlier, not publishing now. Ascending by slot. */
+  away: AwayParticipant[];
+  /**
+   * The destination stored for the session, if any — `null` too when the
+   * feature is off (`Services.destination`).
+   */
+  destination: StoredDestination | null;
+  /** Whether this session can store one at all. */
+  canStoreDestination: boolean;
   error: SessionErrorCode | null;
   /** Raw underlying error description — shown in the UI "Details" expander
    * and useful when users report a failure. */
@@ -116,6 +144,13 @@ export interface LiveSessionState {
     signal: AbortSignal,
   ) => Promise<Result<string, SessionFailure>>;
   setOwnName: (name: string) => void;
+  /**
+   * Store where the session is going, for everyone in it. Fire-and-forget: a
+   * refusal is reported and the session carries on as it would without one.
+   */
+  setDestination: (point: LatLng) => void;
+  /** Clear it: the meeting point follows people's positions again. */
+  clearDestination: () => void;
   /** Remove own presence, keep listening. */
   withdraw: () => void;
   cleanup: () => void;
@@ -222,6 +257,41 @@ async function canReadAtAll(db: Database): Promise<boolean> {
   }
 }
 
+/**
+ * Who has been seen and is not publishing now, reusing `previous` when the
+ * answer has not changed: this runs on every heartbeat of every participant,
+ * and a fresh array each time would re-render the card and the badge for it.
+ */
+function awayFrom(
+  seen: ReadonlyMap<ParticipantIndex, string | null>,
+  present: readonly ParticipantInfo[],
+  previous: AwayParticipant[],
+): AwayParticipant[] {
+  const here = new Set(present.map((participant) => participant.index));
+  const next: AwayParticipant[] = [];
+  for (const [index, name] of seen) {
+    if (!here.has(index)) next.push({ index, name });
+  }
+  next.sort((a, b) => a.index - b.index);
+  const unchanged =
+    next.length === previous.length &&
+    next.every(
+      (entry, i) =>
+        entry.index === previous[i]?.index && entry.name === previous[i]?.name,
+    );
+  return unchanged ? previous : next;
+}
+
+function sameDestination(
+  a: StoredDestination | null,
+  b: StoredDestination | null,
+): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.by === b.by && a.point.lat === b.point.lat && a.point.lng === b.point.lng
+  );
+}
+
 /** `sessions/{code}/slots` as RTDB stores it: slot key → holder uid. */
 type SlotMap = Partial<Record<string, string>>;
 
@@ -311,13 +381,17 @@ async function claimSlot(
  */
 export function useLiveSession(uid: string): LiveSessionState {
   const { db, appCheck, appCheckReady } = useFirebase();
-  const { presence } = useServices();
+  const { presence, destination: destinationStore } = useServices();
 
   const [status, setStatus] = useState<SessionStatus>("idle");
   const [code, setCode] = useState<string | null>(null);
   const [creatorUid, setCreatorUid] = useState<string | null>(null);
   const [ownIndex, setOwnIndex] = useState<ParticipantIndex | null>(null);
   const [participants, setParticipants] = useState<ParticipantInfo[]>([]);
+  const [away, setAway] = useState<AwayParticipant[]>([]);
+  const [destination, setDestinationState] = useState<StoredDestination | null>(
+    null,
+  );
   const [error, setError] = useState<SessionErrorCode | null>(null);
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [ownName, setOwnNameState] = useState<string>(() =>
@@ -325,6 +399,10 @@ export function useLiveSession(uid: string): LiveSessionState {
   );
 
   const unsubRef = useRef<Unsubscribe | null>(null);
+  const destinationUnsubRef = useRef<(() => void) | null>(null);
+  // Everyone seen publishing in this session, slot → the name they last
+  // carried. What `away` is worked out from; see `AwayParticipant`.
+  const seenRef = useRef(new Map<ParticipantIndex, string | null>());
   const codeRef = useRef<string | null>(null);
   const creatorUidRef = useRef<string | null>(null);
   // The slot we hold, kept in a ref so cleanup can remove the right node
@@ -347,6 +425,7 @@ export function useLiveSession(uid: string): LiveSessionState {
           const data = snap.val() as Record<string, ParticipantData> | null;
           if (!data) {
             setParticipants([]);
+            setAway((previous) => awayFrom(seenRef.current, [], previous));
             return;
           }
 
@@ -388,6 +467,10 @@ export function useLiveSession(uid: string): LiveSessionState {
           // them from inside a `setParticipants` updater — where React requires
           // purity and StrictMode double-invokes.
           setParticipants(others);
+          for (const other of others) {
+            seenRef.current.set(other.index, other.name);
+          }
+          setAway((previous) => awayFrom(seenRef.current, others, previous));
         },
         (err) => {
           console.error("[session] participants listener error:", err);
@@ -402,6 +485,38 @@ export function useLiveSession(uid: string): LiveSessionState {
       );
     },
     [db, uid, appCheck],
+  );
+
+  /**
+   * Follow the session's stored destination.
+   *
+   * A refusal here is not the session's failure. The field is an addition to
+   * a session that works without it, so a listener the rules turn away — a
+   * deployment whose rules are older than its client, a session past its 24
+   * hours — leaves the session exactly as it was before the field existed,
+   * and says so to Sentry rather than to the user.
+   */
+  const listenForDestination = useCallback(
+    (sessionCode: string) => {
+      if (destinationStore === null) return;
+      destinationUnsubRef.current?.();
+      destinationUnsubRef.current = destinationStore.watch(
+        sessionCode,
+        (next) =>
+          setDestinationState((previous) =>
+            sameDestination(previous, next) ? previous : next,
+          ),
+        (refused) => {
+          console.warn("[session] destination listener refused:", refused);
+          Sentry.captureException(refused, {
+            tags: { phase: "destination-listen" },
+            contexts: sessionContext(codeRef.current, appCheck !== null),
+          });
+          setDestinationState(null);
+        },
+      );
+    },
+    [destinationStore, appCheck],
   );
 
   /** Record a handshake failure once, in the shape the UI and the caller need. */
@@ -496,6 +611,7 @@ export function useLiveSession(uid: string): LiveSessionState {
         // listener attached before the write is rejected with
         // permission_denied. (joinSession attaches its own after the claim.)
         listenForParticipants(sessionCode);
+        listenForDestination(sessionCode);
 
         return ok(sessionCode);
       } catch (thrown) {
@@ -510,7 +626,15 @@ export function useLiveSession(uid: string): LiveSessionState {
         return err(fail("CREATE_FAILED", describeError(thrown)));
       }
     },
-    [db, uid, appCheck, appCheckReady, listenForParticipants, fail],
+    [
+      db,
+      uid,
+      appCheck,
+      appCheckReady,
+      listenForParticipants,
+      listenForDestination,
+      fail,
+    ],
   );
 
   /** Join an existing session. */
@@ -605,6 +729,7 @@ export function useLiveSession(uid: string): LiveSessionState {
         setStatus("ready");
 
         listenForParticipants(sessionCode);
+        listenForDestination(sessionCode);
         return ok(sessionCode);
       } catch (thrown) {
         if (signal.aborted) {
@@ -627,7 +752,15 @@ export function useLiveSession(uid: string): LiveSessionState {
         return err(fail(classified, describeError(thrown)));
       }
     },
-    [db, uid, appCheck, appCheckReady, listenForParticipants, fail],
+    [
+      db,
+      uid,
+      appCheck,
+      appCheckReady,
+      listenForParticipants,
+      listenForDestination,
+      fail,
+    ],
   );
 
   /**
@@ -641,6 +774,49 @@ export function useLiveSession(uid: string): LiveSessionState {
   const setOwnName = useCallback((raw: string) => {
     setOwnNameState(saveDisplayName(raw));
   }, []);
+
+  /** Report a destination write the database turned down; never thrown. */
+  const reportDestinationFailure = useCallback(
+    (action: "set" | "clear", detail: string) => {
+      console.warn(`[session] destination ${action} failed:`, detail);
+      Sentry.captureMessage("destination_write_failed", {
+        level: "warning",
+        tags: { destination_action: action },
+        extra: { detail },
+        contexts: sessionContext(codeRef.current, appCheck !== null),
+      });
+    },
+    [appCheck],
+  );
+
+  const setDestination = useCallback(
+    (point: LatLng) => {
+      const sessionCode = codeRef.current;
+      const slot = ownSlotRef.current;
+      if (destinationStore === null || sessionCode === null || slot === null) {
+        return;
+      }
+      // Not awaited by the caller: this runs inside the tap that opens the
+      // navigation app, and RTDB hands the write to the open socket before
+      // the page goes to the background.
+      void destinationStore.write(sessionCode, slot, point).then((result) => {
+        if (!result.ok) {
+          reportDestinationFailure("set", describeResourceError(result.error));
+        }
+      });
+    },
+    [destinationStore, reportDestinationFailure],
+  );
+
+  const clearDestination = useCallback(() => {
+    const sessionCode = codeRef.current;
+    if (destinationStore === null || sessionCode === null) return;
+    void destinationStore.clear(sessionCode).then((result) => {
+      if (!result.ok) {
+        reportDestinationFailure("clear", describeResourceError(result.error));
+      }
+    });
+  }, [destinationStore, reportDestinationFailure]);
 
   /**
    * Remove own presence but stay in the session, still listening — for a
@@ -671,6 +847,10 @@ export function useLiveSession(uid: string): LiveSessionState {
       unsubRef.current();
       unsubRef.current = null;
     }
+    if (destinationUnsubRef.current) {
+      destinationUnsubRef.current();
+      destinationUnsubRef.current = null;
+    }
     withdraw();
   }, [withdraw]);
 
@@ -688,11 +868,16 @@ export function useLiveSession(uid: string): LiveSessionState {
     ownIndex,
     ownName,
     participants,
+    away,
+    destination,
+    canStoreDestination: destinationStore !== null,
     error,
     errorDetails,
     createSession,
     joinSession,
     setOwnName,
+    setDestination,
+    clearDestination,
     withdraw,
     cleanup,
   };

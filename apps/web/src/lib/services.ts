@@ -15,6 +15,8 @@ import { createMatrixClient } from "../features/live-midpoint/lib/matrix-api";
 import { createPresenceWriter } from "../features/live-midpoint/lib/presence-rtdb";
 import type { GraphPorts } from "../features/live-midpoint/graph/ports";
 import type { PresenceWriter } from "../features/live-midpoint/lib/presence-rtdb";
+import { createDestinationStore } from "../features/live-midpoint/lib/destination-rtdb";
+import type { DestinationStore } from "../features/live-midpoint/lib/destination-rtdb";
 import type { AppConfig } from "./config";
 
 /**
@@ -37,6 +39,12 @@ export interface Services {
   readonly graphPorts: GraphPorts;
   /** Session teardown needs the removal side, which is not a graph node. */
   readonly presence: PresenceWriter;
+  /**
+   * The session's stored destination, or `null` when the feature is off
+   * (`AppConfig.storedDestination`). One value, so the switch and the client
+   * cannot disagree: with no store there is nothing to read with or write to.
+   */
+  readonly destination: DestinationStore | null;
   /** Exposed for diagnostics; the ports above already hold it. */
   readonly requestSemaphore: Semaphore;
 }
@@ -45,6 +53,11 @@ export function createServices(config: AppConfig): Services {
   const requestSemaphore = createSemaphore(MAX_CONCURRENT_REQUESTS);
   const firebase = createFirebaseServices(config);
   const presence = createPresenceWriter(firebase.db);
+  // Building it opens nothing: `watch` subscribes only once a session exists,
+  // after the handshake that awaits `appCheckReady`.
+  const destination = config.storedDestination
+    ? createDestinationStore(firebase.db)
+    : null;
 
   // The bulkhead wraps the clients here rather than inside a ResourcePolicy:
   // policies stay declarative records, with no knowledge of global scheduling.
@@ -77,5 +90,12 @@ export function createServices(config: AppConfig): Services {
     meetingEnabled: config.balancedMeeting,
   };
 
-  return { config, firebase, graphPorts, presence, requestSemaphore };
+  return {
+    config,
+    firebase,
+    graphPorts,
+    presence,
+    destination,
+    requestSemaphore,
+  };
 }

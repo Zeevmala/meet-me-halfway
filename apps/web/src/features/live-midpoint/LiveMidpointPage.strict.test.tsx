@@ -39,12 +39,18 @@ vi.mock("./hooks/useLiveSession", () => ({
     ownIndex: 0,
     ownName: "Me",
     participants: [],
+    away: [],
+    destination: null,
+    canStoreDestination: false,
     error: null,
     errorDetails: null,
     creatorUid: "test-uid",
     createSession: mockCreateSession,
     joinSession: mockJoinSession,
     setOwnName: vi.fn(),
+    setDestination: vi.fn(),
+    clearDestination: vi.fn(),
+    withdraw: vi.fn(),
     cleanup: vi.fn(),
   }),
 }));
@@ -69,6 +75,7 @@ const testServices = {
   firebase: {} as Services["firebase"],
   graphPorts: testPorts,
   presence: { write: vi.fn(), remove: vi.fn() },
+  destination: null,
   requestSemaphore: {} as Services["requestSemaphore"],
 } satisfies Services;
 

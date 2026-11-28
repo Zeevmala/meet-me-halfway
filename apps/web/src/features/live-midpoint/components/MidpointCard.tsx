@@ -17,11 +17,24 @@ interface OtherParticipant {
   name: string | null;
 }
 
+/** In the session, seen earlier, not publishing a position now. */
+interface AwayParticipant {
+  index: ParticipantIndex;
+  name: string | null;
+}
+
 interface MidpointCardProps {
   ownIndex: ParticipantIndex;
   ownPosition: LatLng;
   ownRoute: RouteInfo | null;
   otherParticipants: readonly OtherParticipant[];
+  /**
+   * People who left the app without leaving the session. They keep their row
+   * — name and colour, tagged, with no time or distance, because where they
+   * are is no longer known — so the card does not read as if they had never
+   * joined.
+   */
+  awayParticipants?: readonly AwayParticipant[];
   /**
    * Where everyone is going: the picked venue, else the midpoint. The
    * straight-line fallback measures to this too — it used to measure to the
@@ -33,14 +46,34 @@ interface MidpointCardProps {
   onProfileChange: (profile: TravelProfile) => void;
   selectedVenueName: string | null;
   /**
-   * Whether the midpoint is balanced by travel time or is the geographic
-   * centroid. Named in the title: "Midpoint" over a point visibly nearer one
-   * person reads as a bug unless the card says what it is the middle of.
+   * Where the meeting point comes from. Named in the title: "Midpoint" over a
+   * point visibly nearer one person — balanced by time, or stored before
+   * someone moved — reads as a bug unless the card says what it is.
    */
   meetingBasis: MeetingBasis;
   /** The last routes are being served after a failed refresh. */
   routesStale: boolean;
+  /**
+   * A navigation button was tapped. The link opens by itself; this is the
+   * page's moment to store the destination before the app goes to the
+   * background.
+   */
+  onNavigate?: () => void;
+  /**
+   * Drop the stored destination and follow people's positions again. `null`
+   * when there is nothing to recalculate from: no stored destination, or
+   * nobody else reporting.
+   */
+  onRecalculate?: (() => void) | null;
 }
+
+/** Title by where the meeting point comes from. */
+const TITLE_BY_BASIS: Record<MeetingBasis, string> = {
+  distance: "live.midpoint",
+  time: "live.midpointByTime",
+  stored: "live.destinationSet",
+  held: "live.lastMeetingPoint",
+};
 
 interface Row {
   readonly index: ParticipantIndex;
@@ -66,12 +99,15 @@ export default memo(function MidpointCard({
   ownPosition,
   ownRoute,
   otherParticipants,
+  awayParticipants = [],
   destination,
   travelProfile,
   onProfileChange,
   selectedVenueName,
   meetingBasis,
   routesStale,
+  onNavigate,
+  onRecalculate = null,
 }: MidpointCardProps) {
   const { t } = useTranslation();
 
@@ -111,11 +147,7 @@ export default memo(function MidpointCard({
           <span className="live-trip-dest">
             {selectedVenueName
               ? t("live.meetAt", { name: selectedVenueName })
-              : t(
-                  meetingBasis === "time"
-                    ? "live.midpointByTime"
-                    : "live.midpoint",
-                )}
+              : t(TITLE_BY_BASIS[meetingBasis])}
           </span>
           {spread !== null && (
             <span className="live-trip-spread">
@@ -179,10 +211,48 @@ export default memo(function MidpointCard({
             </span>
           </li>
         ))}
+        {awayParticipants.map((person) => (
+          <li
+            key={person.index}
+            className="live-eta-row live-eta-row--stale live-eta-row--away"
+          >
+            <span
+              className={`live-eta-dot live-eta-dot--p${person.index}`}
+              aria-hidden="true"
+            />
+            <span className="live-eta-name">
+              {person.name ?? t("live.participant", { n: person.index + 1 })}
+            </span>
+            <span className="live-eta-tag live-eta-tag--away">
+              {t("live.awayTag")}
+            </span>
+          </li>
+        ))}
       </ul>
 
       {anyStale && (
         <div className="live-eta-hint">{t("live.participantStaleHint")}</div>
+      )}
+
+      {/* Why a point that no longer moves is still here, and how to move it. */}
+      {meetingBasis === "stored" && !selectedVenueName && (
+        <div className="live-eta-hint live-trip-pinned">
+          <span>{t("live.destinationSetHint")}</span>
+          {onRecalculate && (
+            <button
+              type="button"
+              className="live-trip-recalc"
+              onClick={onRecalculate}
+              aria-label={t("live.destinationRecalculateLabel")}
+            >
+              {t("live.destinationRecalculate")}
+            </button>
+          )}
+        </div>
+      )}
+
+      {meetingBasis === "held" && !selectedVenueName && (
+        <div className="live-eta-hint">{t("live.heldHint")}</div>
       )}
 
       {routesStale && (
@@ -198,6 +268,7 @@ export default memo(function MidpointCard({
           rel="noopener noreferrer"
           className="live-btn live-btn--nav"
           aria-label={t("live.navigateWaze")}
+          onClick={onNavigate}
         >
           <NavigateGlyph />
           {t("live.waze")}
@@ -208,6 +279,7 @@ export default memo(function MidpointCard({
           rel="noopener noreferrer"
           className="live-btn live-btn--nav"
           aria-label={t("live.navigateGoogle")}
+          onClick={onNavigate}
         >
           <NavigateGlyph />
           {t("live.googleMaps")}

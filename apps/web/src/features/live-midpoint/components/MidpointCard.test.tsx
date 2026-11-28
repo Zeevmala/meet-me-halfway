@@ -15,7 +15,7 @@ vi.mock("../styles/live-midpoint.css", () => ({}));
 import MidpointCard from "./MidpointCard";
 import type { LatLng } from "../lib/geo-math";
 import { haversineDistance, formatDistance } from "../lib/geo-math";
-import type { RouteInfo } from "../graph/types";
+import type { MeetingBasis, RouteInfo } from "../graph/types";
 import type { ParticipantIndex } from "../lib/participant-config";
 
 const ownPosition: LatLng = { lat: 32.08, lng: 34.78 };
@@ -73,7 +73,7 @@ function renderCard(
     travelProfile: "driving" as const,
     onProfileChange: vi.fn(),
     selectedVenueName: null as string | null,
-    meetingBasis: "distance" as "time" | "distance",
+    meetingBasis: "distance" as MeetingBasis,
     routesStale: false,
   };
   return render(<MidpointCard {...defaults} {...overrides} />);
@@ -165,6 +165,124 @@ describe("MidpointCard", () => {
 
     renderCard({ selectedVenueName: "Cafe Roma" });
     expect(screen.getByText('live.meetAt:{"name":"Cafe Roma"}')).toBeTruthy();
+  });
+
+  // A position is deleted the moment its connection drops. The card used to
+  // be replaced by "Waiting for others to join" when that happened to the
+  // only other person; now they keep their row.
+  describe("someone who left the app", () => {
+    const away = [{ index: 2 as ParticipantIndex, name: "Dana" }];
+
+    it("keeps a row: name and colour, tagged, with no time or distance", () => {
+      renderCard({ awayParticipants: away });
+
+      const [, , dana] = rows();
+      expect(within(dana!).getByText("Dana")).toBeTruthy();
+      expect(within(dana!).getByText("live.awayTag")).toBeTruthy();
+      expect(
+        dana!
+          .querySelector(".live-eta-dot")!
+          .classList.contains("live-eta-dot--p2"),
+      ).toBe(true);
+      // Where they are is no longer known, so nothing is claimed about it.
+      expect(dana!.querySelector(".live-eta-time")).toBeNull();
+      expect(dana!.querySelector(".live-eta-dist")).toBeNull();
+    });
+
+    it("falls back to the slot's label for someone who never set a name", () => {
+      renderCard({ awayParticipants: [{ index: 3, name: null }] });
+
+      expect(screen.getByText('live.participant:{"n":4}')).toBeTruthy();
+    });
+
+    it("is not called outdated: that hint is about a position still shown", () => {
+      renderCard({ awayParticipants: away });
+
+      expect(screen.queryByText("live.staleTag")).toBeNull();
+      expect(screen.queryByText("live.participantStaleHint")).toBeNull();
+    });
+
+    it("is listed even when nobody else is left", () => {
+      renderCard({ otherParticipants: [], awayParticipants: away });
+
+      expect(rows()).toHaveLength(2);
+    });
+  });
+
+  describe("a meeting point that no longer follows people", () => {
+    it("says a held point is the last one, and why it is still there", () => {
+      renderCard({ meetingBasis: "held", otherParticipants: [] });
+
+      expect(screen.getByText("live.lastMeetingPoint")).toBeTruthy();
+      expect(screen.getByText("live.heldHint")).toBeTruthy();
+    });
+
+    it("says a stored point is fixed, and why", () => {
+      renderCard({ meetingBasis: "stored" });
+
+      expect(screen.getByText("live.destinationSet")).toBeTruthy();
+      expect(screen.getByText("live.destinationSetHint")).toBeTruthy();
+      expect(screen.queryByText("live.heldHint")).toBeNull();
+    });
+
+    it("offers to recalculate a stored point, and does", () => {
+      const onRecalculate = vi.fn();
+      renderCard({ meetingBasis: "stored", onRecalculate });
+
+      const button = screen.getByRole("button", {
+        name: "live.destinationRecalculateLabel",
+      });
+      // The accessible name contains the visible text (WCAG 2.5.3) in both
+      // translations; here they are keys, so only the wiring is checked.
+      expect(button.textContent).toBe("live.destinationRecalculate");
+      fireEvent.click(button);
+
+      expect(onRecalculate).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers no recalculation with nobody to recalculate from", () => {
+      renderCard({ meetingBasis: "stored", onRecalculate: null });
+
+      expect(
+        screen.queryByRole("button", {
+          name: "live.destinationRecalculateLabel",
+        }),
+      ).toBeNull();
+    });
+
+    it("leaves a live midpoint unexplained", () => {
+      renderCard({ meetingBasis: "distance", onRecalculate: vi.fn() });
+
+      expect(screen.queryByText("live.destinationSetHint")).toBeNull();
+      expect(screen.queryByText("live.heldHint")).toBeNull();
+      expect(
+        screen.queryByRole("button", {
+          name: "live.destinationRecalculateLabel",
+        }),
+      ).toBeNull();
+    });
+
+    it("keeps the venue's title when one is picked here", () => {
+      renderCard({ meetingBasis: "stored", selectedVenueName: "Cafe Roma" });
+
+      expect(screen.getByText('live.meetAt:{"name":"Cafe Roma"}')).toBeTruthy();
+      expect(screen.queryByText("live.destinationSetHint")).toBeNull();
+    });
+  });
+
+  // Setting off is the moment the destination has to be written down: the
+  // navigation app takes the screen, and the browser's connection with it.
+  it("tells the page when either navigation button is tapped, and still follows the link", () => {
+    const onNavigate = vi.fn();
+    renderCard({ onNavigate });
+
+    for (const name of ["live.navigateWaze", "live.navigateGoogle"]) {
+      const link = screen.getByRole("link", { name });
+      // Not cancelled: the anchor must still open the navigation app.
+      expect(fireEvent.click(link)).toBe(true);
+    }
+
+    expect(onNavigate).toHaveBeenCalledTimes(2);
   });
 
   it("driving/walking toggle calls onProfileChange", () => {

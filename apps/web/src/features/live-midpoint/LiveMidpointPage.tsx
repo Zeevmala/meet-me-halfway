@@ -167,6 +167,7 @@ function LiveMidpointInner({ uid }: { uid: string }) {
       ownName: session.ownName,
       sessionStatus: session.status,
       serverTimeOffsetMs,
+      storedDestination: session.destination?.point ?? null,
     });
   }, [
     runtime,
@@ -176,6 +177,7 @@ function LiveMidpointInner({ uid }: { uid: string }) {
     session.code,
     session.ownName,
     session.status,
+    session.destination,
     geo.position,
     geo.accuracy,
     serverTimeOffsetMs,
@@ -243,17 +245,39 @@ function LiveMidpointInner({ uid }: { uid: string }) {
     [routes],
   );
 
+  // Everyone else in the session: the ones publishing, and the ones who left
+  // the app without leaving the session, whose pills stay, greyed. Someone
+  // away is by definition not occupying a slot of the vector.
+  const { away } = session;
   const badgeParticipants = useMemo(
     () =>
-      slots.occupied
-        .filter((slot) => slot !== slots.ownSlot)
-        .map((slot) => ({
-          index: slot,
-          connected: true,
-          name: slots.names[slot] ?? null,
-        })),
-    [slots],
+      [
+        ...slots.occupied
+          .filter((slot) => slot !== slots.ownSlot)
+          .map((slot) => ({
+            index: slot,
+            connected: true,
+            name: slots.names[slot] ?? null,
+          })),
+        ...away
+          .filter((person) => slots.positions[person.index] == null)
+          .map((person) => ({
+            index: person.index,
+            connected: false,
+            name: person.name,
+          })),
+      ].sort((a, b) => a.index - b.index),
+    [slots, away],
   );
+
+  // `slots` is a new object on every fix; the session's own array is handed
+  // on untouched whenever the filter drops nobody, which is nearly always.
+  const awayParticipants = useMemo(() => {
+    const absent = away.filter(
+      (person) => slots.positions[person.index] == null,
+    );
+    return absent.length === away.length ? away : absent;
+  }, [slots, away]);
 
   const otherParticipants = useMemo<OtherParticipantView[]>(() => {
     const out: OtherParticipantView[] = [];
@@ -271,6 +295,36 @@ function LiveMidpointInner({ uid }: { uid: string }) {
     }
     return out;
   }, [slots, routes]);
+
+  // ── Setting off stores where to ──
+  // The first Navigate tap writes down the destination this device shows, so
+  // it stands once the people it was worked out from stop reporting — which
+  // tapping Navigate is itself the cause of. From then on every device shows
+  // and routes to the stored point, so a later tap writes only if this device
+  // shows something else: a venue picked here.
+  //
+  // Read through a ref: the card is memoised, and a handler rebuilt on every
+  // GPS fix would re-render it for nothing.
+  const shownDestination = graph.destination ?? graph.midpoint;
+  const navigateRef = useRef({
+    shown: shownDestination,
+    stored: session.destination?.point ?? null,
+    store: session.setDestination,
+    enabled: session.canStoreDestination,
+  });
+  navigateRef.current = {
+    shown: shownDestination,
+    stored: session.destination?.point ?? null,
+    store: session.setDestination,
+    enabled: session.canStoreDestination,
+  };
+  const handleNavigate = useCallback(() => {
+    const { shown, stored, store, enabled } = navigateRef.current;
+    if (!enabled || shown === null) return;
+    if (stored !== null && stored.lat === shown.lat && stored.lng === shown.lng)
+      return;
+    store(shown);
+  }, []);
 
   // ── Initialize: stream GPS, and create or join the session ──
   // Both effects are plain start/stop pairs with no run-once guard. They used
@@ -319,20 +373,26 @@ function LiveMidpointInner({ uid }: { uid: string }) {
   // `presence` node owns that write, with the debounce, admission control,
   // retry, timeout and breaker every other effectful node gets.
 
-  // ── beforeunload cleanup ──
-  const cleanupRef = useRef(session.cleanup);
-  cleanupRef.current = session.cleanup;
-  const geoStopRef = useRef(geo.stop);
-  geoStopRef.current = geo.stop;
+  // ── Leaving the page ──
+  // Take own position down at once, rather than when the server notices the
+  // socket has gone. Only that: `beforeunload` and `pagehide` announce a
+  // departure the page does not always make — a navigation handed to another
+  // app, a prompt dismissed — and this used to stop GPS and detach the
+  // session listener as well, neither of which anything restarted. The page
+  // lived on, deaf: everyone else went "Outdated" and then, two minutes
+  // later, was gone from it. A page that really is unloading takes its
+  // listener and its GPS watch with it; one that is not keeps them, and the
+  // next heartbeat puts the position back.
+  const withdrawRef = useRef(session.withdraw);
+  withdrawRef.current = session.withdraw;
 
   useEffect(() => {
     const handleUnload = () => {
-      geoStopRef.current();
-      cleanupRef.current();
+      withdrawRef.current();
     };
-    // Restored from the back/forward cache, the page comes back without the
-    // listener and GPS that pagehide tore down, and nothing restarts them:
-    // the map froze on its last frame. A reload rebuilds both.
+    // Restored from the back/forward cache, the page comes back with its
+    // socket closed by the freeze and its GPS watch suspended; a reload
+    // rebuilds both from a known state.
     const handleShow = (event: PageTransitionEvent) => {
       if (event.persisted) window.location.reload();
     };
@@ -440,7 +500,10 @@ function LiveMidpointInner({ uid }: { uid: string }) {
             ownIndex={ownIndex}
             ownName={session.ownName}
             onNameChange={session.setOwnName}
-            canInvite={session.participants.length + 1 < MAX_PARTICIPANTS}
+            canInvite={
+              session.participants.length + awayParticipants.length + 1 <
+              MAX_PARTICIPANTS
+            }
             participants={badgeParticipants}
           />
         )}
@@ -478,8 +541,11 @@ function LiveMidpointInner({ uid }: { uid: string }) {
           </div>
         )}
 
+        {/* The card is there whenever there is somewhere to go — not only
+            while someone else is reporting. Keyed on that, the other person
+            switching apps swapped it for "Waiting for others to join". */}
         {session.code &&
-          (isConnected && graph.midpoint && ownPosition ? (
+          (graph.midpoint && ownPosition ? (
             <>
               {placesEnabled && (
                 <Suspense fallback={null}>
@@ -496,12 +562,19 @@ function LiveMidpointInner({ uid }: { uid: string }) {
                 ownPosition={ownPosition}
                 ownRoute={routes[ownIndex] ?? null}
                 otherParticipants={otherParticipants}
-                destination={graph.destination ?? graph.midpoint}
+                awayParticipants={awayParticipants}
+                destination={shownDestination ?? graph.midpoint}
                 travelProfile={graph.travelProfile}
                 onProfileChange={handleProfileChange}
                 selectedVenueName={graph.selectedVenue?.displayName ?? null}
                 meetingBasis={graph.meetingBasis}
                 routesStale={graph.routesDegraded}
+                onNavigate={handleNavigate}
+                onRecalculate={
+                  graph.meetingBasis === "stored" && isConnected
+                    ? session.clearDestination
+                    : null
+                }
               />
             </>
           ) : (

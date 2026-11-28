@@ -186,33 +186,104 @@ describe("SessionBadge", () => {
     expect(btn.textContent).toContain("zeev");
   });
 
-  it("shows 'You' for an empty ownName", () => {
-    renderBadge({ ownName: "" });
-    const btn = screen.getByLabelText("live.editName") as HTMLButtonElement;
-    expect(btn.textContent).toContain("live.you");
+  // Until someone types a name, everyone else reads their device type. The
+  // pill is where a name is typed, and it used to say "You" — so nobody did,
+  // and two friends looked at "Android" and "iPhone".
+  describe("with no name chosen", () => {
+    /** What `getOrCreateDisplayName` derives under jsdom's user agent. */
+    const DEVICE_LABEL = "Linux";
+
+    it.each(["", DEVICE_LABEL])("invites one (ownName %j)", (ownName) => {
+      renderBadge({ ownName });
+
+      const pill = screen.getByRole("button", { name: "live.addName" });
+      expect(pill.textContent).toBe("live.addName");
+      expect(pill.classList.contains("live-pill--cta")).toBe(true);
+    });
+
+    it("opens empty, not on the label the device made up", () => {
+      renderBadge({ ownName: DEVICE_LABEL });
+
+      fireEvent.click(screen.getByRole("button", { name: "live.addName" }));
+
+      const input = screen.getByLabelText("live.editName") as HTMLInputElement;
+      expect(input.value).toBe("");
+      expect(input.placeholder).toBe("live.namePlaceholder");
+    });
+
+    it("commits what is typed", () => {
+      const onNameChange = vi.fn();
+      renderBadge({ ownName: DEVICE_LABEL, onNameChange });
+      fireEvent.click(screen.getByRole("button", { name: "live.addName" }));
+
+      const input = screen.getByLabelText("live.editName");
+      fireEvent.change(input, { target: { value: "Dana" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+
+      expect(onNameChange).toHaveBeenCalledWith("Dana");
+    });
+
+    it("stops inviting once a name is chosen", () => {
+      renderBadge({ ownName: "Dana" });
+
+      expect(screen.queryByRole("button", { name: "live.addName" })).toBeNull();
+      const pill = screen.getByRole("button", { name: "live.editName" });
+      expect(pill.classList.contains("live-pill--cta")).toBe(false);
+    });
   });
 
-  it("shows first letter for named participants and index for unnamed", () => {
-    const { container } = render(
-      <SessionBadge
-        code={CODE}
-        phase="connected"
-        ownConnected={true}
-        ownIndex={0}
-        ownName="Zeev"
-        onNameChange={vi.fn()}
-        canInvite
-        participants={[
-          { index: 1, connected: true, name: "Alex" },
-          { index: 2, connected: false, name: null },
-        ]}
-      />,
-    );
+  describe("other people's pills", () => {
+    const others = (
+      ...people: Array<[ParticipantIndex, string | null, boolean?]>
+    ) =>
+      people.map(([index, name, connected = true]) => ({
+        index,
+        name,
+        connected,
+      }));
 
-    const pills = container.querySelectorAll("div.live-pill");
-    expect(pills.length).toBe(2);
-    expect(pills[0]!.textContent).toContain("A");
-    expect(pills[1]!.textContent).toContain("3");
+    const pillTexts = (container: HTMLElement) =>
+      [...container.querySelectorAll("div.live-pill")].map(
+        (pill) => pill.textContent,
+      );
+
+    // The name was on nobody's pill: one letter, for a friend whose whole
+    // name would have fitted.
+    it("carry the name while there is room, and the slot number without one", () => {
+      const { container } = renderBadge({
+        participants: others([1, "Alex"], [2, null]),
+      });
+
+      expect(pillTexts(container)).toEqual(["Alex", "3"]);
+    });
+
+    it("fall back to initials once there are too many for a phone", () => {
+      const { container } = renderBadge({
+        participants: others([1, "Alex"], [2, "דני"], [3, null]),
+      });
+
+      expect(pillTexts(container)).toEqual(["A", "ד", "4"]);
+    });
+
+    it("stay, greyed, for someone who left the app", () => {
+      const { container } = renderBadge({
+        participants: others([1, "Alex", false], [2, "Dana", true]),
+      });
+
+      const [away, here] = container.querySelectorAll("div.live-pill");
+      expect(away!.classList.contains("live-pill--away")).toBe(true);
+      expect(
+        away!
+          .querySelector(".live-pill-dot")!
+          .classList.contains("live-pill-dot--gray"),
+      ).toBe(true);
+      expect(here!.classList.contains("live-pill--away")).toBe(false);
+      expect(
+        here!
+          .querySelector(".live-pill-dot")!
+          .classList.contains("live-pill-dot--p2"),
+      ).toBe(true);
+    });
   });
 
   it("clicking own pill opens an input pre-filled with ownName", () => {

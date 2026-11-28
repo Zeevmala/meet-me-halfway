@@ -58,6 +58,20 @@ export interface AppConfig {
    */
   readonly balancedMeeting: boolean;
   /**
+   * Store the destination people set off for (`sessions/{code}/destination`),
+   * so it outlives the positions it was worked out from.
+   *
+   * On unless `VITE_STORED_DESTINATION` is `false`. It is a switch to turn
+   * the feature off, not one to turn it on: the rules that accept the field
+   * have been live since #119, and a deployment that forgot an opt-in would
+   * go on losing the meeting point the moment somebody tapped Navigate.
+   *
+   * Off, nothing is written and nothing is read — a record left by another
+   * client is ignored. `public/privacy.html` describes the field; a change to
+   * who may read it or how long it is kept changes the policy with it.
+   */
+  readonly storedDestination: boolean;
+  /**
    * `host:port` of a Realtime Database emulator, for end-to-end tests only.
    *
    * The e2e suite drives the real client against the emulator loaded with the
@@ -88,6 +102,7 @@ export function createAppConfig(): AppConfig {
     recaptchaSiteKey: orNull(import.meta.env.VITE_RECAPTCHA_SITE_KEY),
     sentryDsn: orNull(import.meta.env.VITE_SENTRY_DSN),
     balancedMeeting: import.meta.env.VITE_BALANCED_MEETING === "true",
+    storedDestination: import.meta.env.VITE_STORED_DESTINATION !== "false",
     rtdbEmulatorHost: orNull(import.meta.env.VITE_RTDB_EMULATOR_HOST),
   };
 }

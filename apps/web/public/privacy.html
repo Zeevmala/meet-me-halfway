@@ -77,7 +77,7 @@
       </header>
 
       <h1>Privacy Policy</h1>
-      <p class="muted">Last updated: October 31, 2026</p>
+      <p class="muted">Last updated: November 28, 2026</p>
 
       <p>
         Meet Me Halfway has no server of its own. It runs in your browser and uses the
@@ -99,10 +99,16 @@
           permission.
         </li>
         <li>
+          When someone in a session taps a navigation button, the
+          <strong>meeting point</strong> on their screen is stored with the session,
+          so it stays put after people set off. It is a place between you, not
+          anyone's position, and anyone in the session can clear it.
+        </li>
+        <li>
           A small <strong>session record</strong> &mdash; the code, when it was created,
-          and random IDs for the people in it &mdash; is
-          <strong>not deleted automatically</strong>. After 24 hours nobody but us can
-          open it.
+          random IDs for the people in it, and the stored meeting point if there is
+          one &mdash; is <strong>not deleted automatically</strong>. After 24 hours
+          nobody but us can open it.
         </li>
         <li>
           Mapbox receives everyone's location to draw the map and the routes. If venue
@@ -138,6 +144,17 @@
         In the database, each update replaces the one before it, so no history of where
         you have been is kept there.
       </p>
+      <p>
+        One more thing is stored, once, when anyone in the session taps
+        <strong>Waze</strong> or <strong>Google Maps</strong>: the
+        <strong>meeting point</strong> that device was showing &mdash; the midpoint
+        between the people sharing at that moment, or the venue picked on that device
+        &mdash; with the time and which of the five places in the session the person
+        who tapped holds. Everyone in the session is then shown that point and routed
+        to it. Without it the meeting point would vanish as people set off, because
+        their positions are deleted when they leave the page. It is one point between
+        the people in the session; nobody's own position is stored with it.
+      </p>
 
       <h2>Who can see it</h2>
       <ul>
@@ -145,14 +162,16 @@
           <strong>Everyone who has joined the session.</strong> Anyone who has the link
           can join while there is room &mdash; five people at most, in the order they
           arrive &mdash; and everyone who has joined sees the live location, display
-          name and random ID of everyone sharing. Opening the link joins the session.
+          name and random ID of everyone sharing, and the stored meeting point if
+          there is one. Opening the link joins the session.
           Share the link only with people you want to see your location, and remember
           that they can pass it on.
         </li>
         <li>
           <strong>Anyone who has the session link, without joining,</strong> such as
           someone who opens it once the session is full, can see when the session was
-          created and the random IDs of the people in it, but no locations or names.
+          created and the random IDs of the people in it, but no locations or names,
+          and not the stored meeting point.
         </li>
         <li>
           <strong>Nobody but us, after 24 hours.</strong> From 24 hours after a session
@@ -174,10 +193,23 @@
           back while the page is still open, the app starts sharing again.
         </li>
         <li>
+          <strong>On the other people's screens,</strong> your position disappears
+          when the database deletes it. Your display name stays in their list, marked
+          as away, and the meeting point stays where it was, until they close or
+          reload the page. Nothing is stored for that: it is what their page had
+          already been shown.
+        </li>
+        <li>
+          <strong>The stored meeting point</strong> is kept until someone in the
+          session taps Recalculate, which deletes it, or another navigation tap
+          replaces it. Otherwise it stays with the session record, below.
+        </li>
+        <li>
           <strong>The session record</strong> holds the session code, when the session
           was created, and the random IDs of the person who created it and of everyone
-          who joined. It is <strong>not deleted automatically</strong>. It stays in the
-          database until we delete it; after 24 hours, nobody but us can open it.
+          who joined, and the stored meeting point if nobody cleared it. It is
+          <strong>not deleted automatically</strong>. It stays in the database until we
+          delete it; after 24 hours, nobody but us can open it.
         </li>
         <li>
           <strong>Your random ID</strong> is kept by Firebase Authentication, with when
@@ -294,8 +326,12 @@
           and tap Try again, or reload the page.
         </li>
         <li>
-          <strong>Choose the name others see</strong> by tapping your name in the
-          session badge.
+          <strong>Clear the stored meeting point</strong> by tapping Recalculate on
+          the meeting-point card while someone else in the session is sharing.
+        </li>
+        <li>
+          <strong>Choose the name others see</strong> by tapping &ldquo;Add your
+          name&rdquo;, or your name, in the session badge.
         </li>
         <li>
           <strong>Share the link carefully.</strong> For 24 hours, anyone who has it

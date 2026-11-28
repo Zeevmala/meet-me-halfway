@@ -67,6 +67,7 @@ The centroid is right while people are deciding and wrong once they are driving.
 - **Why session level and not the creator's record.** The meeting-point branch (`claude/nifty-mayer-iv17gy`) publishes `mlat`/`mlng` inside `participants/0`, which is deleted when the creator disconnects. The creator tapping Navigate is exactly that disconnect. The two fit together: the balanced point decides *where*, this field records *that it was agreed*.
 - **Rollout.** Expand/contract. The session node has `$other: false`, so the rules that accept `destination` deploy one release before any client writes it. The client ships behind a flag in the first release.
 - **Privacy.** A stored destination is a location derived from positions. `public/privacy.html` changes in the same pull request, with a rules test for "readable only by people who joined".
+- **What the measurement missed.** It assumed a silent peer's record lingers for two minutes. It does not: `onDisconnect` deletes it when the socket closes, which on a phone is seconds after the page goes to the background. So the collapse was immediate, and it also happened with no Navigate tap at all — a reply in WhatsApp was enough. Slice 1b therefore ships with two things this design did not list: with nothing stored and nobody else reporting, a device keeps the last meeting point it showed (`meetingBasis: "held"`, local, never fed to a centroid another present device computes), and people who left keep a row as away, by name only.
 
 ### Screen stays on (slice 2)
 
@@ -104,8 +105,8 @@ The adoption note (`design/adoption/meet-me-halfway.md` in the factory) lists fo
 | # | Slice | Done when | Built by |
 | --- | --- | --- | --- |
 | 1a | Rules accept `destination` | rules tests cover holder write, non-holder denial, range, extra field; deployed. **Deployed 2026-11-26 (#119)** | session (schema is ask-first) |
-| 1b | Client writes and reads it, behind a flag | unit tests on the node; e2e: A taps Navigate, B still has a destination at 121 s | session |
-| 1c | Flag on, privacy policy updated | one release after 1a | session |
+| 1b | Client writes and reads it, behind a flag | unit tests on the node; e2e: A taps Navigate, B still has a destination at 121 s. **Built 2026-11-28**, with 1c: e2e asserts the stronger case — B alone, reloaded, still has it | session |
+| 1c | Flag on, privacy policy updated | one release after 1a. **Built 2026-11-28**: 1a had been live for two releases (#119, #120), so the switch is `VITE_STORED_DESTINATION`, on unless `false` | session |
 | 2 | Wake lock | test with a fake `navigator.wakeLock`: requested on publish, released on hide, re-requested on show | factory ticket |
 | 3 | Hosting serves asset links | `firebase.json` test; live fetch returns JSON | session (touches `firebase.json`) |
 | 4 | Android shell and CI build | signed `.aab` artifact from CI; installs; opens full screen; `/?code=` link opens the app | session (touches `.github/`) |

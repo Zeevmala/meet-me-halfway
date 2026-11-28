@@ -71,6 +71,7 @@ export const DEFAULT_SOURCES: GraphSources = {
   ownName: "",
   sessionStatus: "idle",
   serverTimeOffsetMs: 0,
+  storedDestination: null,
 };
 
 const NO_FLAGS: readonly boolean[] = Object.freeze(
@@ -86,8 +87,9 @@ const NO_LIVENESS: LivenessResult = Object.freeze({
 export interface GraphSnapshot {
   readonly slots: SlotVector;
   /**
-   * The meeting point: balanced by travel time when `meetingBasis` says so,
-   * the geographic centroid otherwise.
+   * The meeting point, and `meetingBasis` says where it comes from: the stored
+   * destination, the point balanced by travel time, the geographic centroid,
+   * or — with nobody else reporting — the last one this device showed.
    */
   readonly midpoint: LatLng | null;
   readonly meetingBasis: MeetingBasis;
@@ -186,6 +188,16 @@ export function createRuntime(
    * on the creator's device, what the creator published on everyone else's.
    */
   let published: LatLng | null = null;
+  /**
+   * The last meeting point this device showed, kept for when it is alone.
+   *
+   * Local history, which a value every device must agree on may not be made
+   * of — and this one is not such a value: it is read only while fewer than
+   * two people are counted, and a device in that state has nobody present to
+   * disagree with. The moment a second person reports, both are back on the
+   * centroid of the same two records.
+   */
+  let held: LatLng | null = null;
   let phase: SessionPhase = "idle";
   // One timer for the whole liveness concern, armed at the next instant some
   // participant's staleness flips. Replaces a 10s setInterval that ran for the
@@ -390,7 +402,14 @@ export function createRuntime(
           let next = centroid;
           meetingBasis = "distance";
           published = null;
-          if (centroid === null) {
+          const stored = sources.storedDestination;
+          if (stored !== null) {
+            // The session wrote down where it is going. That stands over
+            // anything worked out from whoever is still reporting — people on
+            // their way stop reporting — and the matrix is not asked about a
+            // question already settled.
+            meeting.request(null);
+          } else if (centroid === null) {
             meeting.request(null);
           } else if (slots.ownSlot === CREATOR_SLOT) {
             // One device works the point out — the creator's, which the rules
@@ -438,11 +457,23 @@ export function createRuntime(
                   ?.meet ?? null;
             }
           }
-          if (published !== null) {
+          if (stored !== null) {
+            next = stored;
+            meetingBasis = "stored";
+          } else if (published !== null) {
             next = published;
             meetingBasis = "time";
           }
+          // Alone, with nothing stored: keep the last point shown. A position
+          // is deleted the moment its connection drops, so the other person
+          // switching apps took the midpoint, the routes and the card with it
+          // and left "Waiting for others to join" about someone who had.
+          if (next === null && held !== null) {
+            next = held;
+            meetingBasis = "held";
+          }
           if (!sameLatLng(next, midpoint)) midpoint = next;
+          held = midpoint;
           break;
         }
         case "venues": {

@@ -4,7 +4,7 @@ import type { SessionPhase } from "../graph/types";
 import type { ParticipantIndex } from "../lib/participant-config";
 import { isDerivedName, participantInitial } from "../lib/display-name";
 import { useShareLink } from "../hooks/useShareLink";
-import { CheckGlyph, ShareGlyph } from "./icons";
+import { CheckGlyph, PencilGlyph, ShareGlyph } from "./icons";
 import "../styles/live-midpoint.css";
 
 interface SessionBadgeProps {
@@ -21,12 +21,22 @@ interface SessionBadgeProps {
    * here now.
    */
   canInvite: boolean;
+  /**
+   * Everyone else, by slot. `connected: false` is someone who left the app
+   * without leaving the session: their pill stays, greyed.
+   */
   participants: Array<{
     index: ParticipantIndex;
     connected: boolean;
     name: string | null;
   }>;
 }
+
+/**
+ * Up to this many other people get their name on their pill; past it there is
+ * no room on a phone, and the pills fall back to initials.
+ */
+const NAMED_PILLS_MAX = 2;
 
 /** Top bar overlay: session code (and invite), live dot, participant pills. */
 export default memo(function SessionBadge({
@@ -53,10 +63,16 @@ export default memo(function SessionBadge({
     }
   }, [editing]);
 
+  // A device label ("iPhone", "Windows") is what everyone else reads until
+  // this person types a name, and nothing said the pill was where to type it:
+  // it read "You", and two friends sat looking at "Android" and "iPhone".
+  const named = ownName.trim().length > 0 && !isDerivedName(ownName);
+
   const startEdit = useCallback(() => {
-    setDraft(ownName);
+    // Nothing to edit in a label the device made up: start empty.
+    setDraft(named ? ownName : "");
     setEditing(true);
-  }, [ownName]);
+  }, [named, ownName]);
 
   const commit = useCallback(() => {
     const trimmed = draft.trim();
@@ -83,12 +99,9 @@ export default memo(function SessionBadge({
     [commit, cancel],
   );
 
-  // Show the chosen name; fall back to a generic "You" for the auto-derived
-  // device label so the self pill never reads as a cryptic OS initial.
-  const ownLabel =
-    ownName.trim().length > 0 && !isDerivedName(ownName)
-      ? ownName
-      : t("live.you");
+  // The chosen name, or the invitation to choose one.
+  const ownLabel = named ? ownName : t("live.addName");
+  const showNames = participants.length <= NAMED_PILLS_MAX;
 
   return (
     <header className="live-badge live-glass">
@@ -123,6 +136,9 @@ export default memo(function SessionBadge({
               className="live-pill-input"
               type="text"
               value={draft}
+              placeholder={t("live.namePlaceholder")}
+              autoComplete="given-name"
+              enterKeyHint="done"
               maxLength={20}
               onChange={(e) => setDraft(e.target.value)}
               onBlur={commit}
@@ -133,24 +149,35 @@ export default memo(function SessionBadge({
         ) : (
           <button
             type="button"
-            className="live-pill live-pill--editable"
+            className={`live-pill live-pill--editable${named ? "" : " live-pill--cta"}`}
             onClick={startEdit}
-            aria-label={t("live.editName")}
+            aria-label={t(named ? "live.editName" : "live.addName")}
           >
             <span
               className={`live-pill-dot ${ownConnected ? `live-pill-dot--p${ownIndex}` : "live-pill-dot--gray"}`}
             />
             <span className="live-pill-label">{ownLabel}</span>
+            {!named && <PencilGlyph size={12} />}
           </button>
         )}
         {participants.map((p) => {
           const letter = participantInitial(p.name, p.index);
           return (
-            <div key={p.index} className="live-pill">
+            <div
+              key={p.index}
+              className={`live-pill${p.connected ? "" : " live-pill--away"}`}
+              title={p.name ?? undefined}
+            >
               <span
                 className={`live-pill-dot ${p.connected ? `live-pill-dot--p${p.index}` : "live-pill-dot--gray"}`}
               />
-              {letter}
+              {showNames && p.name ? (
+                <span className="live-pill-label live-pill-label--peer">
+                  {p.name}
+                </span>
+              ) : (
+                letter
+              )}
             </div>
           );
         })}

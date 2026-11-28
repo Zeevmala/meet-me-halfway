@@ -13,6 +13,7 @@ import type { TimerId } from "../../../core/dag/resource";
 
 const TEL_AVIV: LatLng = { lat: 32.08, lng: 34.78 };
 const JERUSALEM: LatLng = { lat: 31.77, lng: 35.21 };
+const HAIFA: LatLng = { lat: 32.794, lng: 34.9896 };
 
 function route(distance: number): RouteInfo {
   return {
@@ -664,9 +665,10 @@ describe("createRuntime — departed peers and stale routes", () => {
     };
   }
 
-  // After the only peer left, the midpoint went null but the last route set
-  // stayed on the map and in the card, with nothing left to replace it.
-  it("drops every route when the last peer leaves", async () => {
+  // After the only peer left, their route stayed on the map and in the card
+  // with nothing left to replace it. Their route goes; the meeting point and
+  // own route to it do not — see "a meeting point that holds" below.
+  it("drops the route of a peer who left, and keeps own", async () => {
     const h = createHarness({ placesEnabled: false });
     const r = createRuntime(h.ports);
     r.setSources(session([peer(1, JERUSALEM, h.now())]));
@@ -675,8 +677,8 @@ describe("createRuntime — departed peers and stale routes", () => {
 
     r.setSources({ participants: [] });
 
-    expect(r.getSnapshot().midpoint).toBeNull();
-    expect(r.getSnapshot().routes.filter(Boolean)).toHaveLength(0);
+    expect(r.getSnapshot().routes[1]).toBeNull();
+    expect(r.getSnapshot().routes[0]).not.toBeNull();
     r.dispose();
   });
 
@@ -685,18 +687,27 @@ describe("createRuntime — departed peers and stale routes", () => {
   it("stops counting a departed peer toward the midpoint and routes", async () => {
     const h = createHarness({ placesEnabled: false });
     const r = createRuntime(h.ports);
-    r.setSources(session([peer(1, JERUSALEM, h.now())]));
+    r.setSources(
+      session([peer(1, JERUSALEM, h.now()), peer(2, HAIFA, h.now())]),
+    );
     await h.advance(10_000);
-    expect(r.getSnapshot().midpoint).not.toBeNull();
+    const withThree = r.getSnapshot().midpoint;
 
-    await h.advance(DEPARTED_THRESHOLD_MS);
+    // Slot 2 keeps reporting; slot 1 falls silent.
+    for (let t = 0; t < DEPARTED_THRESHOLD_MS; t += 10_000) {
+      await h.advance(10_000);
+      r.setSources({
+        participants: [peer(1, JERUSALEM, 0), peer(2, HAIFA, h.now())],
+      });
+    }
 
     const snapshot = r.getSnapshot();
     expect(snapshot.slots.departed[1]).toBe(true);
     expect(snapshot.slots.positions[1]).toEqual(JERUSALEM); // still drawn
-    expect(snapshot.midpoint).toBeNull();
+    expect(snapshot.slots.counted).toEqual([0, 2]);
+    expect(snapshot.midpoint).not.toEqual(withThree);
+    expect(snapshot.meetingBasis).toBe("distance");
     expect(snapshot.routes[1]).toBeNull();
-    expect(snapshot.phase).toBe("waiting");
     r.dispose();
   });
 
@@ -986,5 +997,181 @@ describe("createRuntime — meeting point balanced by travel time", () => {
     await h.advance(10_000);
 
     expect(fetchMatrix).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A position is deleted the moment its connection drops, and tapping Navigate
+ * is what drops it: the page goes to the background behind the navigation app.
+ * The meeting point used to be derived from whoever was still reporting and
+ * from nothing else, so it — with the routes, the card and the camera — went
+ * the instant the other person left the app.
+ */
+describe("createRuntime — a meeting point that holds", () => {
+  function session(participants: ParticipantSource[]) {
+    return {
+      sessionCode: "ABC234",
+      ownUid: "own-uid",
+      ownSlot: 1 as const,
+      ownPosition: TEL_AVIV,
+      ownAccuracy: 10,
+      ownName: "Me",
+      sessionStatus: "ready" as const,
+      participants,
+    };
+  }
+  const STORED: LatLng = { lat: 31.9, lng: 34.95 };
+
+  it("keeps the last meeting point when the only other person stops reporting", async () => {
+    const h = createHarness({ placesEnabled: false });
+    const r = createRuntime(h.ports);
+    r.setSources(session([peer(0, JERUSALEM, h.now())]));
+    await h.advance(10_000);
+    const shown = r.getSnapshot().midpoint;
+    expect(shown).not.toBeNull();
+    expect(r.getSnapshot().meetingBasis).toBe("distance");
+
+    r.setSources({ participants: [] });
+
+    const alone = r.getSnapshot();
+    expect(alone.midpoint).toBe(shown);
+    expect(alone.meetingBasis).toBe("held");
+    expect(alone.destination).toEqual(shown);
+    // Own route still answers that destination; theirs is gone with them.
+    expect(alone.routes[1]).not.toBeNull();
+    expect(alone.routes[0]).toBeNull();
+    r.dispose();
+  });
+
+  it("holds through a silent peer's departure too, not only a deleted record", async () => {
+    const h = createHarness({ placesEnabled: false });
+    const r = createRuntime(h.ports);
+    r.setSources(session([peer(0, JERUSALEM, h.now())]));
+    await h.advance(10_000);
+    const shown = r.getSnapshot().midpoint;
+
+    await h.advance(DEPARTED_THRESHOLD_MS);
+
+    const snapshot = r.getSnapshot();
+    expect(snapshot.slots.departed[0]).toBe(true);
+    expect(snapshot.midpoint).toBe(shown);
+    expect(snapshot.meetingBasis).toBe("held");
+    expect(snapshot.phase).toBe("waiting");
+    r.dispose();
+  });
+
+  it("goes back to the live centroid the moment someone reports again", async () => {
+    const h = createHarness({ placesEnabled: false });
+    const r = createRuntime(h.ports);
+    r.setSources(session([peer(0, JERUSALEM, h.now())]));
+    await h.advance(10_000);
+    r.setSources({ participants: [] });
+    expect(r.getSnapshot().meetingBasis).toBe("held");
+
+    r.setSources({ participants: [peer(0, HAIFA, h.now())] });
+
+    const back = r.getSnapshot();
+    expect(back.meetingBasis).toBe("distance");
+    expect(back.midpoint?.lat).toBeGreaterThan(TEL_AVIV.lat); // towards Haifa
+    r.dispose();
+  });
+
+  it("has nothing to hold before anyone else has reported", () => {
+    const h = createHarness({ placesEnabled: false });
+    const r = createRuntime(h.ports);
+    r.setSources(session([]));
+
+    expect(r.getSnapshot().midpoint).toBeNull();
+    expect(r.getSnapshot().phase).toBe("waiting");
+    r.dispose();
+  });
+
+  it("shows the stored destination over the centroid, on its own basis", async () => {
+    const h = createHarness({ placesEnabled: false });
+    const r = createRuntime(h.ports);
+    r.setSources(session([peer(0, JERUSALEM, h.now())]));
+    await h.advance(10_000);
+
+    r.setSources({ storedDestination: STORED });
+
+    expect(r.getSnapshot().midpoint).toEqual(STORED);
+    expect(r.getSnapshot().meetingBasis).toBe("stored");
+    expect(r.getSnapshot().destination).toEqual(STORED);
+
+    // Routes follow it.
+    const fetchRoute = vi.mocked(h.ports.fetchRoute);
+    fetchRoute.mockClear();
+    await h.advance(10_000);
+    expect(fetchRoute).toHaveBeenCalled();
+    for (const call of fetchRoute.mock.calls) expect(call[1]).toEqual(STORED);
+    r.dispose();
+  });
+
+  it("stands when everyone else has gone, and for a device that arrives alone", async () => {
+    const h = createHarness({ placesEnabled: false });
+    const r = createRuntime(h.ports);
+    // A reload after both people set off: nobody reporting, nothing held —
+    // only what the database kept.
+    r.setSources({ ...session([]), storedDestination: STORED });
+
+    expect(r.getSnapshot().midpoint).toEqual(STORED);
+    expect(r.getSnapshot().meetingBasis).toBe("stored");
+
+    await h.advance(10_000);
+    expect(r.getSnapshot().routes[1]).not.toBeNull();
+    r.dispose();
+  });
+
+  it("does not move with the people it was worked out from", async () => {
+    const h = createHarness({ placesEnabled: false });
+    const r = createRuntime(h.ports);
+    r.setSources({
+      ...session([peer(0, JERUSALEM, h.now())]),
+      storedDestination: STORED,
+    });
+    await h.advance(10_000);
+
+    r.setSources({ participants: [peer(0, HAIFA, h.now())] });
+
+    expect(r.getSnapshot().midpoint).toEqual(STORED);
+    r.dispose();
+  });
+
+  it("follows people again once the stored destination is cleared", async () => {
+    const h = createHarness({ placesEnabled: false });
+    const r = createRuntime(h.ports);
+    r.setSources({
+      ...session([peer(0, JERUSALEM, h.now())]),
+      storedDestination: STORED,
+    });
+    await h.advance(10_000);
+
+    r.setSources({ storedDestination: null });
+
+    expect(r.getSnapshot().meetingBasis).toBe("distance");
+    expect(r.getSnapshot().midpoint).not.toEqual(STORED);
+    r.dispose();
+  });
+
+  // The matrix is billed per person x candidate, and its answer would be
+  // overridden anyway.
+  it("asks no matrix while a destination is stored", async () => {
+    const h = createHarness({ placesEnabled: false });
+    const r = createRuntime(h.ports);
+    r.setSources({
+      ...session([peer(0, JERUSALEM, h.now())]),
+      ownSlot: 0,
+      participants: [peer(1, JERUSALEM, h.now())],
+      storedDestination: STORED,
+    });
+
+    await h.advance(30_000);
+
+    expect(h.ports.fetchMatrix).not.toHaveBeenCalled();
+    // And the creator's record carries no balanced point beside it.
+    const writes = vi.mocked(h.ports.writePresence).mock.calls;
+    expect(writes.length).toBeGreaterThan(0);
+    for (const write of writes) expect(write[2].meet ?? null).toBeNull();
+    r.dispose();
   });
 });
