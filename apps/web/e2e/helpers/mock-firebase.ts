@@ -32,10 +32,22 @@ function unsignedIdToken(uid: string): string {
 }
 
 /**
- * Answer Firebase Auth's anonymous sign-in for this page.
+ * Every request for reCAPTCHA, which `setupFirebaseMocks` aborts.
+ * `lib/firebase-factory.ts` requests `RECAPTCHA_ENTERPRISE_URL` under it.
+ */
+const RECAPTCHA_ROUTE = "https://www.google.com/recaptcha/**";
+
+/**
+ * Answer Firebase Auth's anonymous sign-in for this page, and block reCAPTCHA.
  *
  * Each call mints a fresh uid, so two pages in two browser contexts are two
  * distinct participants as far as the rules are concerned.
+ *
+ * reCAPTCHA is aborted, which the page sees as a content blocker's refusal: the
+ * script's `error` event. The e2e build configures App Check (`.env.e2e`), so
+ * every spec runs the blocked path: App Check never registers, and the app
+ * must sign in, connect and get through a handshake without it. Nothing here
+ * could pass a real reCAPTCHA anyway.
  *
  * Realtime Database traffic is deliberately not mocked: the e2e build points
  * it at the emulator (`.env.e2e`), loaded with the real rules by
@@ -48,6 +60,8 @@ export async function setupFirebaseMocks(page: Page): Promise<string> {
   const uid = `e2e-${randomUUID()}`;
   const idToken = unsignedIdToken(uid);
   const createdAt = String(Date.now());
+
+  await page.route(RECAPTCHA_ROUTE, (route) => route.abort());
 
   await page.route("**/identitytoolkit.googleapis.com/**", (route) => {
     // signUp mints the anonymous user; lookup is the reload the SDK performs

@@ -23,18 +23,36 @@ vi.mock("firebase/auth", () => ({
 
 // ── Mock useFirebase ──
 // Stable singleton — the real useFirebase memoizes its return value, and
-// useAuth's effect depends on `auth` identity. A fresh object per render
-// would re-run the effect in a loop.
-const stableFirebase = { app: {}, db: {}, auth: {}, appCheck: null };
+// useAuth's effect depends on the identity of `auth` and `appCheckReady`. A
+// fresh object per render would re-run the effect in a loop. A case that
+// needs attestation pending swaps `appCheckReady` before it renders.
+const settledAttestation = () =>
+  Promise.resolve({ ok: false, reason: "no-appcheck" } as const);
+const stableFirebase: {
+  app: object;
+  db: object;
+  auth: object;
+  appCheckReady: Promise<unknown>;
+} = { app: {}, db: {}, auth: {}, appCheckReady: settledAttestation() };
 vi.mock("./useFirebase", () => ({
   useFirebase: () => stableFirebase,
 }));
+
+/** A promise this test settles itself. */
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
   authStateCallback = null;
   authErrorCallback = null;
   mockSignInAnonymously.mockResolvedValue({});
+  stableFirebase.appCheckReady = settledAttestation();
 });
 
 describe("useAuth", () => {
@@ -58,9 +76,43 @@ describe("useAuth", () => {
     }
   });
 
-  it("calls signInAnonymously on mount", () => {
+  it("calls signInAnonymously on mount", async () => {
     renderHook(() => useAuth());
+    await waitFor(() => {
+      expect(mockSignInAnonymously).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("waits for attestation before it signs in", async () => {
+    // App Check is registered only once reCAPTCHA is ready, and Auth looks it
+    // up per request: a sign-up sent before then would carry no token.
+    const attestation = deferred();
+    stableFirebase.appCheckReady = attestation.promise;
+
+    renderHook(() => useAuth());
+    await act(async () => {});
+    expect(mockSignInAnonymously).not.toHaveBeenCalled();
+
+    await act(async () => {
+      attestation.resolve();
+    });
     expect(mockSignInAnonymously).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not sign in once unmounted while attestation is pending", async () => {
+    // StrictMode mounts, unmounts and remounts every effect in development:
+    // without this, the first mount's sign-in raced the second's and could
+    // mint two anonymous users.
+    const attestation = deferred();
+    stableFirebase.appCheckReady = attestation.promise;
+
+    const { unmount } = renderHook(() => useAuth());
+    unmount();
+    await act(async () => {
+      attestation.resolve();
+    });
+
+    expect(mockSignInAnonymously).not.toHaveBeenCalled();
   });
 
   it("transitions to error after all retries are exhausted", async () => {

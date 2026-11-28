@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import * as Sentry from "@sentry/react";
 import {
   APP_CHECK_TIMEOUT_MS,
+  RECAPTCHA_ENTERPRISE_URL,
   createFirebaseServices,
   parseEmulatorHost,
   primeAppCheck,
@@ -35,7 +36,7 @@ vi.mock("firebase/auth", () => ({
 }));
 
 // A spy, not a literal: the ordering test below compares when this ran
-// against when App Check was initialized.
+// against when WebSockets were forced.
 const mockGetDatabase = vi.fn(() => ({ _db: true }));
 const mockConnectDatabaseEmulator = vi.fn();
 const mockForceWebSockets = vi.fn();
@@ -95,6 +96,45 @@ function withAppCheck(appId: string | undefined, siteKey: string | null) {
   });
 }
 
+/** Fully configured App Check: a site key and an app id. */
+const appChecked = () => withAppCheck("1:123:web:abc", "test-site-key");
+
+/** The `<script>` the factory injected for reCAPTCHA. */
+function recaptchaScript(): HTMLScriptElement {
+  const script = document.head.querySelector<HTMLScriptElement>(
+    `script[src="${RECAPTCHA_ENTERPRISE_URL}"]`,
+  );
+  if (script === null) throw new Error("no reCAPTCHA script was injected");
+  return script;
+}
+
+/**
+ * Put `grecaptcha.enterprise` on the page, as the script does when it runs.
+ * `ready` calls back at once, unless `ready: false`: a script that ran but
+ * whose `ready()` never called back.
+ */
+function defineRecaptcha({ ready = true }: { ready?: boolean } = {}) {
+  Object.assign(window, {
+    grecaptcha: {
+      enterprise: {
+        ready: (callback: () => void) => {
+          if (ready) callback();
+        },
+      },
+    },
+  });
+}
+
+// jsdom fetches no scripts, so these play the network's part.
+function scriptLoads(options?: { ready?: boolean }) {
+  defineRecaptcha(options);
+  recaptchaScript().dispatchEvent(new Event("load"));
+}
+
+function scriptFails() {
+  recaptchaScript().dispatchEvent(new Event("error"));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   apps.length = 0;
@@ -107,6 +147,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
+  document.head.querySelectorAll("script").forEach((script) => script.remove());
+  Reflect.deleteProperty(window, "grecaptcha");
 });
 
 describe("createFirebaseServices", () => {
@@ -124,7 +167,6 @@ describe("createFirebaseServices", () => {
       ],
     });
     expect(services.auth).toEqual({ kind: "auth-persistent" });
-    expect(services.appCheck).toBeNull();
   });
 
   it("passes the configured Firebase options through to initializeApp", () => {
@@ -174,72 +216,183 @@ describe("createFirebaseServices", () => {
     expect(second.app).toBe(first.app);
   });
 
-  it("skips App Check when no site key is configured", () => {
-    createFirebaseServices(config());
-    expect(mockInitializeAppCheck).not.toHaveBeenCalled();
-  });
-
-  it("skips App Check when the site key is set but the app id is missing", () => {
-    // Attestation posts to /apps/{appId}/… and can only 400 without it, so
-    // half-configured must mean off, not broken for every client.
-    const services = createFirebaseServices(
-      withAppCheck(undefined, "test-site-key"),
-    );
-
-    expect(mockInitializeAppCheck).not.toHaveBeenCalled();
-    expect(services.appCheck).toBeNull();
-  });
-
-  it("initializes App Check when both the site key and app id are present", () => {
-    const services = createFirebaseServices(
-      withAppCheck("1:123:web:abc", "test-site-key"),
-    );
-
-    expect(mockInitializeAppCheck).toHaveBeenCalledTimes(1);
-    expect(services.appCheck).toEqual({ kind: "app-check" });
-  });
-
-  it("initializes App Check before it builds the Database handle", () => {
-    // Ordering, not decoration. RTDB sends the App Check token when it
-    // establishes its socket, so anything that can lead to a connection must
-    // be constructed after attestation is registered on the app. The previous
-    // object literal evaluated `db: getDatabase(app)` first, because property
-    // initialisers run in source order.
-    createFirebaseServices(withAppCheck("1:123:web:abc", "test-site-key"));
-
-    expect(mockInitializeAppCheck.mock.invocationCallOrder[0]).toBeLessThan(
-      mockGetDatabase.mock.invocationCallOrder[0],
-    );
-  });
-
-  it("primes attestation without waiting for it", async () => {
-    // The fetch is in flight when the factory returns — that is what keeps it
-    // off the first-paint path — and the promise carries the outcome.
-    const services = createFirebaseServices(
-      withAppCheck("1:123:web:abc", "test-site-key"),
-    );
-
-    expect(mockGetToken).toHaveBeenCalledTimes(1);
-    await expect(services.appCheckReady).resolves.toEqual({
-      ok: true,
-      reason: "token",
-      latencyMs: expect.any(Number),
-    });
-  });
-
-  it("continues with null appCheck when App Check init throws", () => {
-    mockInitializeAppCheck.mockImplementation(() => {
-      throw new Error("reCAPTCHA script blocked");
+  /**
+   * App Check is registered only once reCAPTCHA is usable on the page.
+   *
+   * The SDK loads the script itself with an `onload` and no `onerror`, and
+   * its `getToken` waits for the widget that `ready()` renders. Where the
+   * script is blocked that wait never ends, and RTDB awaits it before it opens
+   * its socket, so the device never connected. Here the factory loads the
+   * script and registers App Check only when it is ready; otherwise App Check
+   * does not exist, and nothing waits on it.
+   */
+  describe("App Check", () => {
+    beforeEach(() => {
+      // Each case below starts a deadline. Fake timers keep one that is left
+      // pending from firing into a later case.
+      vi.useFakeTimers();
     });
 
-    const services = createFirebaseServices(
-      withAppCheck("1:123:web:abc", "test-site-key"),
-    );
+    it("is skipped, with no script, when no site key is configured", async () => {
+      const services = createFirebaseServices(config());
 
-    expect(mockInitializeAppCheck).toHaveBeenCalledTimes(1);
-    expect(services.appCheck).toBeNull();
-    expect(services.db).toEqual({ _db: true });
-    expect(services.auth).toEqual({ kind: "auth-persistent" });
+      expect(document.head.querySelectorAll("script")).toHaveLength(0);
+      await expect(services.appCheckReady).resolves.toEqual({
+        ok: false,
+        reason: "no-appcheck",
+      });
+      expect(mockInitializeAppCheck).not.toHaveBeenCalled();
+    });
+
+    it("is skipped when the site key is set but the app id is missing", async () => {
+      // Attestation posts to /apps/{appId}/… and can only 400 without it, so
+      // half-configured must mean off, not broken for every client.
+      const services = createFirebaseServices(
+        withAppCheck(undefined, "test-site-key"),
+      );
+
+      expect(document.head.querySelectorAll("script")).toHaveLength(0);
+      await expect(services.appCheckReady).resolves.toEqual({
+        ok: false,
+        reason: "no-appcheck",
+      });
+      expect(mockInitializeAppCheck).not.toHaveBeenCalled();
+    });
+
+    it("returns every handle while the script is still loading", () => {
+      // Nothing here waits on reCAPTCHA. The handles exist before App Check
+      // does, which both SDKs support; what must not run before it — the
+      // first connection, the sign-in — awaits `appCheckReady` instead.
+      const services = createFirebaseServices(appChecked());
+
+      expect(recaptchaScript().getAttribute("src")).toBe(
+        RECAPTCHA_ENTERPRISE_URL,
+      );
+      expect(services.db).toEqual({ _db: true });
+      expect(services.auth).toEqual({ kind: "auth-persistent" });
+      expect(mockInitializeAppCheck).not.toHaveBeenCalled();
+    });
+
+    it("registers App Check once reCAPTCHA is ready, then primes it", async () => {
+      const services = createFirebaseServices(appChecked());
+      scriptLoads();
+
+      await expect(services.appCheckReady).resolves.toEqual({
+        ok: true,
+        reason: "token",
+        latencyMs: expect.any(Number),
+      });
+      expect(mockInitializeAppCheck).toHaveBeenCalledTimes(1);
+      expect(mockInitializeAppCheck).toHaveBeenCalledWith(services.app, {
+        provider: expect.objectContaining({ siteKey: "test-site-key" }),
+        isTokenAutoRefreshEnabled: true,
+      });
+      expect(mockInitializeAppCheck.mock.invocationCallOrder[0]).toBeLessThan(
+        mockGetToken.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("leaves App Check unregistered when the script is blocked", async () => {
+      // The device this exists for: a content blocker, a DNS filter, an
+      // in-app browser. Unregistered, RTDB connects without a token and Auth
+      // sends none, so neither waits on a widget that will never render.
+      const services = createFirebaseServices(appChecked());
+      scriptFails();
+
+      await expect(services.appCheckReady).resolves.toEqual({
+        ok: false,
+        reason: "blocked",
+      });
+      expect(mockInitializeAppCheck).not.toHaveBeenCalled();
+      expect(mockGetToken).not.toHaveBeenCalled();
+      expect(Sentry.setTag).toHaveBeenCalledWith("appcheck_outcome", "blocked");
+    });
+
+    it("gives up on a script that never answers, at the budget", async () => {
+      // Neither `load` nor `error`: a request into a black hole.
+      const services = createFirebaseServices(appChecked());
+      let settled = false;
+      void services.appCheckReady.then(() => {
+        settled = true;
+      });
+
+      await vi.advanceTimersByTimeAsync(APP_CHECK_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(services.appCheckReady).resolves.toEqual({
+        ok: false,
+        reason: "blocked",
+      });
+
+      // Arriving late registers nothing: the app is already going without it.
+      scriptLoads();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mockInitializeAppCheck).not.toHaveBeenCalled();
+    });
+
+    it("treats a script whose ready() never calls back as blocked", async () => {
+      // `load` alone is not enough. The SDK's initialisation completes inside
+      // `ready()`, so a script that ran without it hangs the SDK all the same.
+      const services = createFirebaseServices(appChecked());
+      scriptLoads({ ready: false });
+      await vi.advanceTimersByTimeAsync(APP_CHECK_TIMEOUT_MS);
+
+      await expect(services.appCheckReady).resolves.toEqual({
+        ok: false,
+        reason: "blocked",
+      });
+      expect(mockInitializeAppCheck).not.toHaveBeenCalled();
+    });
+
+    it("holds the script and the first token to one budget", async () => {
+      // Ready at 4s leaves the token 1s, not a fresh 5s: what waits on this
+      // waits the budget at most, whichever half of it was slow.
+      mockGetToken.mockReturnValue(new Promise(() => {}));
+      const services = createFirebaseServices(appChecked());
+
+      await vi.advanceTimersByTimeAsync(4_000);
+      scriptLoads();
+      await vi.advanceTimersByTimeAsync(APP_CHECK_TIMEOUT_MS - 4_000);
+
+      await expect(services.appCheckReady).resolves.toEqual({
+        ok: false,
+        reason: "timeout",
+      });
+      expect(mockInitializeAppCheck).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("reports error, and keeps the other handles, when registration throws", async () => {
+      mockInitializeAppCheck.mockImplementation(() => {
+        throw new Error("appCheck/already-initialized");
+      });
+      const services = createFirebaseServices(appChecked());
+      scriptLoads();
+
+      await expect(services.appCheckReady).resolves.toEqual({
+        ok: false,
+        reason: "error",
+      });
+      expect(services.db).toEqual({ _db: true });
+      expect(services.auth).toEqual({ kind: "auth-persistent" });
+      expect(Sentry.captureMessage).toHaveBeenCalledWith(
+        "appcheck_init_failed",
+        expect.anything(),
+      );
+    });
+
+    it("loads no second script when reCAPTCHA is already on the page", async () => {
+      // An earlier evaluation of the module, under HMR.
+      defineRecaptcha();
+      const services = createFirebaseServices(appChecked());
+
+      expect(document.head.querySelectorAll("script")).toHaveLength(0);
+      await expect(services.appCheckReady).resolves.toMatchObject({
+        ok: true,
+        reason: "token",
+      });
+      expect(mockInitializeAppCheck).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("never points the Database handle at an emulator unless configured", () => {
@@ -329,19 +482,11 @@ describe("parseEmulatorHost", () => {
 /**
  * The invariant every case here shares: **it never rejects.**
  *
- * Attestation sits in front of the first RTDB subscription, so a rejection
- * would not merely lose a token — it would leave the app never connecting at
- * all. Degrade, never block.
+ * Attestation sits in front of the sign-in and the first database read or
+ * write, so a rejection would not merely lose a token — it would leave the app
+ * never connecting at all. Degrade, never block.
  */
 describe("primeAppCheck", () => {
-  it("resolves no-appcheck immediately when attestation is unconfigured", async () => {
-    await expect(primeAppCheck(null)).resolves.toEqual({
-      ok: false,
-      reason: "no-appcheck",
-    });
-    expect(mockGetToken).not.toHaveBeenCalled();
-  });
-
   it("reports the token and how long it took", async () => {
     const outcome = await primeAppCheck({ kind: "app-check" } as never);
 
@@ -350,8 +495,24 @@ describe("primeAppCheck", () => {
     if (outcome.ok) expect(outcome.latencyMs).toBeGreaterThanOrEqual(0);
   });
 
-  it("reports error rather than rejecting when reCAPTCHA is blocked", async () => {
-    mockGetToken.mockRejectedValue(new Error("reCAPTCHA script blocked"));
+  it("measures the latency from when attestation started", async () => {
+    // The script load is part of it, as it was when the SDK loaded the script
+    // itself, so `appcheck_latency_ms` keeps meaning the same thing.
+    const outcome = await primeAppCheck(
+      { kind: "app-check" } as never,
+      APP_CHECK_TIMEOUT_MS,
+      Date.now() - 1_200,
+    );
+
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) expect(outcome.latencyMs).toBeGreaterThanOrEqual(1_200);
+  });
+
+  it("reports error rather than rejecting when the token request fails", async () => {
+    // A refused exchange or a reCAPTCHA error callback. A blocked script never
+    // gets here: it leaves App Check unregistered (see "App Check" above), and
+    // with the SDK's own loader it surfaced as a hang, never as a rejection.
+    mockGetToken.mockRejectedValue(new Error("AppCheck: ReCAPTCHA error."));
 
     await expect(
       primeAppCheck({ kind: "app-check" } as never),
@@ -360,8 +521,8 @@ describe("primeAppCheck", () => {
 
   it("gives up at the budget when the token never arrives", async () => {
     vi.useFakeTimers();
-    // A hang, not a rejection: the in-app-browser case, where the reCAPTCHA
-    // fetch neither resolves nor fails.
+    // A hang, not a rejection. With reCAPTCHA ready this is the residual:
+    // `execute()` and the token exchange have no bound of their own.
     mockGetToken.mockReturnValue(new Promise(() => {}));
 
     const pending = primeAppCheck({ kind: "app-check" } as never);

@@ -228,6 +228,8 @@ Deploy `dist/` to any static host:
 
 In development, App Check uses a debug token. On first run, a debug token is printed to the browser console. Register it in the Firebase Console under **App Check > Apps > Manage debug tokens**.
 
+The debug token is exchanged only if the reCAPTCHA script loads. The app registers App Check only once reCAPTCHA is ready, debug mode included, so a browser that blocks reCAPTCHA (an ad blocker, say) runs unattested in development too. The console says so: `reCAPTCHA Enterprise was blocked — App Check is off for this page load.`
+
 ---
 
 ## i18n

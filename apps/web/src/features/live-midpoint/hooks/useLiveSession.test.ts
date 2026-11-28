@@ -39,18 +39,22 @@ const SERVER_TIMESTAMP = { ".sv": "timestamp" };
 
 // ── Mock useFirebase ──
 // Attestation is primed once at the composition root now, so the hook awaits
-// a shared promise rather than calling `getToken` per handshake. Both are
-// mutable and read inside the accessor so a case can vary them.
+// a shared promise rather than calling `getToken` per handshake. It is
+// mutable and read inside the accessor so a case can vary it.
 const mockDb = { _db: true };
-let mockAppCheck: object | null = null;
 let mockAppCheckReady: Promise<{ ok: boolean; reason: string }>;
 vi.mock("../../../hooks/useFirebase", () => ({
   useFirebase: () => ({
     app: {},
     db: mockDb,
-    appCheck: mockAppCheck,
     appCheckReady: mockAppCheckReady,
   }),
+}));
+
+// ── Mock Sentry: what a failed handshake reports is under test too ──
+const mockCaptureException = vi.fn();
+vi.mock("@sentry/react", () => ({
+  captureException: (...args: unknown[]) => mockCaptureException(...args),
 }));
 
 // ── Mock the injected services (the hook only reads the presence writer) ──
@@ -145,7 +149,6 @@ beforeEach(() => {
   mockRemove.mockResolvedValue(undefined);
   mockOnDisconnectRemove.mockResolvedValue(undefined);
   mockPresenceRemove.mockReset();
-  mockAppCheck = null;
   mockAppCheckReady = Promise.resolve({ ok: true, reason: "token" });
 
   // Mock window.location and history
@@ -795,7 +798,6 @@ describe("useLiveSession", () => {
       // on nearly every device and hid the real cause — it took a three-day
       // outage to notice the rules were simply stale. A failed attestation is
       // telemetry, not a verdict about the user's browser.
-      mockAppCheck = { _appCheck: true };
       mockAppCheckReady = Promise.resolve({ ok: false, reason: "error" });
       // Opaque error: matches neither permission nor network patterns,
       // so classifyJoinError returns the catch-all JOIN_FAILED.
@@ -812,7 +814,6 @@ describe("useLiveSession", () => {
     });
 
     it("keeps the generic JOIN_FAILED when attestation succeeded", async () => {
-      mockAppCheck = { _appCheck: true };
       mockGet.mockRejectedValue(new Error("Something went wrong"));
 
       const { result } = renderHook(() => useLiveSession(TEST_UID));
@@ -858,24 +859,78 @@ describe("useLiveSession", () => {
       expect(result.current.ownIndex).toBe(1);
     });
 
-    it("still completes the handshake when attestation never succeeds", async () => {
-      // Unattested traffic is fine while enforcement is off, and blocking the
-      // join on a blocked reCAPTCHA would be strictly worse than proceeding.
-      mockAppCheck = { _appCheck: true };
-      mockAppCheckReady = Promise.resolve({ ok: false, reason: "timeout" });
-      mockSession(
-        { created: Date.now(), creatorUid: "creator-uid" },
-        { "0": "creator-uid" },
-      );
+    it.each(["timeout", "blocked", "error"])(
+      "still completes the handshake when attestation ends in %s",
+      async (reason) => {
+        // Unattested traffic is fine while enforcement is off, and blocking
+        // the join on a blocked reCAPTCHA would be strictly worse than
+        // proceeding.
+        mockAppCheckReady = Promise.resolve({ ok: false, reason });
+        mockSession(
+          { created: Date.now(), creatorUid: "creator-uid" },
+          { "0": "creator-uid" },
+        );
+
+        const { result } = renderHook(() => useLiveSession(TEST_UID));
+
+        await act(async () => {
+          await result.current.joinSession("XYZ789", live());
+        });
+
+        expect(result.current.status).toBe("ready");
+        expect(result.current.ownIndex).toBe(1);
+      },
+    );
+
+    it("reports how attestation ended with a failed join", async () => {
+      // `blocked` is the case these reports exist for: reCAPTCHA refused on
+      // this device, so App Check never registered. The `hasAppCheck`
+      // boolean this replaced read the same for it as for no App Check at all.
+      // Refused even `probe`, as enforcement would refuse this device: a
+      // denial, so no retry backoff to wait out.
+      mockAppCheckReady = Promise.resolve({ ok: false, reason: "blocked" });
+      mockGet.mockRejectedValue(new Error("Permission denied"));
 
       const { result } = renderHook(() => useLiveSession(TEST_UID));
-
       await act(async () => {
         await result.current.joinSession("XYZ789", live());
       });
 
-      expect(result.current.status).toBe("ready");
-      expect(result.current.ownIndex).toBe(1);
+      expect(mockCaptureException).toHaveBeenCalledWith(
+        expect.any(Error),
+        expect.objectContaining({
+          tags: expect.objectContaining({
+            phase: "join",
+            attestation: "blocked",
+          }),
+          contexts: {
+            session: expect.objectContaining({ attestation: "blocked" }),
+          },
+        }),
+      );
+    });
+
+    it("reports how attestation ended with a failed create", async () => {
+      mockAppCheckReady = Promise.resolve({ ok: false, reason: "blocked" });
+      // Every code refused: redrawn until the attempts run out, with no
+      // backoff between them.
+      mockUpdate.mockRejectedValue(new Error("Permission denied"));
+
+      const { result } = renderHook(() => useLiveSession(TEST_UID));
+      await act(async () => {
+        await result.current.createSession(live());
+      });
+
+      expect(result.current.error).toBe("CREATE_FAILED");
+      expect(mockCaptureException).toHaveBeenCalledWith(
+        expect.any(Error),
+        expect.objectContaining({
+          tags: expect.objectContaining({ phase: "create" }),
+          contexts: {
+            session: expect.objectContaining({ attestation: "blocked" }),
+          },
+        }),
+      );
     });
   });
 

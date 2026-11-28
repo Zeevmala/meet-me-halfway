@@ -38,28 +38,34 @@ import type { AppConfig } from "./config";
 /**
  * How the first attestation attempt of this page load ended.
  *
- * Carried as a value rather than a boolean because the three failure modes
- * need different responses and the Firebase console cannot tell them apart:
- * `timeout` means reCAPTCHA works here but is slower than our budget,
- * `error` means it is blocked or rejected on this device, and `no-appcheck`
- * means we never configured it. A verified-request percentage alone leaves
- * you guessing between them, which is how 89% unverified went undiagnosed.
+ * Carried as a value rather than a boolean because the failure modes need
+ * different responses and the Firebase console cannot tell them apart:
+ * `blocked` means the reCAPTCHA script never became usable here — refused,
+ * failed, or not ready within the budget — so App Check was never registered
+ * and nothing waits on it; `timeout` means App Check is running but its first
+ * token was slower than the budget; `error` means it is running and the token
+ * request failed, or it could not be registered; and `no-appcheck` means we
+ * never configured it. A verified-request percentage alone leaves you guessing
+ * between them, which is how 89% unverified went undiagnosed.
  */
 export type AttestationOutcome =
   | { readonly ok: true; readonly reason: "token"; readonly latencyMs: number }
   | {
       readonly ok: false;
-      readonly reason: "no-appcheck" | "timeout" | "error";
+      readonly reason: "no-appcheck" | "blocked" | "timeout" | "error";
     };
 
 /**
- * How long to wait for the first App Check token before giving up on it.
+ * How long attestation may take — the reCAPTCHA script and the first token
+ * together — before the app stops waiting for it.
  *
- * Nothing the user looks at waits on this — only the first RTDB subscription
- * does (see `useNetworkStatus`), and the offline banner it feeds already
- * debounces 6s before it will say anything. So the budget trades attestation
- * coverage against how long a genuinely blocked device stalls its own
- * handshake, not against first paint.
+ * What waits is the anonymous sign-in and the session handshake's first
+ * database read or write. Where reCAPTCHA works, both waited for the same
+ * token before, inside the SDKs and without a bound. Where its script is
+ * refused, the `error` event settles this at once, and only a request that
+ * never answers costs the whole budget. So the budget trades attestation
+ * coverage on slow networks against how long such a device stalls, not
+ * against first paint.
  */
 export const APP_CHECK_TIMEOUT_MS = 5_000;
 
@@ -67,16 +73,17 @@ export interface FirebaseServices {
   readonly app: FirebaseApp;
   readonly db: Database;
   readonly auth: Auth;
-  /** `null` when App Check is unconfigured or its script was blocked. */
-  readonly appCheck: AppCheck | null;
   /**
-   * Settles when the first attestation attempt finishes, and **never rejects**.
+   * Settles when the first attestation attempt finishes — within
+   * `APP_CHECK_TIMEOUT_MS` on every path — and **never rejects**.
    *
    * Anything that would open the RTDB connection awaits this first. RTDB sends
    * the App Check token when it establishes its socket, so a socket opened
    * before the first token exists is unattested for its lifetime — which is
    * what put 89% of requests in the unverified column while attestation itself
-   * was working fine.
+   * was working fine. The anonymous sign-in awaits it too: App Check is
+   * registered only once reCAPTCHA is ready, and Auth looks it up per request,
+   * so a sign-up sent before then carries no token.
    */
   readonly appCheckReady: Promise<AttestationOutcome>;
 }
@@ -94,11 +101,13 @@ function createApp(config: AppConfig): FirebaseApp {
 }
 
 /**
+ * The site key, when App Check is fully configured.
+ *
  * App Check needs **both** the reCAPTCHA site key and the Firebase appId —
- * attestation can only 400 without the app resource, so initialising with one
- * of the two produces a failure on every client rather than a degraded mode.
+ * attestation can only 400 without the app resource, so running with one of
+ * the two produces a failure on every client rather than a degraded mode.
  */
-function createAppCheck(app: FirebaseApp, config: AppConfig): AppCheck | null {
+function appCheckSiteKey(config: AppConfig): string | null {
   const siteKey = config.recaptchaSiteKey;
   if (siteKey === null) return null;
 
@@ -108,15 +117,105 @@ function createAppCheck(app: FirebaseApp, config: AppConfig): AppCheck | null {
     );
     return null;
   }
+  return siteKey;
+}
 
+/**
+ * reCAPTCHA Enterprise exactly as the SDK's own loader requests it.
+ * `render=explicit` because the SDK renders its own invisible widget.
+ */
+export const RECAPTCHA_ENTERPRISE_URL =
+  "https://www.google.com/recaptcha/enterprise.js?render=explicit";
+
+/** The part of the global the script defines that is ours to call. */
+interface RecaptchaEnterpriseGlobal {
+  readonly grecaptcha?: {
+    readonly enterprise?: { ready(callback: () => void): void };
+  };
+}
+
+function recaptchaEnterprise() {
+  return (window as Window & RecaptchaEnterpriseGlobal).grecaptcha?.enterprise;
+}
+
+/** How loading reCAPTCHA ended: usable, refused or failed, or not in time. */
+type ScriptOutcome = "ready" | "error" | "timeout";
+
+/**
+ * Load reCAPTCHA Enterprise ourselves, with the failure path the SDK's own
+ * loader does not have. Resolves on every path and never rejects.
+ *
+ * The SDK's `loadReCAPTCHAEnterpriseScript` sets `onload` and nothing else, and
+ * the promise its `getToken` awaits resolves inside `grecaptcha.enterprise
+ * .ready()`. A script that is refused (content blocker, DNS filter, in-app
+ * browser) or never answers leaves that promise pending for good, and both
+ * SDKs wait on it with no bound of their own that helps: RTDB before it opens
+ * its socket, forever; Auth before each request, until its 30s network timeout
+ * fails the request. The device never got past "Connecting…".
+ *
+ * So the same script is loaded here first, and ready means what the SDK would
+ * have waited for: `ready()` has called back, not merely `load` — the SDK's
+ * initialisation completes inside that callback, so that is the one that must
+ * arrive in time. With `grecaptcha.enterprise` on the page, the SDK skips its
+ * own loader and renders straight away.
+ */
+function loadRecaptchaEnterprise(): Promise<"ready" | "error"> {
+  return new Promise((resolve) => {
+    const whenLoaded = () => {
+      try {
+        const enterprise = recaptchaEnterprise();
+        if (enterprise === undefined) resolve("error");
+        else enterprise.ready(() => resolve("ready"));
+      } catch {
+        resolve("error");
+      }
+    };
+
+    try {
+      // Already on the page (an earlier evaluation of this module, under HMR):
+      // nothing to load, but `ready` still decides.
+      if (recaptchaEnterprise() !== undefined) {
+        whenLoaded();
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = RECAPTCHA_ENTERPRISE_URL;
+      script.addEventListener("load", whenLoaded, { once: true });
+      script.addEventListener("error", () => resolve("error"), { once: true });
+      document.head.appendChild(script);
+    } catch {
+      resolve("error");
+    }
+  });
+}
+
+/**
+ * `promise`, or `fallback` once `ms` have passed — whichever comes first. The
+ * timer is cleared either way, so a settled race leaves nothing pending.
+ */
+function withDeadline<T>(
+  promise: Promise<T>,
+  ms: number,
+  fallback: T,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  return Promise.race([promise, expired]).finally(() => clearTimeout(timer));
+}
+
+/** Register App Check on the app. Called only once reCAPTCHA is ready. */
+function registerAppCheck(app: FirebaseApp, siteKey: string): AppCheck | null {
   try {
     return initializeAppCheck(app, {
       provider: new ReCaptchaEnterpriseProvider(siteKey),
       isTokenAutoRefreshEnabled: true,
     });
   } catch (err) {
-    // Init throws in in-app browsers that block the reCAPTCHA script.
-    // Continue without App Check — RTDB still works if the rules allow it.
+    // `already-initialized` with different options, say. Not a blocked script:
+    // that never gets this far, and never threw here either — the SDK's loader
+    // cannot fail, it only waits.
     console.warn("[firebase] App Check init failed:", err);
     Sentry.captureMessage("appcheck_init_failed", {
       level: "warning",
@@ -127,27 +226,76 @@ function createAppCheck(app: FirebaseApp, config: AppConfig): AppCheck | null {
 }
 
 /**
- * Start attestation immediately and report how it went.
+ * Decide whether App Check can run on this device, register it if it can, and
+ * report how the first attestation went. Resolves on every path and never
+ * rejects: a blocked or slow reCAPTCHA must degrade to unattested traffic,
+ * never to an unhandled rejection or a hung app — the same posture the auth
+ * persistence chain takes below.
  *
  * Deliberately fire-and-forget rather than awaited by `createServices`: the
- * fetch overlaps module loading, i18n init, React's first render and the
- * geolocation prompt, so priming costs no first paint. Only the code that
- * would open the RTDB socket awaits the result.
+ * script and the token overlap module loading, i18n init, React's first render
+ * and the geolocation prompt, so attestation costs no first paint.
  *
- * Resolves rather than rejects on every path. A blocked or slow reCAPTCHA must
- * degrade to unattested traffic, never to an unhandled rejection or a hung
- * app — the same posture the auth persistence chain takes one function below.
+ * Registration waits for reCAPTCHA, so the Auth and Database handles exist
+ * before App Check does. Both SDKs are built for that: RTDB's token provider
+ * subscribes to a later registration, and Auth looks App Check up per request.
+ * What has to come after registration is a connection or a sign-in, and both
+ * await the promise this returns.
+ *
+ * One deadline covers the script and the first token, so this settles within
+ * `APP_CHECK_TIMEOUT_MS`, and the latency is measured from the start, as it was
+ * when the SDK loaded the script itself. Once registered, three waits still
+ * have no bound: `grecaptcha.enterprise.execute()`, the token exchange request,
+ * and App Check's IndexedDB read of a cached token (which every `getToken`
+ * awaits, and which WebKit's IndexedDB has been known to leave hanging). A hang
+ * in any of them still holds RTDB's connection, and Auth's requests for 30s.
  */
-export function primeAppCheck(
-  appCheck: AppCheck | null,
-  timeoutMs: number = APP_CHECK_TIMEOUT_MS,
+async function attest(
+  app: FirebaseApp,
+  config: AppConfig,
 ): Promise<AttestationOutcome> {
-  if (appCheck === null)
-    return Promise.resolve(report({ ok: false, reason: "no-appcheck" }));
+  const siteKey = appCheckSiteKey(config);
+  if (siteKey === null) return report({ ok: false, reason: "no-appcheck" });
 
   const startedAt = Date.now();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const script = await withDeadline<ScriptOutcome>(
+    loadRecaptchaEnterprise(),
+    APP_CHECK_TIMEOUT_MS,
+    "timeout",
+  );
+  if (script !== "ready") {
+    // Not registered at all, rather than registered and failing: an App Check
+    // that exists is one both SDKs wait on. Unregistered, RTDB connects with
+    // no token and Auth sends none. A script that arrives after the deadline
+    // registers nothing in this page load.
+    console.warn(
+      script === "error"
+        ? "[firebase] reCAPTCHA Enterprise was blocked — App Check is off for this page load."
+        : `[firebase] reCAPTCHA Enterprise was not ready within ${APP_CHECK_TIMEOUT_MS}ms — App Check is off for this page load.`,
+    );
+    return report({ ok: false, reason: "blocked" });
+  }
 
+  const appCheck = registerAppCheck(app, siteKey);
+  if (appCheck === null) return report({ ok: false, reason: "error" });
+  return primeAppCheck(
+    appCheck,
+    Math.max(0, startedAt + APP_CHECK_TIMEOUT_MS - Date.now()),
+    startedAt,
+  );
+}
+
+/**
+ * Fetch the first token and report how it went, within `timeoutMs`.
+ *
+ * Resolves rather than rejects on every path: a refused token request is
+ * `error`, and a token that does not arrive in time is `timeout`.
+ */
+export function primeAppCheck(
+  appCheck: AppCheck,
+  timeoutMs: number = APP_CHECK_TIMEOUT_MS,
+  startedAt: number = Date.now(),
+): Promise<AttestationOutcome> {
   const attested = getToken(appCheck, /* forceRefresh */ false).then(
     (): AttestationOutcome => ({
       ok: true,
@@ -160,17 +308,10 @@ export function primeAppCheck(
     },
   );
 
-  const expired = new Promise<AttestationOutcome>((resolve) => {
-    timer = setTimeout(
-      () => resolve({ ok: false, reason: "timeout" }),
-      timeoutMs,
-    );
-  });
-
-  return Promise.race([attested, expired]).then((outcome) => {
-    clearTimeout(timer);
-    return report(outcome);
-  });
+  return withDeadline<AttestationOutcome>(attested, timeoutMs, {
+    ok: false,
+    reason: "timeout",
+  }).then(report);
 }
 
 /**
@@ -310,17 +451,14 @@ function createDatabase(app: FirebaseApp, config: AppConfig): Database {
 export function createFirebaseServices(config: AppConfig): FirebaseServices {
   const app = createApp(config);
 
-  // Ordered on purpose, not an object literal. Properties evaluate in source
-  // order, so the previous literal built the Database handle before App Check
-  // was registered on the app — backwards, whatever the SDK does about it
-  // internally. Attestation is registered and in flight before any service
-  // handle exists.
-  const appCheck = createAppCheck(app, config);
-  const appCheckReady = primeAppCheck(appCheck);
+  // First, so the reCAPTCHA request overlaps everything after it. App Check
+  // itself is registered later, once reCAPTCHA is ready, so the handles below
+  // exist before it does — which both SDKs support (see `attest`). The order
+  // that matters is that nothing connects or signs in before `appCheckReady`.
+  const appCheckReady = attest(app, config);
 
   return {
     app,
-    appCheck,
     appCheckReady,
     db: createDatabase(app, config),
     auth: createAuth(app),

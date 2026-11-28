@@ -27,6 +27,7 @@ import { backoffDelayMs } from "../../../core/dag/backoff";
 import { MAX_PARTICIPANTS } from "../lib/participant-config";
 import { classifyJoinError, describeError } from "../lib/error-classification";
 import { detectInAppBrowser } from "../lib/in-app-browser";
+import type { AttestationOutcome } from "../../../lib/firebase-factory";
 
 /** Typed error codes — avoids fragile string matching in the UI layer. */
 export type SessionErrorCode =
@@ -179,15 +180,18 @@ function isTransientError(err: unknown): boolean {
   return classifyJoinError(err) !== "JOIN_PERMISSION_DENIED";
 }
 
+/** How this page load's first attestation ended, or `pending` before it has. */
+type Attestation = AttestationOutcome["reason"] | "pending";
+
 /**
  * Build Sentry context for a session-flow failure.
  *
- * `hasAppCheck` now reports whether attestation is actually *running*, not
- * merely whether a site key was configured. The two diverge exactly when it
- * matters — a blocked reCAPTCHA script in an in-app browser leaves the key set
- * and App Check off — which is the case these reports exist to diagnose.
+ * `attestation` is the outcome `appCheckReady` settled with. It replaced
+ * `hasAppCheck`, a boolean that could not tell the case these reports exist to
+ * diagnose — reCAPTCHA blocked on this device, so App Check never registered
+ * (`blocked`) — from App Check never configured (`no-appcheck`).
  */
-function sessionContext(code: string | null, hasAppCheck: boolean) {
+function sessionContext(code: string | null, attestation: Attestation) {
   return {
     session: {
       // Don't ship the full code — keep PII low. The first 2 chars are
@@ -195,7 +199,7 @@ function sessionContext(code: string | null, hasAppCheck: boolean) {
       codePrefix: code ? code.slice(0, 2) : null,
       online: typeof navigator !== "undefined" ? navigator.onLine : null,
       inAppBrowser: detectInAppBrowser(),
-      hasAppCheck,
+      attestation,
     },
   };
 }
@@ -310,7 +314,7 @@ async function claimSlot(
  * @param uid  Firebase Anonymous Auth uid (from useAuth)
  */
 export function useLiveSession(uid: string): LiveSessionState {
-  const { db, appCheck, appCheckReady } = useFirebase();
+  const { db, appCheckReady } = useFirebase();
   const { presence } = useServices();
 
   const [status, setStatus] = useState<SessionStatus>("idle");
@@ -338,7 +342,7 @@ export function useLiveSession(uid: string): LiveSessionState {
 
   /** Listen for all participant updates. */
   const listenForParticipants = useCallback(
-    (sessionCode: string) => {
+    (sessionCode: string, attestation: Attestation) => {
       const participantsRef = ref(db, `sessions/${sessionCode}/participants`);
 
       unsubRef.current = onValue(
@@ -393,7 +397,7 @@ export function useLiveSession(uid: string): LiveSessionState {
           console.error("[session] participants listener error:", err);
           Sentry.captureException(err, {
             tags: { phase: "listen", classified: classifyJoinError(err) },
-            contexts: sessionContext(codeRef.current, appCheck !== null),
+            contexts: sessionContext(codeRef.current, attestation),
           });
           setErrorDetails(describeError(err));
           setError("CONNECTION_ERROR");
@@ -401,7 +405,7 @@ export function useLiveSession(uid: string): LiveSessionState {
         },
       );
     },
-    [db, uid, appCheck],
+    [db, uid],
   );
 
   /** Record a handshake failure once, in the shape the UI and the caller need. */
@@ -432,11 +436,12 @@ export function useLiveSession(uid: string): LiveSessionState {
       // redrawn — handed out a link that could only read "Session not found".
       let sessionCode = generateCode();
 
+      let attestation: Attestation = "pending";
       try {
         // Shared with every other RTDB consumer and already in flight since
         // app start, so this is normally already settled — it is a barrier,
         // not a fetch. It never rejects; an unattested outcome still proceeds.
-        await appCheckReady;
+        attestation = (await appCheckReady).reason;
         // One atomic write: the session exists whole or not at all. As three
         // sequential writes, a failure between them left a session with
         // `created` and no slot 0, whose code nobody could use. The server
@@ -495,7 +500,7 @@ export function useLiveSession(uid: string): LiveSessionState {
         // readable by slot holders of a live session and nobody else, so a
         // listener attached before the write is rejected with
         // permission_denied. (joinSession attaches its own after the claim.)
-        listenForParticipants(sessionCode);
+        listenForParticipants(sessionCode, attestation);
 
         return ok(sessionCode);
       } catch (thrown) {
@@ -505,12 +510,12 @@ export function useLiveSession(uid: string): LiveSessionState {
         console.error("[session] create failed:", thrown);
         Sentry.captureException(thrown, {
           tags: { phase: "create", classified: classifyJoinError(thrown) },
-          contexts: sessionContext(sessionCode, appCheck !== null),
+          contexts: sessionContext(sessionCode, attestation),
         });
         return err(fail("CREATE_FAILED", describeError(thrown)));
       }
     },
-    [db, uid, appCheck, appCheckReady, listenForParticipants, fail],
+    [db, uid, appCheckReady, listenForParticipants, fail],
   );
 
   /** Join an existing session. */
@@ -530,7 +535,7 @@ export function useLiveSession(uid: string): LiveSessionState {
         return err(fail("INVALID_CODE", null));
       }
 
-      let attestation = "pending";
+      let attestation: Attestation = "pending";
       try {
         attestation = (await appCheckReady).reason;
 
@@ -604,7 +609,7 @@ export function useLiveSession(uid: string): LiveSessionState {
         setOwnIndex(slot);
         setStatus("ready");
 
-        listenForParticipants(sessionCode);
+        listenForParticipants(sessionCode, attestation);
         return ok(sessionCode);
       } catch (thrown) {
         if (signal.aborted) {
@@ -622,12 +627,12 @@ export function useLiveSession(uid: string): LiveSessionState {
         console.error("[session] join failed:", thrown, "→", classified);
         Sentry.captureException(thrown, {
           tags: { phase: "join", classified, attestation },
-          contexts: sessionContext(sessionCode, appCheck !== null),
+          contexts: sessionContext(sessionCode, attestation),
         });
         return err(fail(classified, describeError(thrown)));
       }
     },
-    [db, uid, appCheck, appCheckReady, listenForParticipants, fail],
+    [db, uid, appCheckReady, listenForParticipants, fail],
   );
 
   /**

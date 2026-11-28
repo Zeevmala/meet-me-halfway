@@ -28,7 +28,17 @@ import { setupMapboxMocks } from "./helpers/mock-mapbox";
  * Right-to-left labels are not asserted here. Since mapbox-gl 3.33 they need
  * no plugin; Mapbox fetches its shaping module only once RTL text is on
  * screen, and the mocked style draws no text at all.
+ *
+ * App Check is configured and reCAPTCHA is blocked on every page
+ * (`setupFirebaseMocks`), as behind a content blocker, so both devices sign in,
+ * create or join, and meet with App Check never registered. That is the path
+ * that hung on "Connecting…" while the SDK loaded reCAPTCHA itself: its loader
+ * has no error handler, and RTDB waited on the token before opening a socket.
  */
+
+/** The script the factory requests, as `RECAPTCHA_ENTERPRISE_URL` names it. */
+const RECAPTCHA_SCRIPT =
+  "https://www.google.com/recaptcha/enterprise.js?render=explicit";
 
 const TEL_AVIV = { latitude: 32.0853, longitude: 34.7818 };
 const HAIFA = { latitude: 32.794, longitude: 34.9896 };
@@ -48,6 +58,8 @@ interface Device {
   readonly page: Page;
   /** CSP violations, from the DOM event and from the browser's own report. */
   readonly cspViolations: string[];
+  /** reCAPTCHA requests that failed — every one, since the mocks abort them. */
+  readonly recaptchaBlocked: string[];
 }
 
 interface DeviceOptions {
@@ -104,11 +116,17 @@ async function openDevice(
       cspViolations.push(text);
     }
   });
+  const recaptchaBlocked: string[] = [];
+  page.on("requestfailed", (request) => {
+    if (request.url().startsWith("https://www.google.com/recaptcha/")) {
+      recaptchaBlocked.push(request.url());
+    }
+  });
 
   await setupFirebaseMocks(page);
   await setupMapboxMocks(page);
   await page.goto(path);
-  return { context, page, cspViolations };
+  return { context, page, cspViolations, recaptchaBlocked };
 }
 
 interface Box {
@@ -274,6 +292,13 @@ test("two devices meet, and the map draws them where they are", async ({
       .toBeLessThan(MARKER_TOLERANCE_PX);
 
     check(device.cspViolations, `${name}: no CSP violations`).toEqual([]);
+
+    // So everything above ran with App Check configured and reCAPTCHA refused
+    // — not, silently, with App Check off, which is how the suite ran before.
+    check(
+      device.recaptchaBlocked,
+      `${name}: App Check asked for reCAPTCHA and was refused`,
+    ).toContain(RECAPTCHA_SCRIPT);
   }
 });
 
