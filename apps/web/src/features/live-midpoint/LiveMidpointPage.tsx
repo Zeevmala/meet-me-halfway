@@ -25,7 +25,6 @@ import { normalizeCode } from "./lib/session-code";
 import { participantInitial } from "./lib/display-name";
 import type { ParticipantIndex } from "./lib/participant-config";
 import { MAX_PARTICIPANTS } from "./lib/participant-config";
-import LiveMap from "./components/LiveMap";
 import type { MapParticipant } from "./components/LiveMap";
 import SessionBadge from "./components/SessionBadge";
 import WaitingCard from "./components/WaitingCard";
@@ -34,7 +33,16 @@ import SessionErrorPanel from "./components/SessionErrorPanel";
 import { pendingWhileReloading } from "../../lib/stale-chunk-reload";
 import "./styles/live-midpoint.css";
 
-// Lazy-load VenueListCard — only needed when Places API key is configured
+// The map is the heaviest thing in the app — mapbox-gl is ~550 kB gzipped —
+// and nothing a person reads first needs it: not "Connecting…", not the
+// location prompt's error screens, not the code to share. Imported statically
+// it stood between the page chunk and every one of them. Loaded when the map
+// is first rendered, the top bar and the sheet are on screen while it arrives.
+const LiveMap = lazy(
+  pendingWhileReloading(() => import("./components/LiveMap")),
+);
+
+// Lazy-load VenueListCard — only needed once somebody opens the venue list
 const VenueListCard = lazy(
   pendingWhileReloading(() => import("./components/VenueListCard")),
 );
@@ -199,6 +207,19 @@ function LiveMidpointInner({ uid }: { uid: string }) {
     },
     [runtime],
   );
+
+  // Venues are searched for on request: Places is billed per search, and the
+  // list used to be fetched — and re-fetched as the midpoint moved — whether
+  // or not anyone looked at it. Open/closed lives in the graph too, because
+  // it is what the `venues` node asks by. Closing with a venue picked keeps
+  // the pick: the graph holds the list it came from without asking again.
+  const handleOpenVenues = useCallback(() => {
+    runtime.setSources({ venuesWanted: true });
+  }, [runtime]);
+
+  const handleCloseVenues = useCallback(() => {
+    runtime.setSources({ venuesWanted: false });
+  }, [runtime]);
 
   const handleProfileChange = useCallback(
     (profile: TravelProfile) => {
@@ -420,14 +441,21 @@ function LiveMidpointInner({ uid }: { uid: string }) {
 
   return (
     <main className="live-page" ref={setPageEl} style={overlayStyle}>
-      <LiveMap
-        participants={mapParticipants}
-        midpoint={graph.midpoint}
-        routes={routeGeometries}
-        venues={graph.venues}
-        selectedVenue={graph.selectedVenue}
-        insets={overlay.insets}
-      />
+      {/* Its own boundary, so nothing else waits for the map chunk. The
+          fallback is the map's own box — absolutely placed, the page's
+          background showing through — so the map arriving shifts nothing. */}
+      <Suspense
+        fallback={<div className="live-map-container" aria-hidden="true" />}
+      >
+        <LiveMap
+          participants={mapParticipants}
+          midpoint={graph.midpoint}
+          routes={routeGeometries}
+          venues={graph.venues}
+          selectedVenue={graph.selectedVenue}
+          insets={overlay.insets}
+        />
+      </Suspense>
 
       {/* Everything drawn over the top of the map. Measured, like the sheet:
           an overlay outside these two is one the camera cannot see. */}
@@ -440,7 +468,10 @@ function LiveMidpointInner({ uid }: { uid: string }) {
             ownIndex={ownIndex}
             ownName={session.ownName}
             onNameChange={session.setOwnName}
-            canInvite={session.participants.length + 1 < MAX_PARTICIPANTS}
+            // By claims, not by who is on the map: a slot is never
+            // released, a position record goes on every disconnect.
+            canInvite={session.claimedSlots < MAX_PARTICIPANTS}
+            claimedSlots={session.claimedSlots}
             participants={badgeParticipants}
           />
         )}
@@ -481,16 +512,26 @@ function LiveMidpointInner({ uid }: { uid: string }) {
         {session.code &&
           (isConnected && graph.midpoint && ownPosition ? (
             <>
-              {placesEnabled && (
-                <Suspense fallback={null}>
-                  <VenueListCard
-                    venues={graph.venues}
-                    loading={graph.venuesLoading}
-                    selectedVenue={graph.selectedVenue}
-                    onSelectVenue={handleSelectVenue}
-                  />
-                </Suspense>
-              )}
+              {placesEnabled &&
+                (graph.venuesWanted ? (
+                  <Suspense fallback={null}>
+                    <VenueListCard
+                      venues={graph.venues}
+                      loading={graph.venuesLoading}
+                      selectedVenue={graph.selectedVenue}
+                      onSelectVenue={handleSelectVenue}
+                      onClose={handleCloseVenues}
+                    />
+                  </Suspense>
+                ) : (
+                  <button
+                    type="button"
+                    className="live-find-place live-glass"
+                    onClick={handleOpenVenues}
+                  >
+                    {t("live.findPlace")}
+                  </button>
+                ))}
               <MidpointCard
                 ownIndex={ownIndex}
                 ownPosition={ownPosition}

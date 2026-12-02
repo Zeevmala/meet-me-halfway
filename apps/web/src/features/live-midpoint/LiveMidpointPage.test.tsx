@@ -88,13 +88,19 @@ const testServices = {
 } satisfies Services;
 
 /** Render the page inside the injection boundary it now expects. */
-function renderPage() {
+function renderPage(services: Services = testServices) {
   return render(
-    <ServicesProvider services={testServices}>
+    <ServicesProvider services={services}>
       <LiveMidpointPage />
     </ServicesProvider>,
   );
 }
+
+/** The same fakes with a Places key configured. */
+const placesServices = {
+  ...testServices,
+  graphPorts: { ...testPorts, placesEnabled: true },
+} satisfies Services;
 
 // ── Mock LiveMap (avoid mapbox-gl in jsdom) ──
 // Props are recorded so the referential-stability regression below can assert
@@ -121,8 +127,18 @@ vi.mock("../../components/LanguageSwitcher", () => ({
 }));
 
 // ── Mock SessionBadge ──
+// The two props that say how full the session is are recorded on the
+// element, so the cases below can read what the page worked out.
 vi.mock("./components/SessionBadge", () => ({
-  default: () => <div data-testid="session-badge">Badge</div>,
+  default: (props: { canInvite: boolean; claimedSlots: number }) => (
+    <div
+      data-testid="session-badge"
+      data-can-invite={String(props.canInvite)}
+      data-claimed-slots={props.claimedSlots}
+    >
+      Badge
+    </div>
+  ),
 }));
 
 // ── Mock WaitingCard ──
@@ -139,7 +155,14 @@ vi.mock("./components/MidpointCard", () => ({
 
 // ── Mock VenueListCard ──
 vi.mock("./components/VenueListCard", () => ({
-  default: () => <div data-testid="venue-list-card">VenueList</div>,
+  default: (props: { onClose: () => void }) => (
+    <div data-testid="venue-list-card">
+      VenueList
+      <button type="button" onClick={props.onClose}>
+        close-venues
+      </button>
+    </div>
+  ),
 }));
 
 // ── Mock session-code ──
@@ -171,6 +194,8 @@ function defaultSession() {
     // roster fixture below unassignable — and the spread in the movement test
     // a spread of `never`.
     participants: [] as ParticipantInfo[],
+    // The creator's own claim.
+    claimedSlots: 1,
     error: null,
     errorDetails: null,
     creatorUid: "test-uid",
@@ -634,6 +659,147 @@ describe("LiveMidpointPage", () => {
   });
 });
 
+/** A peer with a position, far enough away for a midpoint. */
+function peerAt(index: ParticipantIndex): ParticipantInfo {
+  return {
+    uid: `peer-${index}`,
+    position: { lat: 31.77 + index / 100, lng: 35.21 },
+    accuracy: 15,
+    lastSeen: 0, // the test ports' clock reads 0 too
+    index,
+    name: null,
+    meet: null,
+  };
+}
+
+// A slot claim is never released; a position record is deleted on every
+// dropped connection. Invite used to be offered by counting the records, so
+// a session with all five slots taken and two people offline offered a link
+// that could only read "Session is full".
+describe("LiveMidpointPage — how full the session is", () => {
+  const badge = () => screen.getByTestId("session-badge");
+
+  it("offers no invite once all five slots are claimed, whoever is present", () => {
+    mockSession.mockReturnValue({
+      ...defaultSession(),
+      participants: [peerAt(1), peerAt(2)],
+      claimedSlots: 5,
+    });
+
+    renderPage();
+
+    expect(badge().dataset.canInvite).toBe("false");
+    expect(badge().dataset.claimedSlots).toBe("5");
+  });
+
+  it("offers no invite into a full session nobody else is present in", () => {
+    mockSession.mockReturnValue({ ...defaultSession(), claimedSlots: 5 });
+
+    renderPage();
+
+    expect(badge().dataset.canInvite).toBe("false");
+  });
+
+  it("offers the invite while a slot is unclaimed", () => {
+    mockSession.mockReturnValue({
+      ...defaultSession(),
+      participants: [peerAt(1), peerAt(2), peerAt(3)],
+      claimedSlots: 4,
+    });
+
+    renderPage();
+
+    expect(badge().dataset.canInvite).toBe("true");
+    expect(badge().dataset.claimedSlots).toBe("4");
+  });
+});
+
+// Places is billed per search. The list used to be fetched whenever a
+// midpoint existed, whether or not anyone looked at it.
+describe("LiveMidpointPage — venues on request", () => {
+  /** Ports whose timers run when the test says, so a search can be awaited. */
+  function drivenPorts() {
+    const timers: (() => void)[] = [];
+    const ports: GraphPorts = {
+      ...testPorts,
+      placesEnabled: true,
+      schedule: (fn) => {
+        timers.push(fn);
+        return timers.length as unknown as ReturnType<typeof setTimeout>;
+      },
+    };
+    const runTimers = async () => {
+      await act(async () => {
+        for (const fn of timers.splice(0)) fn();
+        await Promise.resolve();
+      });
+    };
+    const services = { ...testServices, graphPorts: ports } satisfies Services;
+    return { services, runTimers };
+  }
+
+  function connected() {
+    mockSession.mockReturnValue({
+      ...defaultSession(),
+      participants: [peerAt(1)],
+      claimedSlots: 2,
+    });
+  }
+
+  it("offers to find a place instead of listing venues", async () => {
+    connected();
+    const { services, runTimers } = drivenPorts();
+
+    renderPage(services);
+    await runTimers();
+
+    const open = screen.getByText("live.findPlace");
+    expect(open.tagName).toBe("BUTTON");
+    // In the measured sheet, like every bottom card.
+    expect(open.closest(".live-sheet")).not.toBeNull();
+    expect(screen.queryByTestId("venue-list-card")).toBeNull();
+    expect(mockSearchVenues).not.toHaveBeenCalled();
+  });
+
+  it("searches and lists once asked, and stops when the list is closed", async () => {
+    connected();
+    const { services, runTimers } = drivenPorts();
+    renderPage(services);
+    await runTimers();
+
+    fireEvent.click(screen.getByText("live.findPlace"));
+
+    expect(await screen.findByTestId("venue-list-card")).toBeTruthy();
+    expect(screen.queryByText("live.findPlace")).toBeNull();
+    await runTimers();
+    expect(mockSearchVenues).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText("close-venues"));
+
+    expect(screen.queryByTestId("venue-list-card")).toBeNull();
+    expect(screen.getByText("live.findPlace")).toBeTruthy();
+    await runTimers();
+    await runTimers();
+    expect(mockSearchVenues).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers nothing without a Places key", () => {
+    connected();
+
+    renderPage();
+
+    expect(screen.queryByText("live.findPlace")).toBeNull();
+    expect(screen.queryByTestId("venue-list-card")).toBeNull();
+  });
+
+  it("offers nothing while waiting for someone to meet", () => {
+    renderPage(placesServices);
+
+    expect(screen.getByTestId("waiting-card")).toBeTruthy();
+    expect(screen.queryByText("live.findPlace")).toBeNull();
+  });
+});
+
 describe("LiveMidpointPage — render-path stability", () => {
   /** One RTDB heartbeat: same roster, brand-new array and objects. */
   function roster(): ReturnType<typeof defaultSession>["participants"] {
@@ -650,7 +816,7 @@ describe("LiveMidpointPage — render-path stability", () => {
     ];
   }
 
-  it("keeps LiveMap's props referentially stable across an unchanged heartbeat", () => {
+  it("keeps LiveMap's props referentially stable across an unchanged heartbeat", async () => {
     mockSession.mockReturnValue({
       ...defaultSession(),
       status: "ready",
@@ -658,6 +824,8 @@ describe("LiveMidpointPage — render-path stability", () => {
     });
 
     const { rerender } = renderPage();
+    // The map is its own chunk now, and arrives after the first render.
+    await screen.findByTestId("live-map");
     const before = liveMapProps.length;
     expect(before).toBeGreaterThan(0);
     const first = liveMapProps[before - 1];
@@ -690,7 +858,7 @@ describe("LiveMidpointPage — render-path stability", () => {
     expect(second.insets).toBe(first.insets);
   });
 
-  it("hands LiveMap new projections when the roster actually changes", () => {
+  it("hands LiveMap new projections when the roster actually changes", async () => {
     mockSession.mockReturnValue({
       ...defaultSession(),
       status: "ready",
@@ -698,6 +866,7 @@ describe("LiveMidpointPage — render-path stability", () => {
     });
 
     const { rerender } = renderPage();
+    await screen.findByTestId("live-map");
     const first = liveMapProps[liveMapProps.length - 1];
 
     const moved = roster();

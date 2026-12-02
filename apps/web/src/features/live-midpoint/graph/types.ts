@@ -105,6 +105,13 @@ export interface GraphSources {
   readonly ownAccuracy: number | null;
   readonly participants: readonly ParticipantSource[];
   readonly selectedVenueId: string | null;
+  /**
+   * Someone is looking at the venue list. Places is asked only while this is
+   * true: it is billed per search, and searching whenever a midpoint existed
+   * — again every 100 m it moved — made 248 calls an hour for a pair with one
+   * of them driving, for a list nobody had open.
+   */
+  readonly venuesWanted: boolean;
   readonly travelProfile: TravelProfile;
   /** Session identity — the presence node writes under these. */
   readonly sessionCode: string | null;

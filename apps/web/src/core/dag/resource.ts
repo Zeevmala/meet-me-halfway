@@ -83,6 +83,18 @@ export interface ResourcePolicy<I, O> {
     input: I,
     signal: AbortSignal,
   ) => Promise<Result<O, ResourceError>>;
+  /**
+   * What `request(null)` does to a dispatch that is already out.
+   *
+   * By default nothing: a read whose input went away may as well finish, and
+   * nobody is shown its answer. A write is different. `null` there means the
+   * thing must no longer be published, and a dispatch sitting in its retry
+   * backoff would publish it again a second later, after the caller had
+   * removed it. With this set, `request(null)` aborts the dispatch and its
+   * retries, and forgets the accepted input so the next one is sent whatever
+   * `admits` thinks of it.
+   */
+  readonly abortOnWithdraw?: boolean;
 }
 
 export interface Resource<I, O> {
@@ -382,12 +394,29 @@ export function createResource<I, O>(
     };
   }
 
+  /** Cancel whatever is out; see `ResourcePolicy.abortOnWithdraw`. */
+  function withdraw(): void {
+    acceptedInput = null;
+    if (controller === null || inFlightIdentity === null) return;
+    controller.abort();
+    controller = null;
+    inFlightIdentity = null;
+    epoch++;
+    // An aborted half-open probe reports nothing, and the breaker admits no
+    // second probe while one is out: left alone it would refuse every later
+    // dispatch. The probe did not succeed, so it is counted as not having.
+    if (breaker.state() === "halfOpen") breaker.recordFailure(ports.now());
+    // The aborted run emits nothing, so "pending" would stand for good.
+    emit({ ...state, status: "idle", error: null, stale: false });
+  }
+
   function request(input: I | null): void {
     if (disposed) return;
     if (input === null) {
       pendingInput = null;
       firstPendingAtMs = null;
       clearTimer();
+      if (policy.abortOnWithdraw === true) withdraw();
       return;
     }
     const nowMs = ports.now();

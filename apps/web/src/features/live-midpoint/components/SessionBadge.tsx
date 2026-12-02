@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { SessionPhase } from "../graph/types";
 import type { ParticipantIndex } from "../lib/participant-config";
+import { MAX_PARTICIPANTS } from "../lib/participant-config";
 import { isDerivedName, participantInitial } from "../lib/display-name";
 import { useShareLink } from "../hooks/useShareLink";
 import { CheckGlyph, ShareGlyph } from "./icons";
@@ -21,6 +22,14 @@ interface SessionBadgeProps {
    * here now.
    */
   canInvite: boolean;
+  /**
+   * Slots claimed in the database. The pills are the people with a position
+   * on the map; someone who joined and has published none — no fix yet,
+   * location refused, connection dropped — holds a slot and gets no pill. When
+   * the two differ the badge says how many joined, so that person is not
+   * invisible and a full session does not look like it has room.
+   */
+  claimedSlots: number;
   participants: Array<{
     index: ParticipantIndex;
     connected: boolean;
@@ -37,6 +46,7 @@ export default memo(function SessionBadge({
   ownName,
   onNameChange,
   canInvite,
+  claimedSlots,
   participants,
 }: SessionBadgeProps) {
   const { t } = useTranslation();
@@ -155,6 +165,14 @@ export default memo(function SessionBadge({
           );
         })}
       </div>
+      {claimedSlots > participants.length + 1 && (
+        <span className="live-badge-count">
+          {t("live.participantCount", {
+            count: claimedSlots,
+            max: MAX_PARTICIPANTS,
+          })}
+        </span>
+      )}
     </header>
   );
 });

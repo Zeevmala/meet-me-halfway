@@ -39,6 +39,7 @@ vi.mock("./hooks/useLiveSession", () => ({
     ownIndex: 0,
     ownName: "Me",
     participants: [],
+    claimedSlots: 1,
     error: null,
     errorDetails: null,
     creatorUid: "test-uid",

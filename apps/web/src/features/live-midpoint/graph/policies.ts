@@ -168,6 +168,11 @@ export function createPresencePolicy(
     maxWaitMs: PRESENCE_WRITE_MS,
     timeoutMs: 10_000,
     staleAfterMs: 0,
+    // No input means the position must not be published: location was
+    // denied, or the session ended. A write still in its retry backoff used
+    // to land after the page had removed the record, putting back a position
+    // the privacy policy says is withdrawn.
+    abortOnWithdraw: true,
     retryAttempts: 3,
     retryBaseMs: 1_000,
     breaker: {

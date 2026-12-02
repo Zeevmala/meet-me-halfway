@@ -41,6 +41,12 @@ export interface AppConfig {
   readonly recaptchaSiteKey: string | null;
   readonly sentryDsn: string | null;
   /**
+   * The commit this bundle was built from (`VITE_RELEASE`, set by CI). Sent
+   * with every Sentry report so a failure can be tied to a deploy and matched
+   * to that commit's source maps; null in local builds.
+   */
+  readonly release: string | null;
+  /**
    * Balance the meeting point by travel time (the graph's `meeting` node).
    *
    * Off unless `VITE_BALANCED_MEETING` is `true`. The creator's device works
@@ -87,6 +93,7 @@ export function createAppConfig(): AppConfig {
     },
     recaptchaSiteKey: orNull(import.meta.env.VITE_RECAPTCHA_SITE_KEY),
     sentryDsn: orNull(import.meta.env.VITE_SENTRY_DSN),
+    release: orNull(import.meta.env.VITE_RELEASE),
     balancedMeeting: import.meta.env.VITE_BALANCED_MEETING === "true",
     rtdbEmulatorHost: orNull(import.meta.env.VITE_RTDB_EMULATOR_HOST),
   };

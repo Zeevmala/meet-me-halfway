@@ -194,12 +194,13 @@ describe("createRuntime", () => {
     expect(r.getSnapshot().midpoint).not.toBeNull();
   });
 
-  it("searches venues and ranks them once a midpoint exists", async () => {
+  it("searches venues and ranks them once a midpoint exists and the list is open", async () => {
     const h = createHarness();
     const r = createRuntime(h.ports, {
       ownSlot: 0,
       ownPosition: TEL_AVIV,
       participants: [peer(1, JERUSALEM)],
+      venuesWanted: true,
     });
 
     await h.advance(15_000);
@@ -214,6 +215,7 @@ describe("createRuntime", () => {
       ownSlot: 0,
       ownPosition: TEL_AVIV,
       participants: [peer(1, JERUSALEM)],
+      venuesWanted: true,
     });
 
     await h.advance(20_000);
@@ -246,6 +248,7 @@ describe("createRuntime", () => {
       ownSlot: 0,
       ownPosition: TEL_AVIV,
       participants: [peer(1, JERUSALEM)],
+      venuesWanted: true,
     });
     await h.advance(15_000);
 
@@ -264,6 +267,7 @@ describe("createRuntime", () => {
       ownSlot: 0,
       ownPosition: TEL_AVIV,
       participants: [peer(1, JERUSALEM)],
+      venuesWanted: true,
     });
     await h.advance(15_000);
     r.setSources({ selectedVenueId: "v1" });
@@ -469,6 +473,26 @@ describe("createRuntime — presence", () => {
     await h.advance(30_000);
 
     expect(r.getSnapshot().presenceFailed).toBe(true);
+    r.dispose();
+  });
+
+  // privacy.html: denying location withdraws the position. The page removes
+  // the record; a write that was retrying used to put it back a second later.
+  it("does not retry a failed write once the position is withdrawn", async () => {
+    const writePresence = vi
+      .fn()
+      .mockResolvedValue(err({ kind: "NETWORK", detail: "down" }));
+    const h = createHarness({ writePresence });
+    const r = createRuntime(h.ports);
+
+    r.setSources(ready());
+    await h.advance(3_100);
+    expect(writePresence).toHaveBeenCalledTimes(1);
+
+    r.setSources({ ownPosition: null });
+    await h.advance(60_000);
+
+    expect(writePresence).toHaveBeenCalledTimes(1);
     r.dispose();
   });
 
@@ -704,7 +728,7 @@ describe("createRuntime — departed peers and stale routes", () => {
   // on listing times and distances to the midpoint until the new fetch landed.
   it("hides routes fetched for a previous destination until new ones arrive", async () => {
     const h = createHarness();
-    const r = createRuntime(h.ports);
+    const r = createRuntime(h.ports, { venuesWanted: true });
     r.setSources(session([peer(1, JERUSALEM, h.now())]));
     // The venue search's maxWait, as in "routes to a selected venue": every
     // tick re-offers its input, so its trailing debounce alone never fires.
@@ -721,6 +745,209 @@ describe("createRuntime — departed peers and stale routes", () => {
   });
 });
 
+// Places is billed per search. The node used to ask whenever a midpoint
+// existed and again every 100 m it moved — 248 calls an hour for a pair with
+// one of them driving — whether or not anyone had the list open.
+describe("createRuntime — venues on demand", () => {
+  const VENUE_ONE = PLACES[0]?.location;
+
+  /** A pair, the peer still reporting however long the clock runs. */
+  function pair(overrides: Partial<GraphPorts> = {}) {
+    const h = createHarness({ meetingEnabled: false, ...overrides });
+    const r = createRuntime(h.ports, {
+      ownSlot: 0,
+      ownPosition: TEL_AVIV,
+      participants: [peer(1, JERUSALEM)],
+    });
+    /** Ten seconds at a time, own position `stepDeg` further north each. */
+    const drive = async (ms: number, stepDeg = 0) => {
+      for (let waited = 0; waited < ms; waited += 10_000) {
+        await h.advance(10_000);
+        const own = r.getSnapshot().slots.positions[0] ?? TEL_AVIV;
+        r.setSources({
+          ownPosition: { lat: own.lat + stepDeg, lng: own.lng },
+          participants: [peer(1, JERUSALEM, h.now())],
+        });
+      }
+    };
+    const searches = () => vi.mocked(h.ports.searchVenues).mock.calls.length;
+    return { h, r, drive, searches };
+  }
+
+  it("is not wanted until somebody asks", () => {
+    const { r } = pair();
+
+    expect(r.getSnapshot().venuesWanted).toBe(false);
+    expect(r.getSnapshot().venuesLoading).toBe(false);
+  });
+
+  it("asks nothing while the list is closed, however long the clock runs", async () => {
+    const { r, drive, searches } = pair();
+
+    await drive(30 * 60_000);
+
+    expect(r.getSnapshot().midpoint).not.toBeNull();
+    expect(searches()).toBe(0);
+    expect(r.getSnapshot().venues).toEqual([]);
+    expect(r.getSnapshot().venuesLoading).toBe(false);
+  });
+
+  it("asks nothing while the list is closed, however far the midpoint moves", async () => {
+    const { r, drive, searches } = pair();
+    const before = r.getSnapshot().midpoint;
+
+    // ~1.1 km north every ten seconds: the midpoint crosses the 100 m
+    // re-ask distance on every step.
+    await drive(10 * 60_000, 0.01);
+
+    expect(r.getSnapshot().midpoint).not.toEqual(before);
+    expect(searches()).toBe(0);
+  });
+
+  it("asks once the list is opened, and publishes the answer", async () => {
+    const { r, drive, searches } = pair();
+    await drive(60_000);
+    expect(searches()).toBe(0);
+
+    r.setSources({ venuesWanted: true });
+    expect(r.getSnapshot().venuesWanted).toBe(true);
+    await drive(20_000);
+
+    expect(searches()).toBe(1);
+    expect(
+      r
+        .getSnapshot()
+        .venues.map((v) => v.id)
+        .sort(),
+    ).toEqual(["v1", "v2"]);
+  });
+
+  it("asks nothing more once the list is closed, and publishes none", async () => {
+    const { r, drive, searches } = pair();
+    r.setSources({ venuesWanted: true });
+    await drive(20_000);
+    expect(searches()).toBe(1);
+
+    r.setSources({ venuesWanted: false });
+    expect(r.getSnapshot().venues).toEqual([]);
+    expect(r.getSnapshot().venuesWanted).toBe(false);
+
+    await drive(20 * 60_000, 0.01);
+
+    expect(searches()).toBe(1);
+    expect(r.getSnapshot().venues).toEqual([]);
+  });
+
+  it("drops a search the list was closed on before it was sent", async () => {
+    const { r, drive, searches } = pair();
+    r.setSources({ venuesWanted: true });
+    r.setSources({ venuesWanted: false });
+
+    await drive(60_000);
+
+    expect(searches()).toBe(0);
+  });
+
+  it("does not report a search as loading once the list is closed", async () => {
+    let answer: (places: PlaceResult[]) => void = () => {};
+    const searchVenues = vi.fn(
+      () =>
+        new Promise<ReturnType<typeof ok<PlaceResult[]>>>((resolve) => {
+          answer = (places) => resolve(ok(places));
+        }),
+    );
+    const { h, r } = pair({ searchVenues });
+    r.setSources({ venuesWanted: true });
+    // The search's maxWait: every tick re-offers its input, so the trailing
+    // debounce alone never fires.
+    await h.advance(15_000);
+    expect(searchVenues).toHaveBeenCalledTimes(1);
+    expect(r.getSnapshot().venuesLoading).toBe(true);
+
+    r.setSources({ venuesWanted: false });
+    expect(r.getSnapshot().venuesLoading).toBe(false);
+
+    // Its answer lands on a closed list, and stays off the screen.
+    answer(PLACES);
+    await h.flush();
+    expect(r.getSnapshot().venues).toEqual([]);
+  });
+
+  it("opens again on the answer it has, asking only for a midpoint that moved", async () => {
+    const { r, drive, searches } = pair();
+    r.setSources({ venuesWanted: true });
+    await drive(20_000);
+    r.setSources({ venuesWanted: false });
+    await drive(20_000);
+
+    // Nobody moved and the answer is fresh: shown at once, not asked again.
+    r.setSources({ venuesWanted: true });
+    expect(r.getSnapshot().venues).toHaveLength(PLACES.length);
+    await drive(20_000);
+    expect(searches()).toBe(1);
+
+    r.setSources({ venuesWanted: false });
+    await drive(60_000, 0.01);
+    r.setSources({ venuesWanted: true });
+    await drive(20_000);
+    expect(searches()).toBe(2);
+  });
+
+  // The pick is the destination. Closing the list must not un-pick it, and
+  // must not go on paying for a list nobody is reading either.
+  it("keeps a picked venue as the destination after the list is closed", async () => {
+    const { r, drive, searches } = pair();
+    r.setSources({ venuesWanted: true });
+    await drive(20_000);
+    r.setSources({ selectedVenueId: "v1" });
+    expect(r.getSnapshot().destination).toEqual(VENUE_ONE);
+    const listed = r.getSnapshot().venues;
+
+    r.setSources({ venuesWanted: false });
+
+    expect(r.getSnapshot().selectedVenue?.id).toBe("v1");
+    expect(r.getSnapshot().destination).toEqual(VENUE_ONE);
+    // Held as it was — the same array, so nothing downstream re-renders.
+    expect(r.getSnapshot().venues).toBe(listed);
+
+    await drive(20 * 60_000, 0.01);
+
+    expect(searches()).toBe(1);
+    expect(r.getSnapshot().selectedVenue?.id).toBe("v1");
+    expect(r.getSnapshot().destination).toEqual(VENUE_ONE);
+    expect(r.getSnapshot().venues).toBe(listed);
+  });
+
+  it("lets the held list go when the pick is cleared with the list closed", async () => {
+    const { r, drive } = pair();
+    r.setSources({ venuesWanted: true });
+    await drive(20_000);
+    r.setSources({ selectedVenueId: "v1" });
+    r.setSources({ venuesWanted: false });
+
+    r.setSources({ selectedVenueId: null });
+
+    expect(r.getSnapshot().venues).toEqual([]);
+    expect(r.getSnapshot().selectedVenue).toBeNull();
+    expect(r.getSnapshot().destination).toEqual(r.getSnapshot().midpoint);
+  });
+
+  it("routes to the picked venue while the list is closed", async () => {
+    const { h, r, drive } = pair();
+    r.setSources({ venuesWanted: true });
+    await drive(20_000);
+    r.setSources({ selectedVenueId: "v1", venuesWanted: false });
+    vi.mocked(h.ports.fetchRoute).mockClear();
+
+    await drive(2 * 60_000, 0.01);
+
+    const calls = vi.mocked(h.ports.fetchRoute).mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) expect(call[1]).toEqual(VENUE_ONE);
+    expect(r.getSnapshot().routes.filter(Boolean).length).toBeGreaterThan(0);
+  });
+});
+
 describe("createRuntime — a failed refresh serves the last answer", () => {
   // The refresh is admitted once the answer is a TTL old. With the stale
   // window the same length, one failed refresh always found last-good too
@@ -732,6 +959,8 @@ describe("createRuntime — a failed refresh serves the last answer", () => {
       ownSlot: 0,
       ownPosition: TEL_AVIV,
       participants: [peer(1, JERUSALEM)],
+      // The venue case is about a list somebody has open.
+      venuesWanted: true,
     });
     // The peer keeps reporting, so nobody goes stale while the clock runs.
     const wait = async (ms: number) => {
@@ -824,7 +1053,7 @@ describe("createRuntime — meeting point balanced by travel time", () => {
   // fetched for the centroid first.
   it("routes and searches once, to the balanced point", async () => {
     const h = createHarness({ fetchMatrix: matrixAnswering(FAIR) });
-    createRuntime(h.ports, PAIR);
+    createRuntime(h.ports, { ...PAIR, venuesWanted: true });
 
     await h.advance(20_000);
 

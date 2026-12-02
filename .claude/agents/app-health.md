@@ -70,8 +70,8 @@ as if it were news — say "planned in <doc>, not built" instead.
 7. **Languages and access.** Key parity between `i18n/en.json` and
    `i18n/he.json` (print the difference). The Lighthouse accessibility score
    and its failing audits. Camera moves honour reduced motion.
-8. **The safety net.** `npm run test:coverage` totals and the least-covered
-   files on the journey. Skipped or focused tests. Node version agreement
+8. **The safety net.** Which files on the journey have no test (there is no
+   coverage provider installed; do not report a number). Skipped or focused tests. Node version agreement
    between `.factory/node-version`, `web.yml` and `package.json`. Dependencies
    a major version behind.
 

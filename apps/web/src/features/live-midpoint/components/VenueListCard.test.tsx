@@ -65,6 +65,7 @@ function renderCard(
     loading: false,
     selectedVenue: null as RankedVenue | null,
     onSelectVenue: vi.fn(),
+    onClose: vi.fn(),
   };
   return render(<VenueListCard {...defaults} {...overrides} />);
 }
@@ -147,6 +148,25 @@ describe("VenueListCard", () => {
     expect(clearBtn).toBeTruthy();
     fireEvent.click(clearBtn);
     expect(onSelectVenue).toHaveBeenCalledWith(null);
+  });
+
+  // The list is opened on request, so every state of it has to offer the way
+  // back — the skeleton and the empty one included.
+  it.each([
+    ["while searching", { venues: [], loading: true }],
+    ["with nothing found", { venues: [], loading: false }],
+    ["with a list", {}],
+    ["with a venue picked", { selectedVenue: venues[0] }],
+  ] as const)("offers Close %s", (_state, overrides) => {
+    const onClose = vi.fn();
+    const onSelectVenue = vi.fn();
+    renderCard({ ...overrides, onClose, onSelectVenue });
+
+    fireEvent.click(screen.getByLabelText("live.closeVenues"));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // Closing is not un-picking.
+    expect(onSelectVenue).not.toHaveBeenCalled();
   });
 
   it("venue items have correct aria-selected attribute", () => {

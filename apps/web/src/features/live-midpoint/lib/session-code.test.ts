@@ -69,6 +69,15 @@ describe("generateCode", () => {
 });
 
 describe("isValidCode", () => {
+  // The expand step of the longer code: a link the next release mints must
+  // open in a tab still running this one.
+  it("accepts the ten-character code the next release generates", () => {
+    expect(isValidCode("ZY98XWVU76")).toBe(true);
+    expect(isValidCode("ZY98XWVU7")).toBe(false);
+    expect(isValidCode("ZY98XWVU765")).toBe(false);
+    expect(isValidCode("ZY98XWVU7O")).toBe(false);
+  });
+
   it("accepts valid 6-char codes from the alphabet", () => {
     expect(isValidCode("ABC234")).toBe(true);
     expect(isValidCode("XXXXXX")).toBe(true);

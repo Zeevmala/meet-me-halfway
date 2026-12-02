@@ -104,6 +104,32 @@ describe("slots — the participant cap", () => {
     }
   });
 
+  // The cap counts people, not keys. Each joiner slot checked only that it
+  // was empty and named its writer, so one person with the link could take
+  // all four, for good: claims are never released. The client never asks for
+  // a second slot, but that was the client's manners, not a rule.
+  it("refuses a second slot to someone who already holds one", async () => {
+    await as(JOINERS[0]).ref(`sessions/${CODE}/slots/1`).set(JOINERS[0]);
+
+    for (const slot of [2, 3, 4]) {
+      await assertFails(
+        as(JOINERS[0]).ref(`sessions/${CODE}/slots/${slot}`).set(JOINERS[0]),
+      );
+    }
+    // The seat is still there for somebody else.
+    await assertSucceeds(
+      as(JOINERS[1]).ref(`sessions/${CODE}/slots/2`).set(JOINERS[1]),
+    );
+  });
+
+  it("refuses the creator a joiner's slot as well as their own", async () => {
+    for (const slot of [1, 2, 3, 4]) {
+      await assertFails(
+        as(CREATOR).ref(`sessions/${CODE}/slots/${slot}`).set(CREATOR),
+      );
+    }
+  });
+
   it("refuses a slot key outside 0..4", async () => {
     for (const key of ["5", "99", "abc", "-1"]) {
       await assertFails(
@@ -314,6 +340,33 @@ describe("participants — the meeting point a holder may publish", () => {
     );
   });
 
+  // What the 2 s throttle does and does not hold. It refuses a moved
+  // position that arrives too soon after the last one...
+  it("refuses a moved position inside two seconds of the last", async () => {
+    await as(CREATOR).ref(record).set(position(CREATOR));
+
+    await assertFails(
+      as(CREATOR)
+        .ref(record)
+        .set({ ...position(CREATOR), lat: 32.5 }),
+    );
+  });
+
+  // ...and that is all. Clearing the record and writing it again is a first
+  // write each time, so the throttle is a courtesy between honest clients
+  // (the presence node already writes at most once in 3 s), not a limit a
+  // modified one meets. Pinned here so nobody reads it as more than that.
+  it("does not stop a holder who clears the record between writes", async () => {
+    await as(CREATOR).ref(record).set(position(CREATOR));
+    await as(CREATOR).ref(record).remove();
+
+    await assertSucceeds(
+      as(CREATOR)
+        .ref(record)
+        .set({ ...position(CREATOR), lat: 32.5 }),
+    );
+  });
+
   // The position has not changed, so the 2 s throttle does not apply: a new
   // point reaches the session as soon as it is known.
   it("lets the point change while the holder stands still", async () => {
@@ -478,6 +531,28 @@ describe("hardening — holes the review found open", () => {
     await assertSucceeds(
       as(CREATOR).ref(`sessions/ZY98XW/created`).set(SERVER_NOW),
     );
+  });
+
+  // The expand step of a longer code. Six characters are about 30 bits, and
+  // whether `created` can be read says whether a code is live, so the code
+  // space can be searched. The rules take ten characters a release before
+  // the generator draws them; six stays valid until that client has shipped
+  // and its sessions have aged out.
+  it("accepts a ten-character code beside the six-character one", async () => {
+    await testEnv.clearDatabase();
+    await assertSucceeds(
+      as(CREATOR).ref(`sessions/ZY98XWVU76/created`).set(SERVER_NOW),
+    );
+    for (const code of [
+      "ZY98XWV", // seven
+      "ZY98XWVU7", // nine
+      "ZY98XWVU765", // eleven
+      "ZY98XWVU7O", // ten, but O is not in the alphabet
+    ]) {
+      await assertFails(
+        as(CREATOR).ref(`sessions/${code}/created`).set(SERVER_NOW),
+      );
+    }
   });
 
   // Before: reads stopped at 24 hours but writes did not, so a session kept

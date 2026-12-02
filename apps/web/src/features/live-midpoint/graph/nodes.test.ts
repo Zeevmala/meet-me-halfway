@@ -48,6 +48,7 @@ function sources(overrides: Partial<GraphSources> = {}): GraphSources {
     ownAccuracy: 5,
     participants: [],
     selectedVenueId: null,
+    venuesWanted: false,
     travelProfile: "driving",
     sessionCode: "ABC123",
     ownUid: "own-uid",

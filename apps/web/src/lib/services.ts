@@ -16,6 +16,7 @@ import { createPresenceWriter } from "../features/live-midpoint/lib/presence-rtd
 import type { GraphPorts } from "../features/live-midpoint/graph/ports";
 import type { PresenceWriter } from "../features/live-midpoint/lib/presence-rtdb";
 import type { AppConfig } from "./config";
+import { reporter } from "./report";
 
 /**
  * Ceiling on concurrent outbound HTTP across every graph node.
@@ -48,18 +49,25 @@ export function createServices(config: AppConfig): Services {
 
   // The bulkhead wraps the clients here rather than inside a ResourcePolicy:
   // policies stay declarative records, with no knowledge of global scheduling.
-  const searchVenues = withPermit(
-    requestSemaphore,
-    createPlacesClient(config.places?.apiKey ?? null),
+  //
+  // `reporter.refusals` sits outermost, on the same footing: a 401, 403, 429
+  // or rules denial is shown to the user by the graph and was reported to
+  // nobody. See lib/report.ts.
+  const searchVenues = reporter.refusals(
+    "places",
+    withPermit(
+      requestSemaphore,
+      createPlacesClient(config.places?.apiKey ?? null),
+    ),
   );
-  const fetchRoute = withPermit(
-    requestSemaphore,
-    createDirectionsClient(config.mapboxToken),
+  const fetchRoute = reporter.refusals(
+    "directions",
+    withPermit(requestSemaphore, createDirectionsClient(config.mapboxToken)),
   );
 
-  const fetchMatrix = withPermit(
-    requestSemaphore,
-    createMatrixClient(config.mapboxToken),
+  const fetchMatrix = reporter.refusals(
+    "matrix",
+    withPermit(requestSemaphore, createMatrixClient(config.mapboxToken)),
   );
 
   const graphPorts: GraphPorts = {
@@ -72,7 +80,7 @@ export function createServices(config: AppConfig): Services {
     // Not semaphore-wrapped: presence rides the already-open RTDB
     // WebSocket, so it costs no HTTP connection and must not queue behind
     // route fetches — peers infer staleness from how recently it landed.
-    writePresence: presence.write,
+    writePresence: reporter.refusals("presence", presence.write),
     placesEnabled: config.places !== null,
     meetingEnabled: config.balancedMeeting,
   };

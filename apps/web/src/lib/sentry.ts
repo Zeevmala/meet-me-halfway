@@ -100,6 +100,9 @@ if (dsn !== null) {
     Sentry.init({
       dsn,
       environment: import.meta.env.MODE,
+      // Without a release a report names no deploy, and the source maps CI
+      // uploads under this same commit cannot be matched to it.
+      release: APP_CONFIG.release ?? undefined,
       integrations: [Sentry.browserTracingIntegration()],
       tracesSampleRate: 0.1,
       // No session replay. The sample rates that used to sit here did

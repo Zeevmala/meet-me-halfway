@@ -14,13 +14,23 @@ const mockRef = vi.fn((_db: unknown, path?: string) => ({ path }));
 let onValueCallback: ((snap: { val: () => unknown }) => void) | null = null;
 let onValueErrorCallback: ((err: Error) => void) | null = null;
 const mockOnValueUnsub = vi.fn();
+// The slot claims have a listener of their own, kept apart here so that
+// `onValueCallback` stays the participants listener every case below drives.
+let slotsCallback: ((snap: { val: () => unknown }) => void) | null = null;
+let slotsErrorCallback: ((err: Error) => void) | null = null;
+const mockSlotsUnsub = vi.fn();
 
 vi.mock("firebase/database", () => ({
   onValue: (
-    _ref: unknown,
+    target: { path?: string },
     onSnap: (snap: { val: () => unknown }) => void,
     onErr: (err: Error) => void,
   ) => {
+    if (target.path?.endsWith("/slots")) {
+      slotsCallback = onSnap;
+      slotsErrorCallback = onErr;
+      return mockSlotsUnsub;
+    }
     onValueCallback = onSnap;
     onValueErrorCallback = onErr;
     return mockOnValueUnsub;
@@ -54,11 +64,19 @@ vi.mock("../../../hooks/useFirebase", () => ({
 }));
 
 // ── Mock the injected services (the hook only reads the presence writer) ──
+// One object for the life of the file, as the composition root's is for the
+// life of the app. Built per call, every render gave `cleanup` a new identity,
+// its effect re-ran, and the listeners were detached straight after the
+// handshake attached them — so no case could tell whether teardown did it.
 const mockPresenceRemove = vi.fn();
+const mockServices = {
+  presence: {
+    write: vi.fn(),
+    remove: (code: string, slot: number) => mockPresenceRemove(code, slot),
+  },
+};
 vi.mock("../../../components/ServicesProvider", () => ({
-  useServices: () => ({
-    presence: { write: vi.fn(), remove: mockPresenceRemove },
-  }),
+  useServices: () => mockServices,
 }));
 
 /** Handshakes take a signal now, so an unmount can cancel the retry loop. */
@@ -66,6 +84,11 @@ const live = () => new AbortController().signal;
 
 // ── Mock session-code: deterministic codes, the real validation ──
 const mockGenerateCode = vi.fn(() => "ABC234");
+const mockReportOnce = vi.fn();
+vi.mock("../../../lib/report", () => ({
+  reporter: { once: (...args: unknown[]) => mockReportOnce(...args) },
+}));
+
 vi.mock("../lib/session-code", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/session-code")>()),
   generateCode: () => mockGenerateCode(),
@@ -140,6 +163,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   onValueCallback = null;
   onValueErrorCallback = null;
+  slotsCallback = null;
+  slotsErrorCallback = null;
   mockSet.mockResolvedValue(undefined);
   mockUpdate.mockResolvedValue(undefined);
   mockRemove.mockResolvedValue(undefined);
@@ -602,6 +627,32 @@ describe("useLiveSession", () => {
       expect(result.current.error).toBe("JOIN_PERMISSION_DENIED");
     });
 
+    it("takes the slot another tab of this browser claimed, when the rules refuse it a second", async () => {
+      // The rules give a uid one slot. Two tabs share an anonymous uid, so
+      // the other tab can claim index 2 between this one's read and its
+      // write to index 1: refused, index 1 still empty, and not a
+      // structural denial either. This tab is in the session, at 2.
+      const slots: Record<string, string> = { "0": "creator-uid" };
+      mockSession({ created: Date.now(), creatorUid: "creator-uid" }, slots);
+      mockSet.mockImplementationOnce(() => {
+        slots["2"] = TEST_UID;
+        return Promise.reject(
+          Object.assign(new Error("Permission denied"), {
+            code: "PERMISSION_DENIED",
+          }),
+        );
+      });
+
+      const { result } = renderHook(() => useLiveSession(TEST_UID));
+
+      await act(async () => {
+        await result.current.joinSession("XYZ789", live());
+      });
+
+      expect(result.current.status).toBe("ready");
+      expect(result.current.ownIndex).toBe(2);
+    });
+
     it("advances to the next index when a claim genuinely loses the race", async () => {
       // The other side of the same distinction: refused, but somebody is in
       // the index afterwards. That one really is a lost race, and the claim
@@ -649,6 +700,7 @@ describe("useLiveSession", () => {
 
       expect(result.current.status).toBe("error");
       expect(result.current.error).toBe("SESSION_FULL");
+      expect(mockReportOnce).toHaveBeenCalledWith("session_full");
     });
 
     it("claims a slot and sets ownIndex on successful join", async () => {
@@ -1034,6 +1086,142 @@ describe("useLiveSession", () => {
 
       expect(result.current.participants).toEqual([]);
       expect(result.current.status).toBe("ready");
+    });
+  });
+
+  // A claim is write-once and never released; a position record is deleted on
+  // every dropped connection and missing for anyone who never got a fix. The
+  // session's size is the first, and it used to be read off the second.
+  describe("slot claims", () => {
+    async function created() {
+      const hook = renderHook(() => useLiveSession(TEST_UID));
+      await act(async () => {
+        await hook.result.current.createSession(live());
+      });
+      return hook;
+    }
+
+    it("claims nothing before a session exists", () => {
+      const { result } = renderHook(() => useLiveSession(TEST_UID));
+
+      expect(result.current.claimedSlots).toBe(0);
+      expect(slotsCallback).toBeNull();
+    });
+
+    it("subscribes to the session's slots alongside its participants", async () => {
+      await created();
+
+      expect(mockRef).toHaveBeenCalledWith(mockDb, "sessions/ABC234/slots");
+      expect(slotsCallback).not.toBeNull();
+      expect(onValueCallback).not.toBeNull();
+    });
+
+    it("counts the claimed slots, whoever is publishing a position", async () => {
+      const { result } = await created();
+
+      act(() => {
+        slotsCallback?.({
+          val: () => ({ 0: TEST_UID, 1: PARTNER_UID, 3: PARTNER_UID_2 }),
+        });
+        // Nobody else has a record: the two others joined and went quiet.
+        onValueCallback?.({ val: () => null });
+      });
+
+      expect(result.current.participants).toEqual([]);
+      expect(result.current.claimedSlots).toBe(3);
+    });
+
+    it("counts all five when the session is full", async () => {
+      const { result } = await created();
+
+      act(() => {
+        slotsCallback?.({
+          val: () => ({
+            0: TEST_UID,
+            1: PARTNER_UID,
+            2: PARTNER_UID_2,
+            3: PARTNER_UID_3,
+            4: PARTNER_UID_4,
+          }),
+        });
+      });
+
+      expect(result.current.claimedSlots).toBe(5);
+    });
+
+    it("counts only the five slot keys, and only ones that are held", async () => {
+      const { result } = await created();
+
+      act(() => {
+        slotsCallback?.({
+          val: () => ({ 0: TEST_UID, 1: 7, 5: "intruder", x: "intruder" }),
+        });
+      });
+      expect(result.current.claimedSlots).toBe(1);
+
+      act(() => {
+        slotsCallback?.({ val: () => null });
+      });
+      expect(result.current.claimedSlots).toBe(0);
+    });
+
+    it("reports a refused slots listener as a connection error", async () => {
+      const { result } = await created();
+
+      act(() => {
+        slotsErrorCallback?.(new Error("Permission denied"));
+      });
+
+      expect(result.current.status).toBe("error");
+      expect(result.current.error).toBe("CONNECTION_ERROR");
+      expect(result.current.errorDetails).toContain("Permission denied");
+    });
+
+    it("detaches the slots listener on cleanup, and once only", async () => {
+      const { result } = await created();
+      // The handshake detaches listeners of its own; count from here.
+      const before = mockSlotsUnsub.mock.calls.length;
+      slotsCallback?.({ val: () => ({ 0: TEST_UID }) });
+
+      act(() => {
+        result.current.cleanup();
+        result.current.cleanup();
+      });
+
+      expect(mockSlotsUnsub).toHaveBeenCalledTimes(before + 1);
+    });
+
+    it("detaches the slots listener on unmount", async () => {
+      const { unmount } = await created();
+      const before = mockSlotsUnsub.mock.calls.length;
+
+      unmount();
+
+      expect(mockSlotsUnsub).toHaveBeenCalledTimes(before + 1);
+    });
+
+    it("replaces the slots listener when a second handshake runs", async () => {
+      const { result } = await created();
+      const first = slotsCallback;
+
+      await act(async () => {
+        await result.current.createSession(live());
+      });
+
+      // The first one detached before the second attached.
+      expect(mockSlotsUnsub).toHaveBeenCalled();
+      expect(slotsCallback).not.toBe(first);
+    });
+
+    it("keeps the slots listener through a withdraw", async () => {
+      const { result } = await created();
+      const before = mockSlotsUnsub.mock.calls.length;
+
+      act(() => {
+        result.current.withdraw();
+      });
+
+      expect(mockSlotsUnsub).toHaveBeenCalledTimes(before);
     });
   });
 

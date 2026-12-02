@@ -58,6 +58,8 @@
     "searchingVenues": "Searching nearby...",
     "nearbyVenues": "Nearby venues",
     "clearVenue": "Clear",
+    "findPlace": "Find a place nearby",
+    "closeVenues": "Close nearby venues",
     "openNow": "Open now",
     "noVenues": "No venues found",
     "driving": "Driving",

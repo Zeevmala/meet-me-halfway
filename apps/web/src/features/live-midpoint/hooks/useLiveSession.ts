@@ -13,6 +13,7 @@ import * as Sentry from "@sentry/react";
 import { useFirebase } from "../../../hooks/useFirebase";
 import { useServices } from "../../../components/ServicesProvider";
 import { generateCode, isValidCode } from "../lib/session-code";
+import { reporter } from "../../../lib/report";
 import {
   getOrCreateDisplayName,
   sanitizeName,
@@ -93,6 +94,16 @@ export interface LiveSessionState {
   ownIndex: ParticipantIndex | null;
   ownName: string;
   participants: ParticipantInfo[];
+  /**
+   * How many of the five slots are claimed, as the database holds them.
+   *
+   * Not `participants.length + 1`: a claim is write-once and never released,
+   * while a position record is deleted on every dropped connection and is not
+   * there at all for someone who joined and never published one. Counting
+   * records offered Invite into a session whose five slots were all taken.
+   * `0` until the listener first answers.
+   */
+  claimedSlots: number;
   error: SessionErrorCode | null;
   /** Raw underlying error description — shown in the UI "Details" expander
    * and useful when users report a failure. */
@@ -225,6 +236,17 @@ async function canReadAtAll(db: Database): Promise<boolean> {
 /** `sessions/{code}/slots` as RTDB stores it: slot key → holder uid. */
 type SlotMap = Partial<Record<string, string>>;
 
+/** How many of the five slot keys are held. A snapshot is untrusted input. */
+function countClaimedSlots(slots: unknown): number {
+  if (slots === null || typeof slots !== "object") return 0;
+  const held = slots as Record<string, unknown>;
+  let count = 0;
+  for (let slot = 0; slot < MAX_PARTICIPANTS; slot++) {
+    if (typeof held[String(slot)] === "string") count++;
+  }
+  return count;
+}
+
 /**
  * Claim a slot, letting the database arbitrate.
  *
@@ -286,7 +308,17 @@ async function claimSlot(
       // cannot see the session at all.
       const holder = (await get(slotRef)).val() as string | null;
       if (holder === uid) return free; // write landed, ack lost
-      if (holder === null) throw refused; // nobody took it: not a race
+      if (holder === null) {
+        // Nobody took it, so this was not a lost race. One refusal is still
+        // ours to explain: the rules give a uid one slot, and another tab of
+        // this browser (same anonymous uid) may have claimed a different
+        // index between our read and our write. Then we are in, there.
+        const now = ((await get(slotsRef)).val() ?? {}) as SlotMap;
+        for (const [key, other] of Object.entries(now)) {
+          if (other === uid) return Number(key) as ParticipantIndex;
+        }
+        throw refused;
+      }
       // Somebody holds it — a genuine lost race. Try the next free index.
     }
   }
@@ -318,6 +350,7 @@ export function useLiveSession(uid: string): LiveSessionState {
   const [creatorUid, setCreatorUid] = useState<string | null>(null);
   const [ownIndex, setOwnIndex] = useState<ParticipantIndex | null>(null);
   const [participants, setParticipants] = useState<ParticipantInfo[]>([]);
+  const [claimedSlots, setClaimedSlots] = useState(0);
   const [error, setError] = useState<SessionErrorCode | null>(null);
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [ownName, setOwnNameState] = useState<string>(() =>
@@ -325,6 +358,7 @@ export function useLiveSession(uid: string): LiveSessionState {
   );
 
   const unsubRef = useRef<Unsubscribe | null>(null);
+  const slotsUnsubRef = useRef<Unsubscribe | null>(null);
   const codeRef = useRef<string | null>(null);
   const creatorUidRef = useRef<string | null>(null);
   // The slot we hold, kept in a ref so cleanup can remove the right node
@@ -336,10 +370,40 @@ export function useLiveSession(uid: string): LiveSessionState {
     codeRef.current = code;
   }, [code]);
 
-  /** Listen for all participant updates. */
+  /** A listener the rules cut off: report it and put the error screen up. */
+  const listenerFailed = useCallback(
+    (phase: "listen" | "listen-slots", failure: Error) => {
+      console.error(`[session] ${phase} error:`, failure);
+      Sentry.captureException(failure, {
+        tags: { phase, classified: classifyJoinError(failure) },
+        contexts: sessionContext(codeRef.current, appCheck !== null),
+      });
+      setErrorDetails(describeError(failure));
+      setError("CONNECTION_ERROR");
+      setStatus("error");
+    },
+    [appCheck],
+  );
+
+  /**
+   * Listen for the participants' records, and for the slot claims.
+   *
+   * Two listeners because they are two facts. `participants` says who is
+   * publishing a position now; `slots` says who is in the session — claims
+   * outlive every disconnect, and someone who joined but never got a fix has
+   * a claim and no record. `slots` is readable by anyone signed in while the
+   * session is fresh, and holds uids only, of which just the count is kept.
+   */
   const listenForParticipants = useCallback(
     (sessionCode: string) => {
       const participantsRef = ref(db, `sessions/${sessionCode}/participants`);
+
+      slotsUnsubRef.current?.();
+      slotsUnsubRef.current = onValue(
+        ref(db, `sessions/${sessionCode}/slots`),
+        (snap) => setClaimedSlots(countClaimedSlots(snap.val())),
+        (failure) => listenerFailed("listen-slots", failure),
+      );
 
       // One listener per mount: a second handshake must not leave the first
       // one's subscription behind, doubling every update.
@@ -392,19 +456,10 @@ export function useLiveSession(uid: string): LiveSessionState {
           // purity and StrictMode double-invokes.
           setParticipants(others);
         },
-        (err) => {
-          console.error("[session] participants listener error:", err);
-          Sentry.captureException(err, {
-            tags: { phase: "listen", classified: classifyJoinError(err) },
-            contexts: sessionContext(codeRef.current, appCheck !== null),
-          });
-          setErrorDetails(describeError(err));
-          setError("CONNECTION_ERROR");
-          setStatus("error");
-        },
+        (failure) => listenerFailed("listen", failure),
       );
     },
-    [db, uid, appCheck],
+    [db, uid, listenerFailed],
   );
 
   /** Record a handshake failure once, in the shape the UI and the caller need. */
@@ -596,6 +651,11 @@ export function useLiveSession(uid: string): LiveSessionState {
           isTransientError,
         );
         if (slot === null) {
+          // A fact about the session, and the person is told. Reported too:
+          // five write-once claims that are never released fill a session
+          // with reloads alone under in-memory auth persistence, and nothing
+          // else would say how often that happens.
+          reporter.once("session_full");
           return err(fail("SESSION_FULL", null));
         }
         // As in createSession: an abort that landed while the claim was in
@@ -674,11 +734,15 @@ export function useLiveSession(uid: string): LiveSessionState {
     }
   }, [presence]);
 
-  /** Detach the listener and remove own presence. */
+  /** Detach both listeners and remove own presence. */
   const cleanup = useCallback(() => {
     if (unsubRef.current) {
       unsubRef.current();
       unsubRef.current = null;
+    }
+    if (slotsUnsubRef.current) {
+      slotsUnsubRef.current();
+      slotsUnsubRef.current = null;
     }
     withdraw();
   }, [withdraw]);
@@ -697,6 +761,7 @@ export function useLiveSession(uid: string): LiveSessionState {
     ownIndex,
     ownName,
     participants,
+    claimedSlots,
     error,
     errorDetails,
     createSession,

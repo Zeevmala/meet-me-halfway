@@ -30,6 +30,11 @@ vi.mock("./useFirebase", () => ({
   useFirebase: () => stableFirebase,
 }));
 
+const mockReportOnce = vi.fn();
+vi.mock("../lib/report", () => ({
+  reporter: { once: (...args: unknown[]) => mockReportOnce(...args) },
+}));
+
 beforeEach(() => {
   vi.clearAllMocks();
   authStateCallback = null;
@@ -135,6 +140,24 @@ describe("useAuth", () => {
     }
     // Terminal failure — no retries scheduled
     expect(mockSignInAnonymously).toHaveBeenCalledTimes(1);
+  });
+
+  // The error screen tells the person; this tells us, with the reason.
+  it("reports a sign-in that failed for good", async () => {
+    mockSignInAnonymously.mockRejectedValue(
+      Object.assign(new Error("auth/web-storage-unsupported"), {
+        code: "auth/web-storage-unsupported",
+      }),
+    );
+
+    const { result } = renderHook(() => useAuth());
+    await waitFor(() => {
+      expect(result.current.status).toBe("error");
+    });
+
+    expect(mockReportOnce).toHaveBeenCalledWith("auth_sign_in_failed", {
+      code: "AUTH_STORAGE_BLOCKED",
+    });
   });
 
   it("retries network errors before surfacing AUTH_NETWORK", async () => {

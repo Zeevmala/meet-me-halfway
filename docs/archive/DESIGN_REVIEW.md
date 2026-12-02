@@ -1,5 +1,7 @@
 # Frontend Design Review
 
+> **Historical — archived.** An early UI audit (it predates the full-bleed map, the measured overlays and the removal of the `ar` locale). It does not describe the shipped UI; [CLAUDE.md](../../CLAUDE.md) and [ARCHITECTURE.md](../../ARCHITECTURE.md) are current.
+
 Audit of UI/UX quality across color consistency, typography, accessibility, responsive layout, and interaction patterns.
 
 ## What's Good

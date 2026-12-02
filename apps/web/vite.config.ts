@@ -69,7 +69,11 @@ export default defineConfig(({ mode }) => ({
     rollupOptions: {
       output: {
         manualChunks: {
-          react: ["react", "react-dom"],
+          // `react-dom/client` by name: it is the entry `main.tsx` imports,
+          // and a different module from `react-dom`. Listing only the latter
+          // left the renderer — all but 4 kB of React — in the entry chunk,
+          // re-downloaded with every release instead of cached across them.
+          react: ["react", "react-dom", "react-dom/client"],
           firebase: ["firebase/app", "firebase/auth", "firebase/database"],
           mapbox: ["mapbox-gl"],
           i18n: ["i18next", "react-i18next"],

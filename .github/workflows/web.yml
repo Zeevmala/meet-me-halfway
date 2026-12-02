@@ -142,11 +142,53 @@ jobs:
           VITE_RECAPTCHA_SITE_KEY: ${{ secrets.VITE_RECAPTCHA_SITE_KEY }}
           VITE_GOOGLE_PLACES_API_KEY: ${{ secrets.VITE_GOOGLE_PLACES_API_KEY }}
           VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
+          # The commit, as the Sentry release: a report then names its deploy,
+          # and the `sourcemaps` job uploads this build's maps under it.
+          VITE_RELEASE: ${{ github.sha }}
+      # Error reporting is optional to the app (no DSN, no reports) and so an
+      # empty secret built green with production reporting nothing. On main it
+      # is not optional. And a DSN whose host the CSP does not admit is the
+      # same silence by another road: `connect-src` lists the ingest hosts by
+      # name, and a regional one it does not list is blocked in every browser
+      # with nothing to show for it. The host is compared, never printed.
+      - name: Sentry DSN is set and admitted by the CSP
+        env:
+          VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
+          REQUIRE_DSN: ${{ github.ref == 'refs/heads/main' }}
+        run: node apps/web/scripts/check-sentry-dsn.mjs
       - uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: apps/web/dist/
           retention-days: 1
+
+  # Source maps are built in CI and stripped before the deploy, so until this
+  # job every production stack trace was `index-DYLd.js:1:184223`. They go to
+  # Sentry under the release the bundle reports, and nowhere else. Not in
+  # `deploy`'s needs: a Sentry outage must not hold a deploy back, and a
+  # missed upload costs readable traces for one release, not production.
+  # Skipped until the three secrets exist.
+  sourcemaps:
+    runs-on: ubuntu-latest
+    needs: [build]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: dist/
+      - name: Upload source maps to Sentry
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+        run: |
+          if [ -z "$SENTRY_AUTH_TOKEN" ] || [ -z "$SENTRY_ORG" ] || [ -z "$SENTRY_PROJECT" ]; then
+            echo "::warning::SENTRY_AUTH_TOKEN, SENTRY_ORG or SENTRY_PROJECT is not set; source maps were not uploaded."
+            exit 0
+          fi
+          npx -y @sentry/cli@2.58.2 sourcemaps upload \
+            --release "$GITHUB_SHA" --url-prefix "~/assets" dist/assets
 
   lighthouse:
     runs-on: ubuntu-latest
@@ -228,7 +270,7 @@ jobs:
   # runbook nobody runs.
   deploy:
     runs-on: ubuntu-latest
-    # One deploy at a time, in push order. Two quick pushes to main could
+    # One deploy at a time (the first step keeps them in push order). Two quick pushes to main could
     # otherwise interleave, one run's hosting landing between the other's
     # hosting and rules, and leave production on a client and rules from
     # different commits: the mismatch the ordering below exists to prevent.
@@ -244,11 +286,33 @@ jobs:
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     steps:
       - uses: actions/checkout@v7
+      # The concurrency group serialises deploys; it does not order them. Runs
+      # reach this job in the order their earlier jobs finish, so a push whose
+      # e2e took its retry arrived after the push that followed it and
+      # published older hosting and older rules over newer ones, every check
+      # green. A run that is no longer the tip of main has nothing to deploy:
+      # the run for the tip will, or already has. A manual dispatch deploys
+      # the commit it was started on, whatever main has done since.
+      - name: Skip a deploy that main has moved past
+        id: tip
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          tip=$(git rev-parse FETCH_HEAD)
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            echo "### Deploy skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "main is at \`$tip\`; this run built \`$GITHUB_SHA\`. The newer commit's run deploys." >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::Deploy skipped: main has moved past this commit."
+          else
+            echo "stale=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@v8
+        if: steps.tip.outputs.stale != 'true'
         with:
           name: web-dist
           path: apps/web/dist/
       - name: Strip sourcemaps from dist
+        if: steps.tip.outputs.stale != 'true'
         working-directory: apps/web
         run: rm -f dist/assets/*.js.map
       # Hosting first, then rules. A breaking schema change leaves an
@@ -262,12 +326,14 @@ jobs:
       # lands. Pinned to match the rules job: a CLI release must not be able
       # to change what gets published.
       - name: Deploy to Firebase Hosting
+        if: steps.tip.outputs.stale != 'true'
         run: >
           npx -y firebase-tools@15.29.0 deploy
           --only hosting --project meet-me-halfway-4ae79
         env:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
       - name: Deploy RTDB security rules
+        if: steps.tip.outputs.stale != 'true'
         run: >
           npx -y firebase-tools@15.29.0 deploy
           --only database --project meet-me-halfway-4ae79

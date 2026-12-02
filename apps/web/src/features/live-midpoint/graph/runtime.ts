@@ -65,6 +65,7 @@ export const DEFAULT_SOURCES: GraphSources = {
   ownAccuracy: null,
   participants: [],
   selectedVenueId: null,
+  venuesWanted: false,
   travelProfile: "driving",
   sessionCode: null,
   ownUid: null,
@@ -93,6 +94,8 @@ export interface GraphSnapshot {
   readonly meetingBasis: MeetingBasis;
   readonly venues: readonly RankedVenue[];
   readonly venuesLoading: boolean;
+  /** The venue list is open — the `venuesWanted` source, read back. */
+  readonly venuesWanted: boolean;
   readonly selectedVenue: RankedVenue | null;
   readonly destination: LatLng | null;
   readonly routes: readonly (RouteInfo | null)[];
@@ -214,6 +217,7 @@ export function createRuntime(
     meetingBasis: "distance",
     venues: EMPTY_VENUES,
     venuesLoading: false,
+    venuesWanted: sources.venuesWanted,
     selectedVenue: null,
     destination: null,
     routes: EMPTY_ROUTES,
@@ -446,12 +450,26 @@ export function createRuntime(
           break;
         }
         case "venues": {
-          if (ports.placesEnabled && midpoint !== null) {
-            venues.request({ center: midpoint });
-          } else {
-            venues.request(null);
+          // Asked only while the list is open. Places is billed per search,
+          // and nobody reads a list they have not opened.
+          const center =
+            ports.placesEnabled && sources.venuesWanted ? midpoint : null;
+          venues.request(center === null ? null : { center });
+          const wanted = center !== null;
+          if (
+            !wanted &&
+            midpoint !== null &&
+            sources.selectedVenueId !== null &&
+            ranked.some((venue) => venue.id === sources.selectedVenueId)
+          ) {
+            // The list was closed with a venue picked. The pick is the
+            // destination and has to stay one, so the list it came from is
+            // held exactly as it was: not asked for again — the session is
+            // going to the venue now, wherever its midpoint drifts — and not
+            // re-ranked either, since a new top five could drop the pick.
+            break;
           }
-          const raw = venues.getState().value;
+          const raw = wanted ? venues.getState().value : null;
           // Re-rank per tick against the live midpoint: scores are relative
           // to the max distance within the returned set, so a ranking
           // computed for an older centre would be subtly wrong.
@@ -500,7 +518,10 @@ export function createRuntime(
             midpoint,
             meetingBasis,
             venues: ranked,
-            venuesLoading: venueState.status === "pending",
+            // A search still in flight when the list closed is nobody's wait.
+            venuesLoading:
+              sources.venuesWanted && venueState.status === "pending",
+            venuesWanted: sources.venuesWanted,
             selectedVenue: nextSelected,
             destination: sameLatLng(nextDestination, snapshot.destination)
               ? snapshot.destination
@@ -517,6 +538,7 @@ export function createRuntime(
             next.meetingBasis !== snapshot.meetingBasis ||
             next.venues !== snapshot.venues ||
             next.venuesLoading !== snapshot.venuesLoading ||
+            next.venuesWanted !== snapshot.venuesWanted ||
             next.selectedVenue !== snapshot.selectedVenue ||
             next.destination !== snapshot.destination ||
             next.routes !== snapshot.routes ||

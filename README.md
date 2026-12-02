@@ -6,7 +6,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)
 ![Mapbox](https://img.shields.io/badge/Mapbox_GL-3.x-000?logo=mapbox&logoColor=white)
-![Firebase](https://img.shields.io/badge/Firebase-12-FFCA28?logo=firebase&logoColor=black)
+![Firebase](https://img.shields.io/badge/Firebase-13-FFCA28?logo=firebase&logoColor=black)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 <!-- Screenshot / demo GIF placeholder -->
@@ -25,14 +25,13 @@
 - **N-Participant Routing** — Mapbox Directions API shows driving or walking routes for all participants to the meeting point
 - **Dark Map UI** — Mapbox GL JS 3.x dark basemap with glass-morphism cards, accuracy circles, and smooth transitions
 - **Navigation Links** — One-tap Waze / Google Maps deep links to the selected venue or midpoint
-- **Session Codes** — 6-character codes with WhatsApp share and copy-link for instant invites
+- **Session Codes** — 6-character codes; invite from the code in the top bar or the waiting card (native share, WhatsApp, copy link)
 - **Stale Detection** — Per-participant offline detection (> 30s) triggers dimmed marker + warning banner
 - **Error Handling** — GPS denied/unavailable/timeout with retry, offline/reconnect banner, 24h session expiry
 - **App Check** — Firebase App Check with reCAPTCHA Enterprise (optional, graceful degradation)
-- **i18n + RTL** — English, Hebrew with full RTL support via CSS logical properties
 - **PWA** — Installable, offline fallback, service worker caching
 - **Declared execution graph** — the derived pipeline runs as a DAG with cycle detection, per-node circuit breakers, retry and last-known-good degradation ([ARCHITECTURE.md](ARCHITECTURE.md))
-- **344 Unit + Integration Tests** — geo-math, slot allocation, session codes, auth (retry), live session (throttle/stale/expiry), venue ranking, GPS errors, graph runtime, resource policies, page lifecycle
+- **Tested at three levels** — about 690 unit tests (Vitest), security-rules tests against the RTDB emulator, and a two-device Playwright spec that runs the real client against the real rules under production's headers
 
 ---
 
@@ -108,41 +107,69 @@ nodes carry retry, circuit breaking and last-known-good degradation. See
 | Maps | Mapbox GL JS 3.x (dark-v11 basemap) |
 | Auth | Firebase Anonymous Auth (silent sign-in) |
 | Security | Firebase App Check (reCAPTCHA Enterprise) |
-| Real-time | Firebase 12 Realtime Database |
+| Real-time | Firebase 13 Realtime Database (WebSockets only) |
 | Routing | Mapbox Directions API with live traffic (client-side) |
 | Venues | Google Places API (New) — optional |
 | Midpoint | Geographic centroid (Cartesian mean on unit sphere); balanced by travel time behind a flag |
-| i18n | i18next — English, Hebrew (full RTL) |
+| i18n | i18next — English UI (an `he` locale file also exists; layout uses CSS logical properties) |
 | Pipeline | Declared DAG + resource combinator (retry / breaker / degrade) |
-| Tests | Vitest + React Testing Library (344 tests) |
+| Tests | Vitest + React Testing Library (about 690 unit tests), rules tests and Playwright e2e under the RTDB emulator |
 
 ---
 
 ## Quick Start
 
-```bash
-# 1. Clone the repo
-git clone https://github.com/zeevmala/meet-me-halfway.git
-cd meet-me-halfway
+**Prerequisites**
 
-# 2. Install dependencies
-cd apps/web
+- **Node 24** — the version CI runs (`.nvmrc`; `nvm use`). `@firebase/rules-unit-testing` requires Node >= 24.12, and `npm ci` can refuse the lockfile on older versions.
+- **Java** (CI uses 21) — only for the rules tests and e2e, which run under the Firebase Realtime Database emulator.
+- A Mapbox token and a Firebase project (Anonymous Auth + Realtime Database) to run the app itself. Unit tests, typecheck, rules tests and e2e need no credentials.
+
+```bash
+# 1. Clone
+git clone https://github.com/zeevmala/meet-me-halfway.git
+cd meet-me-halfway/apps/web
+
+# 2. Install
 npm install
 
-# 3. Configure environment
-cp ../../.env.example ../../.env
-# Edit .env with your API keys (see table below)
+# 3. Configure — Vite reads env files from apps/web/, not the repo root
+cp .env.example .env
+# fill in the six required values (see below)
 
-# 4. Start dev server
-npm run dev
-# Opens at http://localhost:5173
+# 4. Run
+npm run dev              # http://localhost:5173
 ```
+
+All `npm` commands run from `apps/web/`:
+
+```bash
+npm run tsc              # typecheck, two projects (browser + node), tests included
+npm test                 # vitest run — about 690 unit tests
+npx vitest run src/features/live-midpoint/lib/geo-math.test.ts   # one file
+npx eslint . --ext .ts,.tsx,.cjs,.js --max-warnings=0
+npm run build            # production build → dist/
+```
+
+Rules tests and e2e run under the emulator, **from the repo root** (needs Java):
+
+```bash
+# security-rules tests
+npx -y firebase-tools@15.29.0 emulators:exec --only database --project demo-meet-me-halfway "npm --prefix apps/web run test:rules"
+
+# e2e: build the e2e bundle (reads the committed apps/web/.env.e2e — fake keys), then run Playwright
+npx --prefix apps/web playwright install chromium firefox     # once
+npm --prefix apps/web run build:e2e
+npx -y firebase-tools@15.29.0 emulators:exec --only database --project demo-meet-me-halfway "npm --prefix apps/web run test:e2e"
+```
+
+**[CLAUDE.md](CLAUDE.md) is the full manual** — commands, CI pipeline, database schema and rules, deploy ordering, code conventions. **[ARCHITECTURE.md](ARCHITECTURE.md)** covers the derived pipeline (the DAG, resource policies, resilience). Read both before changing the schema, the rules or the graph.
 
 ---
 
 ## Environment Variables
 
-Create a `.env` file at the project root:
+Copy `apps/web/.env.example` to `apps/web/.env`. `apps/web/src/lib/config.ts` is the only module that reads them; the app throws at startup naming every missing required variable.
 
 | Variable | Required | Description |
 |----------|----------|-------------|
@@ -154,6 +181,9 @@ Create a `.env` file at the project root:
 | `VITE_RECAPTCHA_SITE_KEY` | Yes | reCAPTCHA Enterprise site key for App Check |
 | `VITE_FIREBASE_APP_ID` | For App Check | Web app ID. Attestation posts to `/apps/{appId}/…` and can only 400 without it, so App Check is skipped with a warning when it is unset — the app runs, entirely unattested |
 | `VITE_GOOGLE_PLACES_API_KEY` | No | Google Places API key — venue search disabled if not set |
+| `VITE_BALANCED_MEETING` | No | `true` turns on the travel-time-balanced meeting point (Mapbox Matrix). Off in production |
+| `VITE_SENTRY_DSN` | No | Sentry error reporting — nothing is sent if not set |
+| `VITE_RTDB_EMULATOR_HOST` | Test only | `host:port` of the RTDB emulator; set in `.env.e2e`, refused in a production-mode build |
 
 ---
 
@@ -169,19 +199,25 @@ meet-me-halfway/
 │   │   │   ├── components/            # LiveMap, markers, cards
 │   │   │   ├── graph/                 # edges, nodes, policies, ports, runtime
 │   │   │   ├── hooks/                 # useLiveGeolocation, useLiveSession (source adapters)
-│   │   │   ├── lib/                   # geo-math, slot-registry, venue-ranking, places-api, directions-api
+│   │   │   ├── lib/                   # geo-math, fair-meeting, venue-ranking, places-api, directions-api, matrix-api
 │   │   │   └── styles/               # Dark glass-morphism theme
 │   │   ├── hooks/                     # useFirebase, useAuth, useNetworkStatus
+│   │   ├── lib/                       # config (the only VITE_* reader), services (composition root)
 │   │   ├── i18n/                      # en.json, he.json
 │   │   └── main.tsx
-│   ├── public/                        # PWA manifest, service worker, icons
+│   ├── rules/                         # security-rules tests (RTDB emulator)
+│   ├── e2e/                           # Playwright specs (RTDB emulator)
+│   ├── public/                        # PWA manifest, service worker, icons, privacy.html
+│   ├── .env.example                   # env template — copy to apps/web/.env
 │   └── package.json
 ├── infra/
-│   ├── database.rules.json            # Firebase RTDB security rules
-│   └── firebase.json                  # Firebase Hosting config
+│   └── database.rules.json            # Firebase RTDB security rules
+├── firebase.json                      # Firebase Hosting config + response headers (CSP)
+├── CLAUDE.md                          # The full manual: commands, schema, rules, conventions
 ├── ARCHITECTURE.md                    # Pipeline topology, resilience, Big-O
-├── .github/workflows/web.yml          # CI: lint + typecheck + test + build + e2e
-├── .env.example
+├── docs/archive/                      # Superseded design documents (historical)
+├── .github/workflows/web.yml          # CI: lint, typecheck, rules, test, build, e2e, lighthouse, deploy
+├── .nvmrc                             # Node 24
 └── LICENSE
 ```
 
@@ -190,9 +226,9 @@ meet-me-halfway/
 ## How It Works
 
 1. **Auth** — Firebase Anonymous Auth signs in silently on app load
-2. **Create** — 6-character session code generated, URL becomes `/?code=XXXXX`
-3. **Join** — Up to 4 others open the shared link and join the session
-4. **Stream** — All locations stream to Firebase RTDB (throttled to 1 write/3s, uid-scoped)
+2. **Create** — 6-character session code generated and written to the database, then the URL becomes `/?code=XXXXXX`
+3. **Join** — Up to 4 others open the shared link; each claims a write-once slot (the database enforces the cap of 5)
+4. **Stream** — All locations stream to Firebase RTDB (throttled to 1 write/3s, slot-scoped; readable only by people in the session)
 5. **Midpoint** — Client computes geographic centroid in real-time
 6. **Routes** — Mapbox Directions API fetches driving/walking routes for all participants
 7. **Venues** — Google Places API searches nearby; ranked by rating, proximity, popularity, open status
@@ -202,11 +238,7 @@ meet-me-halfway/
 
 ## Testing
 
-```bash
-cd apps/web
-npx vitest run     # 344 unit + integration tests
-npm run tsc        # TypeScript strict mode check
-```
+See [Quick Start](#quick-start) for the commands. CI (`.github/workflows/web.yml`) runs lint (npm audit, eslint, prettier), typecheck, rules tests, unit tests, build, e2e and Lighthouse; all must pass.
 
 ---
 
@@ -217,23 +249,13 @@ cd apps/web
 npm run build      # Output in dist/
 ```
 
-Deploy `dist/` to any static host:
-- **Firebase Hosting:** `firebase deploy`
-- **Vercel:** connect repo, set root to `apps/web`
-- **Netlify:** set build dir to `apps/web/dist`
+Production deploys from CI on `main`: Firebase Hosting, then the database rules, in one job — the client and `infra/database.rules.json` are one contract and must ship together (see CLAUDE.md, "Rules and client deploy together, or not at all"). `dist/` is a static site and can be served by any static host, but the response headers in `firebase.json` (CSP included) then have to be reproduced there.
 
 ---
 
 ## App Check Debug Token
 
 In development, App Check uses a debug token. On first run, a debug token is printed to the browser console. Register it in the Firebase Console under **App Check > Apps > Manage debug tokens**.
-
----
-
-## i18n
-
-Two locales with full RTL support: English (`en`), Hebrew (`he`).
-Translation files in `apps/web/src/i18n/`.
 
 ---
 

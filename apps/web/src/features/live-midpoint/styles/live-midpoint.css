@@ -258,6 +258,14 @@
   margin-inline-start: auto;
 }
 
+/* Joined but not on the map: said, quietly, after the pills. */
+.live-badge-count {
+  flex: none;
+  font-size: 11px;
+  color: var(--live-text-muted);
+  white-space: nowrap;
+}
+
 .live-pill {
   display: flex;
   align-items: center;
@@ -1053,6 +1061,53 @@
   }
 }
 
+.live-venues-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.live-venues-close {
+  background: none;
+  border: none;
+  color: var(--live-text-muted);
+  font-size: 14px;
+  font-family: var(--live-font);
+  cursor: pointer;
+  min-height: 44px;
+  min-width: 44px;
+  margin-inline-end: -10px;
+  border-radius: 8px;
+  transition: background 0.15s;
+}
+
+@media (hover: hover) {
+  .live-venues-close:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--live-text);
+  }
+}
+
+/* Opens the venue list. The list is asked for, not shown by default: a
+   search is paid for, and most trips end at the midpoint. */
+.live-find-place {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 10px 16px;
+  color: var(--live-text);
+  font-family: var(--live-font);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+@media (hover: hover) {
+  .live-find-place:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+}
+
 .live-venues-list {
   display: flex;
   flex-direction: column;
@@ -1195,7 +1250,9 @@
 .live-btn:focus-visible,
 .live-profile-btn:focus-visible,
 .live-venue-item:focus-visible,
-.live-venues-clear:focus-visible {
+.live-venues-clear:focus-visible,
+.live-venues-close:focus-visible,
+.live-find-place:focus-visible {
   outline: 2px solid var(--live-blue);
   outline-offset: 2px;
 }

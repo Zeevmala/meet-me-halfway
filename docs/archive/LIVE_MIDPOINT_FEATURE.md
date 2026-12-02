@@ -1,23 +1,15 @@
 # Feature: Live Location Midpoint with Navigation
 
-> **Superseded — historical design document.**
->
-> This is the original 2-participant specification. It is kept for context, but
-> it no longer describes the shipped system and should not be used as a
-> reference. In particular:
+> **Historical — archived.** The original 2-participant specification, kept for context only. It does not describe the shipped system; [CLAUDE.md](../../CLAUDE.md) and [ARCHITECTURE.md](../../ARCHITECTURE.md) are current.
 >
 > | This document says | The app actually does |
 > |---|---|
-> | 2 participants, roles `a` / `b` | Up to 5, keyed by uid with a stable slot registry (`lib/slot-registry.ts`) |
-> | `sessions/{id}/{a\|b}` | `sessions/{code}/participants/{uid}` plus write-once `participantUids` |
-> | `".read": true, ".write": true` — "tighten later" | Auth-required, uid-scoped, write-once metadata, range-validated, `$other: false` (`infra/database.rules.json`). **Do not deploy the rules shown below.** |
+> | 2 participants, roles `a` / `b` | Up to 5, each holding a write-once slot `0`–`4` claimed from the database (creator = 0) |
+> | `sessions/{id}/{a\|b}` | `sessions/{code}/slots/{0..4}` and `sessions/{code}/participants/{slot}` |
+> | `".read": true, ".write": true` — "tighten later" | Auth-required, slot-holder-only location reads, write-once metadata, range-validated, `$other: false` (`infra/database.rules.json`). **Do not deploy the rules shown below.** |
 > | `?session=` query parameter | `?code=` |
 > | Debounced route fetch inside a hook | A declared execution graph with admission control, circuit breakers and degradation |
 > | Spherical midpoint of two points | Geographic centroid (Cartesian mean on the unit sphere) over N points |
->
-> For the current architecture see **[ARCHITECTURE.md](ARCHITECTURE.md)**; for
-> the current schema and conventions see **[CLAUDE.md](CLAUDE.md)**.
-
 
 ## Objective
 

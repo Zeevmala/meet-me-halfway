@@ -9,6 +9,12 @@ interface VenueListCardProps {
   loading: boolean;
   selectedVenue: RankedVenue | null;
   onSelectVenue: (venue: RankedVenue | null) => void;
+  /**
+   * Close the list. The list is opened on request — a search costs money —
+   * so every state of it, the empty and the loading one included, needs the
+   * way back.
+   */
+  onClose: () => void;
 }
 
 /** Bottom card listing nearby venues ranked by composite score. */
@@ -17,8 +23,20 @@ export default memo(function VenueListCard({
   loading,
   selectedVenue,
   onSelectVenue,
+  onClose,
 }: VenueListCardProps) {
   const { t } = useTranslation();
+
+  const close = (
+    <button
+      type="button"
+      className="live-venues-close"
+      onClick={onClose}
+      aria-label={t("live.closeVenues")}
+    >
+      <span aria-hidden="true">&#10005;</span>
+    </button>
+  );
 
   // The skeleton is for a first search only. A refetch keeps its last list
   // (the resource holds its value while pending), and the midpoint of two
@@ -29,6 +47,7 @@ export default memo(function VenueListCard({
       <div className="live-venues live-glass">
         <div className="live-venues-header">
           <span className="live-venues-title">{t("live.searchingVenues")}</span>
+          {close}
         </div>
         <div className="live-venues-shimmer">
           <div className="live-venue-skeleton live-waiting-shimmer" />
@@ -44,6 +63,7 @@ export default memo(function VenueListCard({
       <div className="live-venues live-glass">
         <div className="live-venues-header">
           <span className="live-venues-title">{t("live.nearbyVenues")}</span>
+          {close}
         </div>
         <div className="live-venue-empty">{t("live.noVenues")}</div>
       </div>
@@ -54,15 +74,18 @@ export default memo(function VenueListCard({
     <div className="live-venues live-glass" aria-busy={loading}>
       <div className="live-venues-header">
         <span className="live-venues-title">{t("live.nearbyVenues")}</span>
-        {selectedVenue && (
-          <button
-            type="button"
-            className="live-venues-clear"
-            onClick={() => onSelectVenue(null)}
-          >
-            {t("live.clearVenue")}
-          </button>
-        )}
+        <span className="live-venues-actions">
+          {selectedVenue && (
+            <button
+              type="button"
+              className="live-venues-clear"
+              onClick={() => onSelectVenue(null)}
+            >
+              {t("live.clearVenue")}
+            </button>
+          )}
+          {close}
+        </span>
       </div>
       <div className="live-venues-list" role="listbox">
         {venues.map((v) => (

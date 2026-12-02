@@ -5,6 +5,7 @@ import {
   type User,
 } from "firebase/auth";
 import { useFirebase } from "./useFirebase";
+import { reporter } from "../lib/report";
 
 /** Typed auth error codes — avoids fragile string matching in the UI layer. */
 export type AuthErrorCode =
@@ -90,6 +91,9 @@ export function useAuth(): AuthState {
         if (code !== "AUTH_STORAGE_BLOCKED" && attempt < MAX_AUTH_RETRIES) {
           setTimeout(trySignIn, 1000 * Math.pow(2, attempt - 1));
         } else {
+          // The person sees the sign-in error screen; without this nobody
+          // else learns that sign-in is failing, or for which reason.
+          reporter.once("auth_sign_in_failed", { code });
           setState({
             status: "error",
             code,

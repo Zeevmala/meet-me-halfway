@@ -587,3 +587,114 @@ describe("createResource — timeout cancels its request", () => {
     expect(signals[0].aborted).toBe(true);
   });
 });
+
+describe("createResource — withdrawing the input", () => {
+  const NETWORK: ResourceError = { kind: "NETWORK", detail: "down" };
+  const retrying = { retryAttempts: 3, retryBaseMs: 1000 };
+
+  // The defect: a write in its retry backoff landed after the caller had
+  // withdrawn it. For presence that put a position back in the database
+  // after location was denied and the record removed.
+  it("stops a dispatch's retries when the policy asks for it", async () => {
+    const run = vi.fn().mockResolvedValue(err(NETWORK));
+    const t = createTestPorts();
+    const r = createResource(
+      makePolicy(run, { ...retrying, abortOnWithdraw: true }),
+      t.ports,
+    );
+
+    r.request({ at: 0, tag: "a" });
+    await t.advance(1000);
+    expect(run).toHaveBeenCalledTimes(1);
+
+    r.request(null);
+    await t.advance(60_000);
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(r.getState().status).toBe("idle");
+    expect(t.pending()).toBe(0);
+  });
+
+  it("aborts the call that is out", async () => {
+    let seen: AbortSignal | null = null;
+    const run = vi.fn((_input: Input, signal: AbortSignal) => {
+      seen = signal;
+      return new Promise<Result<string, ResourceError>>(() => {});
+    });
+    const t = createTestPorts();
+    const r = createResource(
+      makePolicy(run, { abortOnWithdraw: true }),
+      t.ports,
+    );
+
+    r.request({ at: 0, tag: "a" });
+    await t.advance(1000);
+    r.request(null);
+
+    expect((seen as AbortSignal | null)?.aborted).toBe(true);
+  });
+
+  // The record is gone, so the same input is news again: it must be sent
+  // without waiting for `admits` to see a change.
+  it("sends the same input again after a withdrawal", async () => {
+    const run = vi.fn().mockResolvedValue(ok("v1"));
+    const t = createTestPorts();
+    const r = createResource(
+      makePolicy(run, { abortOnWithdraw: true }),
+      t.ports,
+    );
+
+    r.request({ at: 0, tag: "a" });
+    await t.advance(1000);
+    r.request(null);
+    r.request({ at: 0, tag: "a" });
+    await t.advance(1000);
+
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  // An aborted half-open probe reports nothing; the breaker must not be left
+  // waiting for it, refusing every later dispatch.
+  it("does not strand the breaker when the withdrawn call was its probe", async () => {
+    const run = vi.fn().mockResolvedValue(err(NETWORK));
+    const t = createTestPorts();
+    const r = createResource(
+      makePolicy(run, { abortOnWithdraw: true }),
+      t.ports,
+    );
+
+    // Two failures open the breaker (failureThreshold: 2).
+    r.request({ at: 0, tag: "a" });
+    await t.advance(1000);
+    r.request({ at: 100, tag: "b" });
+    await t.advance(1000);
+    const before = run.mock.calls.length;
+
+    // The cooldown elapses and the probe goes out, never to answer.
+    run.mockImplementation(
+      () => new Promise<Result<string, ResourceError>>(() => {}),
+    );
+    await t.advance(5000);
+    expect(run.mock.calls.length).toBe(before + 1);
+    r.request(null);
+
+    run.mockResolvedValue(ok("v2"));
+    r.request({ at: 200, tag: "c" });
+    await t.advance(60_000);
+
+    expect(r.getState().value).toBe("v2");
+  });
+
+  it("lets a read finish by default", async () => {
+    const run = vi.fn().mockResolvedValue(err(NETWORK));
+    const t = createTestPorts();
+    const r = createResource(makePolicy(run, retrying), t.ports);
+
+    r.request({ at: 0, tag: "a" });
+    await t.advance(1000);
+    r.request(null);
+    await t.advance(60_000);
+
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+});

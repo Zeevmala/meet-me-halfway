@@ -15,7 +15,10 @@ vi.mock("@sentry/react", () => ({
 }));
 
 vi.mock("./config", () => ({
-  APP_CONFIG: { sentryDsn: "https://key@o0.ingest.sentry.io/0" },
+  APP_CONFIG: {
+    sentryDsn: "https://key@o0.ingest.sentry.io/0",
+    release: "0123abc",
+  },
 }));
 
 import { redact, scrub } from "./sentry";
@@ -65,6 +68,11 @@ async function matrixUrl(): Promise<string> {
 }
 
 describe("Sentry init", () => {
+  // Without it a report names no deploy and matches no uploaded source map.
+  it("sends the build's commit as the release", () => {
+    expect(captured.options?.release).toBe("0123abc");
+  });
+
   // Left unset, v11's `dataCollection` stores every reporter's IP address,
   // which privacy.html says a report never carries. Nothing else would notice.
   it("never lets the SDK identify the reporter", () => {

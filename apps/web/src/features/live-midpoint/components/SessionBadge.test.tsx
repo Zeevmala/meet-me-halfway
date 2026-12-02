@@ -32,6 +32,7 @@ describe("SessionBadge", () => {
       ownName: string;
       onNameChange: (name: string) => void;
       canInvite: boolean;
+      claimedSlots: number;
       participants: Array<{
         index: ParticipantIndex;
         connected: boolean;
@@ -48,6 +49,7 @@ describe("SessionBadge", () => {
         ownName={overrides.ownName ?? "Mac"}
         onNameChange={overrides.onNameChange ?? vi.fn()}
         canInvite={overrides.canInvite ?? true}
+        claimedSlots={overrides.claimedSlots ?? 0}
         participants={
           overrides.participants ?? [{ index: 1, connected: false, name: null }]
         }
@@ -155,6 +157,7 @@ describe("SessionBadge", () => {
         ownName="Mac"
         onNameChange={vi.fn()}
         canInvite
+        claimedSlots={0}
         participants={[]}
       />,
     );
@@ -171,6 +174,7 @@ describe("SessionBadge", () => {
         ownName="Mac"
         onNameChange={vi.fn()}
         canInvite
+        claimedSlots={0}
         participants={[]}
       />,
     );
@@ -202,6 +206,7 @@ describe("SessionBadge", () => {
         ownName="Zeev"
         onNameChange={vi.fn()}
         canInvite
+        claimedSlots={0}
         participants={[
           { index: 1, connected: true, name: "Alex" },
           { index: 2, connected: false, name: null },
@@ -261,5 +266,47 @@ describe("SessionBadge", () => {
     fireEvent.change(input2, { target: { value: "Mac" } });
     fireEvent.keyDown(input2, { key: "Enter" });
     expect(onNameChange).not.toHaveBeenCalled();
+  });
+
+  // A slot holder with no position on the map has no pill. Counting them is
+  // the only place the session says they are there.
+  describe("joined count", () => {
+    const count = (n: number) =>
+      `live.participantCount:${JSON.stringify({ count: n, max: 5 })}`;
+
+    it("says how many joined when a slot holder has no pill", () => {
+      const { container } = renderBadge({
+        claimedSlots: 3,
+        participants: [{ index: 1, connected: true, name: "Dana" }],
+      });
+
+      const shown = screen.getByText(count(3));
+      expect(shown.className).toBe("live-badge-count");
+      // Inside the badge, so the measured top bar contains it.
+      expect(container.querySelector(".live-badge")?.contains(shown)).toBe(
+        true,
+      );
+    });
+
+    it("counts a creator alone with a silent joiner", () => {
+      renderBadge({ claimedSlots: 2, participants: [] });
+
+      expect(screen.getByText(count(2))).toBeTruthy();
+    });
+
+    it("says nothing when everyone who joined is shown", () => {
+      const { container } = renderBadge({
+        claimedSlots: 2,
+        participants: [{ index: 1, connected: true, name: "Dana" }],
+      });
+
+      expect(container.querySelector(".live-badge-count")).toBeNull();
+    });
+
+    it("says nothing before the claims have been read", () => {
+      const { container } = renderBadge({ claimedSlots: 0 });
+
+      expect(container.querySelector(".live-badge-count")).toBeNull();
+    });
   });
 });
