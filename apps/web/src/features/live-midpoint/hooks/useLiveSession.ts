@@ -341,6 +341,9 @@ export function useLiveSession(uid: string): LiveSessionState {
     (sessionCode: string) => {
       const participantsRef = ref(db, `sessions/${sessionCode}/participants`);
 
+      // One listener per mount: a second handshake must not leave the first
+      // one's subscription behind, doubling every update.
+      unsubRef.current?.();
       unsubRef.current = onValue(
         participantsRef,
         (snap) => {
@@ -594,6 +597,12 @@ export function useLiveSession(uid: string): LiveSessionState {
         );
         if (slot === null) {
           return err(fail("SESSION_FULL", null));
+        }
+        // As in createSession: an abort that landed while the claim was in
+        // flight means cleanup already ran, and a listener attached now would
+        // never be detached.
+        if (signal.aborted) {
+          return err({ code: "JOIN_FAILED", details: "aborted" });
         }
 
         creatorUidRef.current = sessionCreator;

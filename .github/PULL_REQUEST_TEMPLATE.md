@@ -14,25 +14,26 @@
 ## Checklist
 
 ### All PRs
-- [ ] Tests pass locally (`python -m pytest tests/ -v` and/or `npm run build`)
-- [ ] No new linting errors (`ruff check` / `eslint`)
-- [ ] Type checks pass (`mypy --strict apps/api/app/` / `tsc --noEmit`)
+- [ ] `npm run tsc`, `npx eslint . --max-warnings=0` and `npm test` pass in `apps/web`
+- [ ] No `.only` / `.skip`, `@ts-ignore` or `eslint-disable` added to get green
 
 ### Spatial changes
-- [ ] CRS verified — all coordinates are WGS84 (EPSG:4326)
-- [ ] Coordinate order documented where it matters (`lat,lng` vs `lng,lat`)
-- [ ] Invalid geometry guard added before any spatial operation
-- [ ] Accuracy tested against known geodesic reference values (< 1m error)
+- [ ] CRS is WGS84 (EPSG:4326); GeoJSON is `[lng, lat]`, internal `LatLng` is `{ lat, lng }`
+- [ ] Degenerate inputs considered (antimeridian, coincident or antipodal points)
 
 ### Frontend changes
-- [ ] RTL layout checked (`he` locale)
-- [ ] CSS logical properties used (no `margin-left/right`, `padding-left/right`)
-- [ ] i18n strings added to `en.json`, `he.json`
+- [ ] RTL layout checked (`he` locale); CSS logical properties only
+- [ ] i18n strings added to both `en.json` and `he.json`
+- [ ] Anything drawn over the map lives in `.live-topbar` or `.live-sheet`
 
-### Database changes
-- [ ] Alembic migration created (`alembic revision -m "..."`)
-- [ ] Migration tested: `alembic upgrade head` + `alembic downgrade -1`
-- [ ] PostGIS extension assumed present (no raw SQL without `CREATE EXTENSION IF NOT EXISTS`)
+### Rules and schema changes (`infra/database.rules.json`, `useLiveSession.ts`, `presence-rtdb.ts`)
+- [ ] Rules tests pass under the emulator (`npm run test:rules`)
+- [ ] A breaking change is shaped expand/contract: rules that accept both shapes ship a release before the client that writes the new one
+- [ ] `public/privacy.html` updated in this PR if what leaves the device, who can read it, or how long it is kept changed
+
+### Graph changes (`graph/`, `core/dag/`)
+- [ ] New effectful work is a `ResourcePolicy`; paid calls per session considered
+- [ ] `staleAfterMs` is longer than the age that admits a refresh
 
 ## Testing
 

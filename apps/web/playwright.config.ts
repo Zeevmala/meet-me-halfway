@@ -14,7 +14,15 @@ export default defineConfig({
   globalSetup: "./e2e/global-setup.ts",
   timeout: 30_000,
   retries: 1,
+  // Vitest refuses a committed `.only` under CI; Playwright has to be told.
+  // One focused spec would otherwise turn the job that gates deploy into a
+  // single test.
+  forbidOnly: !!process.env.CI,
+  // The default CI reporter is `dot`, which writes no playwright-report/ for
+  // the workflow's upload-on-failure step to find.
+  reporter: process.env.CI ? [["html", { open: "never" }], ["github"]] : "list",
   use: {
+    trace: "on-first-retry",
     baseURL: "http://localhost:4173",
     geolocation: { latitude: 32.08, longitude: 34.78 },
     permissions: ["geolocation"],

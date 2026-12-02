@@ -463,6 +463,26 @@ describe("LiveMap", () => {
       expect(map.fitBounds).toHaveBeenCalledTimes(2);
     });
 
+    // The same handler is registered for orientationchange and the
+    // fullscreen changes; only `resize` used to be let through.
+    it.each([
+      "orientationchange",
+      "fullscreenchange",
+      "webkitfullscreenchange",
+    ])("keeps following through %s", (type) => {
+      const { map, fire, rerender } = loaded();
+      fire("movestart", { originalEvent: { type } });
+      rerender(<LiveMap {...moved(0.05)} />);
+      expect(map.fitBounds).toHaveBeenCalledTimes(2);
+    });
+
+    it("stops following on a touch", () => {
+      const { map, fire, rerender } = loaded();
+      fire("movestart", { originalEvent: { type: "touchstart" } });
+      rerender(<LiveMap {...moved(0.05)} />);
+      expect(map.fitBounds).toHaveBeenCalledTimes(1);
+    });
+
     // Our own camera moves carry no input event.
     it("keeps following through its own camera moves", () => {
       const { map, fire, rerender } = loaded();

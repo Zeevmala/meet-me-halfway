@@ -77,7 +77,11 @@ export function createVenuePolicy(
     debounceMs: 5_000,
     maxWaitMs: 15_000,
     timeoutMs: 8_000,
-    staleAfterMs: VENUE_TTL_MS,
+    // Longer than the refresh, as for the meeting point: a refresh is admitted
+    // only once the answer is a TTL old, so with the two equal a single failed
+    // refresh always found last-good too old to serve and emptied the list,
+    // clearing the picked venue with it.
+    staleAfterMs: 3 * VENUE_TTL_MS,
     retryAttempts: 2,
     retryBaseMs: 1_000,
     breaker: {
@@ -387,7 +391,10 @@ export function createRoutePolicy(
     debounceMs: 3_000,
     maxWaitMs: 9_000,
     timeoutMs: 10_000,
-    staleAfterMs: ROUTE_TTL_MS,
+    // Longer than the refresh, for the reason given on the venue policy: with
+    // the two equal, one failed refresh removed every route and ETA instead
+    // of marking them out of date.
+    staleAfterMs: 3 * ROUTE_TTL_MS,
     retryAttempts: 2,
     retryBaseMs: 1_000,
     breaker: {

@@ -41,6 +41,18 @@ const SINGLE_POINT_ZOOM = 14;
 const FIT_DURATION_MS = 800;
 
 /** Zoom buttons only where there is a mouse: on a touch screen they repeat a pinch. */
+/**
+ * The events mapbox-gl's window-resize handler forwards as `originalEvent`.
+ * None of them is the user moving the map.
+ */
+function isViewportEvent(type: string): boolean {
+  return (
+    type === "resize" ||
+    type === "orientationchange" ||
+    type.endsWith("fullscreenchange")
+  );
+}
+
 function hasFinePointer(): boolean {
   return (
     typeof window.matchMedia === "function" &&
@@ -324,11 +336,15 @@ function LiveMap({
     fitControlRef.current = fitControl;
 
     // A gesture carries the input event that began it; a camera move of our
-    // own carries none. mapbox-gl's window-resize handler passes its `resize`
-    // event the same way, and turning the phone is not taking the camera.
+    // own carries none. mapbox-gl's window-resize handler passes its event
+    // the same way, and it is registered for `orientationchange` and the
+    // fullscreen changes as well as `resize`: turning the phone is not
+    // taking the camera.
     map.on("movestart", (event: { originalEvent?: Event }) => {
       const input = event.originalEvent;
-      if (input !== undefined && input.type !== "resize") setFollowing(false);
+      if (input !== undefined && !isViewportEvent(input.type)) {
+        setFollowing(false);
+      }
     });
 
     let loaded = false;

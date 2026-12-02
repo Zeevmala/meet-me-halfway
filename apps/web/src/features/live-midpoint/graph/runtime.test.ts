@@ -721,6 +721,56 @@ describe("createRuntime — departed peers and stale routes", () => {
   });
 });
 
+describe("createRuntime — a failed refresh serves the last answer", () => {
+  // The refresh is admitted once the answer is a TTL old. With the stale
+  // window the same length, one failed refresh always found last-good too
+  // old to serve: every route and ETA went, and "may be out of date" was
+  // unreachable. Venues took the picked venue down with them.
+  async function standing(overrides: Partial<GraphPorts>) {
+    const h = createHarness({ meetingEnabled: false, ...overrides });
+    const r = createRuntime(h.ports, {
+      ownSlot: 0,
+      ownPosition: TEL_AVIV,
+      participants: [peer(1, JERUSALEM)],
+    });
+    // The peer keeps reporting, so nobody goes stale while the clock runs.
+    const wait = async (ms: number) => {
+      for (let waited = 0; waited < ms; waited += 10_000) {
+        await h.advance(10_000);
+        r.setSources({ participants: [peer(1, JERUSALEM, h.now())] });
+      }
+    };
+    return { h, r, wait };
+  }
+
+  it("keeps the routes, marked degraded, when the 60s refresh fails", async () => {
+    const fetchRoute = vi.fn().mockResolvedValue(ok(route(1000)));
+    const { r, wait } = await standing({ fetchRoute });
+    await wait(10_000);
+    expect(r.getSnapshot().routes[0]).not.toBeNull();
+
+    fetchRoute.mockResolvedValue(err({ kind: "NETWORK", detail: "down" }));
+    await wait(90_000);
+
+    const snapshot = r.getSnapshot();
+    expect(snapshot.routes[0]).not.toBeNull();
+    expect(snapshot.routes[1]).not.toBeNull();
+    expect(snapshot.routesDegraded).toBe(true);
+  });
+
+  it("keeps the venue list when the 5-minute refresh fails", async () => {
+    const searchVenues = vi.fn().mockResolvedValue(ok(PLACES));
+    const { r, wait } = await standing({ searchVenues });
+    await wait(20_000);
+    expect(r.getSnapshot().venues.length).toBe(PLACES.length);
+
+    searchVenues.mockResolvedValue(err({ kind: "NETWORK", detail: "down" }));
+    await wait(6 * 60_000);
+
+    expect(r.getSnapshot().venues.length).toBe(PLACES.length);
+  });
+});
+
 describe("createRuntime — meeting point balanced by travel time", () => {
   const FAIR: LatLng = { lat: 31.85, lng: 35.1 };
   const FAIRER: LatLng = { lat: 31.8, lng: 35.15 };

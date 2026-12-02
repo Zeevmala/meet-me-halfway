@@ -71,11 +71,23 @@ function renderCard(
 
 describe("VenueListCard", () => {
   it("shows loading shimmer when loading=true", () => {
-    const { container } = renderCard({ loading: true });
+    const { container } = renderCard({ venues: [], loading: true });
 
     expect(screen.getByText("live.searchingVenues")).toBeTruthy();
     const skeletons = container.querySelectorAll(".live-venue-skeleton");
     expect(skeletons.length).toBe(3);
+  });
+
+  // A refetch keeps the last list: the skeleton took the rows away mid-tap
+  // every time a moving midpoint asked again.
+  it("keeps the list on screen while a refetch is pending", () => {
+    const { container } = renderCard({ loading: true });
+
+    expect(screen.getByText("Cafe Central")).toBeTruthy();
+    expect(container.querySelectorAll(".live-venue-skeleton").length).toBe(0);
+    expect(
+      container.querySelector(".live-venues")?.getAttribute("aria-busy"),
+    ).toBe("true");
   });
 
   it("shows empty state when venues=[] and loading=false", () => {

@@ -20,7 +20,11 @@ export default memo(function VenueListCard({
 }: VenueListCardProps) {
   const { t } = useTranslation();
 
-  if (loading) {
+  // The skeleton is for a first search only. A refetch keeps its last list
+  // (the resource holds its value while pending), and the midpoint of two
+  // people driving asks again every 100 m: swapping the list for a skeleton
+  // each time took the rows, the selection and Clear away mid-tap.
+  if (loading && venues.length === 0) {
     return (
       <div className="live-venues live-glass">
         <div className="live-venues-header">
@@ -47,7 +51,7 @@ export default memo(function VenueListCard({
   }
 
   return (
-    <div className="live-venues live-glass">
+    <div className="live-venues live-glass" aria-busy={loading}>
       <div className="live-venues-header">
         <span className="live-venues-title">{t("live.nearbyVenues")}</span>
         {selectedVenue && (

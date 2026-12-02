@@ -1365,13 +1365,16 @@
     animation: none;
   }
 
-  .live-marker-ring,
+  /* Two classes deep: the pulses are declared on
+     .live-marker--pN .live-marker-ring, and a media query adds no
+     specificity, so a one-class override never applied. */
+  .live-marker .live-marker-ring,
   .live-badge-dot,
   .live-waiting-shimmer {
     animation: none;
   }
 
-  .live-marker-ring {
+  .live-marker .live-marker-ring {
     opacity: 0.3;
     transform: scale(1.4);
   }
