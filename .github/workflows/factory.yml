@@ -55,6 +55,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
+      statuses: write # the verdict as the `factory/review` commit status
     uses: Zeevmala/factory/.github/workflows/review.yml@v1
     with:
       pr_number: ${{ needs.build.outputs.pr_number }}
@@ -73,6 +74,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
+      statuses: write # the verdict as the `factory/review` commit status
     uses: Zeevmala/factory/.github/workflows/review.yml@v1
     with:
       pr_number: ${{ github.event.pull_request.number }}
