@@ -4,6 +4,45 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **The rules accept a stored destination.** `sessions/{code}/destination`,
+  writable and readable by the session's slot holders only. Nothing writes
+  it yet: the rules deploy a release ahead of the client, because a session
+  rejects fields its rules do not name. It exists because the meeting point
+  was derived from whoever was still reporting, and two minutes after one of
+  two people tapped Navigate the other had no destination
+- **A meeting point balanced by travel time — built, behind a flag, off.**
+  The midpoint is the geographic centroid, which one person on a motorway and
+  one crossing a city reach half an hour apart. A `meeting` node now asks the
+  Mapbox Matrix API how long everyone would take to reach a dozen points
+  between them and takes the one whose longest trip is shortest, snapped to a
+  road. One device works it out — the creator's — and publishes it in the
+  record it already writes, so the session shows one point and it is deleted
+  with the creator's position. Off (`VITE_BALANCED_MEETING`) for one release:
+  the rules accepting the two new fields deploy first
+- **Driving ETAs use live traffic.** Routes were asked for with Mapbox's
+  `driving` profile, which answers from typical speeds, and then refreshed
+  every minute "because traffic moves" — re-fetching an answer that could not
+  have changed
+
+### Fixed
+
+- **A refused API request was re-sent every few seconds, forever.** A 401 or
+  a 422 is not counted against the circuit breaker, rightly, and nothing else
+  stood between the failure and the next dispatch: a rotated Mapbox token
+  meant up to five route requests every three seconds from every open tab.
+  A refusal is now that input's answer, and the next attempt waits for the
+  input to change or the answer to age, as after a success
+- **One denied write after an outage stopped location sharing for good.** A
+  refusal answering the circuit breaker's probe was recorded as neither a
+  success nor a failure, leaving the breaker half-open with nothing
+  outstanding: every later call refused, for the life of the page. A refusal
+  is an answer, and closes it
+- **Every accuracy circle was rebuilt on every GPS fix.** One fix a second
+  from anyone moving redrew all five — 320 points of trigonometry and five
+  uploads to the map's worker. Only the circle that changed is redrawn
+
 ### Fixed — the reload after a deploy
 
 - **A deploy put the error screen up in open tabs.** The reload that
