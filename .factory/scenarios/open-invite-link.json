@@ -1,0 +1,83 @@
+{
+  "schema": "factory-drive/1",
+  "name": "open-invite-link",
+  "description": "A person opens a mangled invite link: the page says the link isn't valid instead of quietly creating a new session, and Start a new session takes them to a fresh one at the root URL.",
+  "kind": "regression",
+  "viewport": "phone",
+  "seed": 11,
+  "path": "/?code=!!invalid",
+  "clock": {
+    "at": "2026-06-21T09:00:00Z",
+    "mode": "fixed"
+  },
+  "geolocation": {
+    "latitude": 32.0853,
+    "longitude": 34.7818
+  },
+  "network": {
+    "fixtures": {
+      "https://api.mapbox.com/styles/v1/mapbox/dark-v11*": "fixtures/mapbox-style.json",
+      "https://api.mapbox.com/map-sessions/**": "fixtures/empty.json",
+      "https://events.mapbox.com/**": "fixtures/empty.json",
+      "https://identitytoolkit.googleapis.com/v1/accounts:signUp*": "fixtures/auth-signup.json",
+      "https://identitytoolkit.googleapis.com/v1/accounts:lookup*": "fixtures/auth-lookup.json"
+    }
+  },
+  "console": {
+    "allow": [
+      "^WebSocket connection to 'ws://127\\.0\\.0\\.1:9000/"
+    ]
+  },
+  "steps": [
+    {
+      "until": {
+        "phase": "error",
+        "session.error": "INVALID_CODE"
+      },
+      "timeout": 15000
+    },
+    {
+      "expect": {
+        "selector": ".live-error-title",
+        "text": "^This link isn.t valid"
+      }
+    },
+    {
+      "expect": {
+        "selector": ".live-retry-btn",
+        "count": 1
+      },
+      "note": "start over only; a reload cannot fix the link"
+    },
+    {
+      "screenshot": "invalid-link"
+    },
+    {
+      "click": "role=button[name='Start a new session']"
+    },
+    {
+      "wait": ".mapboxgl-canvas",
+      "timeout": 20000
+    },
+    {
+      "until": {
+        "phase": "creating",
+        "session.error": null,
+        "geo.position": {
+          "near": [
+            34.7818,
+            32.0853
+          ],
+          "within_m": 30
+        }
+      },
+      "timeout": 15000
+    },
+    {
+      "expect": {
+        "selector": ".live-handshake",
+        "text": "^Setting up"
+      }
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "schema": "factory-drive/1",
+  "name": "first-screen",
+  "description": "Signed in anonymously (fixture) and located in Tel Aviv, a phone gets the map, the Show everyone control and the Setting up card, and no session code while the database is out of reach.",
+  "kind": "regression",
+  "viewport": "phone",
+  "seed": 7,
+  "clock": {
+    "at": "2026-06-21T09:00:00Z",
+    "mode": "fixed"
+  },
+  "geolocation": {
+    "latitude": 32.0853,
+    "longitude": 34.7818
+  },
+  "network": {
+    "fixtures": {
+      "https://api.mapbox.com/styles/v1/mapbox/dark-v11*": "fixtures/mapbox-style.json",
+      "https://api.mapbox.com/map-sessions/**": "fixtures/empty.json",
+      "https://events.mapbox.com/**": "fixtures/empty.json",
+      "https://identitytoolkit.googleapis.com/v1/accounts:signUp*": "fixtures/auth-signup.json",
+      "https://identitytoolkit.googleapis.com/v1/accounts:lookup*": "fixtures/auth-lookup.json"
+    }
+  },
+  "console": {
+    "allow": [
+      "^WebSocket connection to 'ws://127\\.0\\.0\\.1:9000/"
+    ]
+  },
+  "steps": [
+    {
+      "wait": ".mapboxgl-canvas",
+      "timeout": 20000,
+      "note": "Mapbox GL initialised on SwiftShader WebGL"
+    },
+    {
+      "until": {
+        "phase": "creating",
+        "geo.status": "watching",
+        "geo.position": {
+          "near": [
+            34.7818,
+            32.0853
+          ],
+          "within_m": 30
+        }
+      },
+      "timeout": 15000
+    },
+    {
+      "expect": {
+        "selector": ".live-handshake",
+        "text": "^Setting up"
+      }
+    },
+    {
+      "expect": "role=button[name='Show everyone']"
+    },
+    {
+      "expect": {
+        "selector": ".live-badge-code",
+        "count": 0
+      },
+      "note": "no code is handed out for a session that was never written"
+    },
+    {
+      "state": {
+        "participants": 0,
+        "session.code": null
+      }
+    },
+    {
+      "screenshot": "first-screen"
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+name: scenarios
+
+# Drives the built app with the owner's scenarios in .factory/scenarios: Chromium, a seeded
+# Math.random, a fixed or hand-stepped clock, a fixed position and no network but fixtures.
+# The driver and its contract (evals/DRIVE.md) come from the factory.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scenarios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_DIR: apps/web       # the folder that holds package.json
+  BUILD: npm run build:e2e # vite build --mode e2e: the e2e suite's fake keys (apps/web/.env.e2e)
+  DIST: dist              # relative to APP_DIR
+  BASE: /                 # the path the site is served under in the scenarios
+  PLAYWRIGHT_VERSION: 1.63.0
+
+jobs:
+  drive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .factory/node-version
+      - name: Build
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm ci --no-audit --no-fund
+          $BUILD
+      - name: Get the driver
+        run: |
+          set -euo pipefail
+          git clone -q --depth 1 --branch v1 https://github.com/Zeevmala/factory.git "$RUNNER_TEMP/factory"
+          # Until the factory release that adds the driver reaches v1, use its pull request branch.
+          if [ ! -f "$RUNNER_TEMP/factory/evals/bin/drive.mjs" ]; then
+            rm -rf "$RUNNER_TEMP/factory"
+            git clone -q --depth 1 --branch claude/drive-autopilot https://github.com/Zeevmala/factory.git "$RUNNER_TEMP/factory"
+          fi
+          git -C "$RUNNER_TEMP/factory" log --oneline -1
+          npm install --prefix "$RUNNER_TEMP/evals-tools" --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+          npx --prefix "$RUNNER_TEMP/evals-tools" playwright install --with-deps chromium
+      - name: Drive the app
+        env:
+          EVALS_TOOLS: ${{ runner.temp }}/evals-tools
+          EVALS_OUT: ${{ runner.temp }}/drive.json
+          EVALS_SCREENS: ${{ runner.temp }}/screens
+        run: |
+          set -uo pipefail
+          node "$RUNNER_TEMP/factory/evals/bin/drive.mjs" --dir "$APP_DIR/$DIST" --base "$BASE" \
+            --scenarios .factory/scenarios --repeat 2 --strict
+          code=$?
+          node "$RUNNER_TEMP/factory/evals/bin/evals-report.mjs" "$EVALS_OUT" >> "$GITHUB_STEP_SUMMARY" || true
+          exit $code
+      - name: Keep the screenshots and traces
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: scenario-screens
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+          retention-days: 14
