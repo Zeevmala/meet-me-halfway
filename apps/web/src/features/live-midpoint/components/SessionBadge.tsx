@@ -96,6 +96,7 @@ export default memo(function SessionBadge({
         <button
           type="button"
           className="live-badge-share"
+          data-factory-skip
           onClick={() => void share()}
           aria-label={t("live.inviteCode", { code })}
         >

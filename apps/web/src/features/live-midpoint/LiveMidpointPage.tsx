@@ -131,6 +131,30 @@ function LiveMidpointInner({ uid }: { uid: string }) {
   const placesEnabled = graphPorts.placesEnabled;
   const graph = useGraph(runtime);
 
+  // The factory's scenario driver (evals/DRIVE.md) reads this; only its runs set __FACTORY__.
+  // `position` is [lng, lat], WGS84, as the driver's `near` matcher expects.
+  const factoryStateRef = useRef<object>({});
+  factoryStateRef.current = {
+    phase: graph.phase,
+    session: {
+      status: session.status,
+      error: session.error,
+      code: session.code,
+    },
+    geo: {
+      status: geo.status,
+      position: geo.position && [geo.position.lng, geo.position.lat],
+    },
+    participants: graph.slots.occupied.length,
+  };
+  useEffect(() => {
+    const w = window as Window & {
+      __FACTORY__?: unknown;
+      __factory?: { state: () => object };
+    };
+    if (w.__FACTORY__) w.__factory = { state: () => factoryStateRef.current };
+  }, []);
+
   // ── Overlay footprint ──
   // The map runs full-bleed under the top bar and the sheet, so the camera
   // has to be told what they cover or it frames people underneath. Callback

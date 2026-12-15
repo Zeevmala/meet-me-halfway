@@ -1,0 +1,62 @@
+{
+  "schema": "factory-drive/1",
+  "name": "server-unreachable",
+  "description": "On a wide screen with the database unreachable, the banner says the server can't be reached (not that the device is offline) once the 6 s grace period has passed, and the map controls stay usable.",
+  "kind": "regression",
+  "viewport": "desktop",
+  "seed": 5,
+  "clock": {
+    "at": "2026-06-21T09:00:00Z",
+    "mode": "fixed"
+  },
+  "geolocation": {
+    "latitude": 32.0853,
+    "longitude": 34.7818
+  },
+  "network": {
+    "fixtures": {
+      "https://api.mapbox.com/styles/v1/mapbox/dark-v11*": "fixtures/mapbox-style.json",
+      "https://api.mapbox.com/map-sessions/**": "fixtures/empty.json",
+      "https://events.mapbox.com/**": "fixtures/empty.json",
+      "https://identitytoolkit.googleapis.com/v1/accounts:signUp*": "fixtures/auth-signup.json",
+      "https://identitytoolkit.googleapis.com/v1/accounts:lookup*": "fixtures/auth-lookup.json"
+    }
+  },
+  "console": {
+    "allow": [
+      "^WebSocket connection to 'ws://127\\.0\\.0\\.1:9000/"
+    ]
+  },
+  "steps": [
+    {
+      "wait": ".mapboxgl-canvas",
+      "timeout": 20000
+    },
+    {
+      "until": {
+        "phase": "creating",
+        "geo.status": "watching"
+      },
+      "timeout": 15000
+    },
+    {
+      "expect": {
+        "selector": ".live-offline-banner",
+        "text": "Can.t reach the server"
+      },
+      "timeout": 20000
+    },
+    {
+      "expect": {
+        "selector": ".live-offline-banner",
+        "count": 1
+      }
+    },
+    {
+      "expect": "role=button[name='Show everyone']"
+    },
+    {
+      "screenshot": "unreachable"
+    }
+  ]
+}
