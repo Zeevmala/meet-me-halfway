@@ -21,6 +21,11 @@ candidate evaluated. Three ways of asking are timed: one request per person sent
 pool of workers at once, one request for the whole group, and a single request over up
 to 2,000 candidates, which is the reference for accuracy.
 
+The first run of this search showed that a request's time barely grows with its
+candidates, so each extra pass repeats the whole search. A fourth way was added for
+that reason: one pass over up to 2,400 candidates, one request per person in parallel.
+It is held against the same lines, with coarse to fine as its accuracy reference.
+
 **Venues.** Cafés in Tel Aviv-Yafo, Haifa and Be'er Sheva are counted in OpenStreetMap
 (`amenity=cafe`) and in the latest Overture Places release (primary category `cafe` or
 `coffee_shop`): how many, how many carry opening hours, a Latin-script name and contact

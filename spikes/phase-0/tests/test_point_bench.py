@@ -16,6 +16,7 @@ from mmh_phase0.point_bench import (
     render_markdown,
     search_point,
     verdict,
+    verdict_one_pass,
 )
 from mmh_phase0.street_points import extract_street_points
 from mmh_phase0.valhalla_runner import MatrixPool, build_graph, open_actor, timed_matrix
@@ -140,6 +141,11 @@ def test_measure_reports_all_three_ways(synthetic_pbf: Path, tmp_path: Path) -> 
     assert report["summary"]["pedestrian"]["sessions"] == 2
     assert report["memory"]["workers_sum_mb"] > 0 and len(report["memory"]["workers_peak_mb"]) == 2
     assert report["verdict"]["accuracy"] == "go"
+    assert driving["one_pass_s"]["all"]["n"] == 3
+    assert driving["one_pass_spacing_m"]["max"] == 250.0
+    assert driving["one_pass_behind_coarse_to_fine_s"]["max"] == 0.0
+    assert report["verdict_one_pass"]["accuracy"] == "go"
+    assert report["scenarios"][0]["modes"]["auto"]["one_pass"]["passes"] == 1
     first = report["scenarios"][0]["modes"]["auto"]
     assert first["parallel"]["worst_s"] == first["sequential"]["worst_s"]
     assert "time to a fair meeting point" in render_markdown(report)
@@ -155,6 +161,19 @@ def test_verdict_fails_on_any_line() -> None:
         }
     }
     assert verdict(summary, 500.0)["overall"] == "go"
+    summary["auto"]["one_pass_s"] = {"five_people": {"n": 1, "p50": 1.2, "p95": 1.2, "max": 1.2}}
+    summary["auto"]["one_pass_behind_coarse_to_fine_s"] = {
+        "n": 1,
+        "p50": 0.0,
+        "p95": 0.0,
+        "max": 0.0,
+    }
+    assert verdict_one_pass(summary, 500.0) == {
+        "latency": "no-go",
+        "memory": "go",
+        "accuracy": "go",
+        "overall": "no-go",
+    }
     assert verdict(summary, 3000.0) == {
         "latency": "go",
         "memory": "no-go",

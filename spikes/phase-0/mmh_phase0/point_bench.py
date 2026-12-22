@@ -6,10 +6,12 @@ fine: a lattice of at most 300 candidates over the whole middle zone, then finer
 lattices around the best one, down to 250 m. The go/no-go lines below were fixed
 before the first run.
 
-Three ways of asking are timed. ``parallel`` sends one request per person to a pool of
+Four ways of asking are timed. ``parallel`` sends one request per person to a pool of
 workers, as the server would. ``sequential`` sends one request for the whole group, in
 this process. ``dense`` sends up to 2,000 candidates in a single request and serves as
-the reference for accuracy.
+the reference for accuracy. ``one_pass`` was added after the first run showed that a
+request's time barely grows with its candidates, so every extra pass repeats the whole
+search: it sends up to 2,400 candidates once, one request per person in parallel.
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ FAIRNESS_TOLERANCE_S = 120.0
 
 CANDIDATES_PER_PASS = 300
 DENSE_CANDIDATES = 2000
+ONE_PASS_CANDIDATES = 2400
 ZONE_REACH = 1.6
 REFINE_WINDOW = 1.5
 MAX_PASSES = 4
@@ -205,6 +208,17 @@ def run_scenario(
                 lambda mode=mode: search_point(parallel, street_points, scenario.origins, mode),
                 repeats,
             )
+            entry["one_pass"] = _timed_runs(
+                lambda mode=mode: search_point(
+                    parallel,
+                    street_points,
+                    scenario.origins,
+                    mode,
+                    per_pass=ONE_PASS_CANDIDATES,
+                    max_passes=1,
+                ),
+                repeats,
+            )
             entry["sequential"] = search_point(sequential, street_points, scenario.origins, mode)
             if mode == "auto":
                 entry["dense"] = dense_reference(dense, street_points, scenario.origins, mode)
@@ -235,6 +249,12 @@ def aggregate(rows: Sequence[Mapping[str, Any]], modes: Sequence[str]) -> dict[s
             for _, p in parallel
             if p["centroid_worst_s"] is not None
         ]
+        one_pass = [(r, e["one_pass"]) for r, e in found if e.get("one_pass")]
+        behind = [
+            e["one_pass"]["best_worst_s"] - e["parallel"]["best_worst_s"]
+            for _, e in found
+            if e.get("one_pass")
+        ]
         summary[mode] = {
             "sessions": len(entries),
             "errors": errors,
@@ -245,6 +265,13 @@ def aggregate(rows: Sequence[Mapping[str, Any]], modes: Sequence[str]) -> dict[s
                 "two_people": summarize([p["seconds"] for r, p in parallel if r["people"] == 2]),
                 "slowest_first_call_s": max((p["first_s"] for _, p in parallel), default=None),
             },
+            "one_pass_s": {
+                "all": summarize([o["seconds"] for _, o in one_pass]),
+                "five_people": summarize([o["seconds"] for r, o in one_pass if r["people"] == 5]),
+                "two_people": summarize([o["seconds"] for r, o in one_pass if r["people"] == 2]),
+            },
+            "one_pass_spacing_m": summarize([o["final_spacing_m"] for _, o in one_pass]),
+            "one_pass_behind_coarse_to_fine_s": summarize(behind),
             "sequential_s": {
                 "all": summarize([s["seconds"] for _, s in sequential]),
                 "five_people": summarize([s["seconds"] for r, s in sequential if r["people"] == 5]),
@@ -297,6 +324,23 @@ def verdict(summary: Mapping[str, Any], workers_rss_mb: float) -> dict[str, str]
     return result
 
 
+def verdict_one_pass(summary: Mapping[str, Any], workers_rss_mb: float) -> dict[str, str]:
+    """The same lines for the one-pass search, with coarse to fine as its accuracy reference."""
+    driving = summary["auto"]
+    headline = driving["one_pass_s"]["five_people"]
+    behind = driving["one_pass_behind_coarse_to_fine_s"]
+    checks = {
+        "latency": headline is not None
+        and headline["p95"] <= MAX_P95_FIVE_DRIVERS_S
+        and driving["errors"] == 0,
+        "memory": workers_rss_mb <= MAX_WORKERS_RSS_MB,
+        "accuracy": behind is not None and behind["p95"] <= MAX_P95_SHORTFALL_S,
+    }
+    result = {name: "go" if passed else "no-go" for name, passed in checks.items()}
+    result["overall"] = "go" if all(checks.values()) else "no-go"
+    return result
+
+
 def _fmt(value: float | None, unit: str = "", digits: int = 2) -> str:
     return "n/a" if value is None else f"{value:.{digits}f}{unit}"
 
@@ -336,7 +380,23 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             f"{stats['errors']} |"
         )
     improved, big = fair["share_with_shorter_worst_trip"], fair["share_saving_over_120s"]
+    single = report["verdict_one_pass"]
     out += [
+        "",
+        f"One pass over up to {ONE_PASS_CANDIDATES} candidates, one request per person: "
+        f"**{single['overall']}** (latency {single['latency']}, accuracy {single['accuracy']}). "
+        f"Driving p50 {_stat(driving['one_pass_s']['all'], 'p50', ' s')}, "
+        f"5 people p95 {_stat(driving['one_pass_s']['five_people'], 'p95', ' s')}, "
+        f"2 people p95 {_stat(driving['one_pass_s']['two_people'], 'p95', ' s')}; "
+        f"cycling 5 people p95 "
+        f"{_stat(summary['bicycle']['one_pass_s']['five_people'], 'p95', ' s')}; "
+        f"walking 5 people p95 "
+        f"{_stat(summary['pedestrian']['one_pass_s']['five_people'], 'p95', ' s')}. "
+        f"Its lattice is {_stat(driving['one_pass_spacing_m'], 'p50', ' m', 0)} at the median and "
+        f"{_stat(driving['one_pass_spacing_m'], 'max', ' m', 0)} at most, and its best longest "
+        f"trip is behind coarse to fine by "
+        f"p95 {_stat(driving['one_pass_behind_coarse_to_fine_s'], 'p95', ' s', 0)}, "
+        f"max {_stat(driving['one_pass_behind_coarse_to_fine_s'], 'max', ' s', 0)}.",
         "",
         f"Lines: driving, 5 people, parallel p95 at most {lines_['max_p95_five_drivers_s']:.1f} s; "
         f"workers' peak memory summed at most {lines_['max_workers_rss_mb']:.0f} MB "
@@ -438,6 +498,7 @@ def measure(
             "max_p95_shortfall_s": MAX_P95_SHORTFALL_S,
         },
         "verdict": verdict(summary, workers_sum),
+        "verdict_one_pass": verdict_one_pass(summary, workers_sum),
         "scenarios": rows,
     }
 
