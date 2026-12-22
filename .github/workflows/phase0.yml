@@ -59,7 +59,8 @@ jobs:
       - name: Download the OpenStreetMap extract
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/israel.osm.pbf" "$OSM_PBF_URL"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 15 --connect-timeout 30 \
+            -o "$RUNNER_TEMP/israel.osm.pbf" "$OSM_PBF_URL"
           ls -l "$RUNNER_TEMP/israel.osm.pbf"
           curl -fsSI "$OSM_PBF_URL" | grep -i '^last-modified' || true
       - name: Extract places
@@ -98,7 +99,8 @@ jobs:
       - name: Download the OpenStreetMap extract
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/israel.osm.pbf" "$OSM_PBF_URL"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 15 --connect-timeout 30 \
+            -o "$RUNNER_TEMP/israel.osm.pbf" "$OSM_PBF_URL"
       - name: Extract places
         run: python -m mmh_phase0.osm_pois --pbf "$RUNNER_TEMP/israel.osm.pbf" --out "$RUNNER_TEMP/pois.json"
       - name: Measure venue coverage
