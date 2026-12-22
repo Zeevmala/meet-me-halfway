@@ -142,4 +142,8 @@ else
   node "$E/record.mjs" --id design.home.console-clean --status fail --evidence "vite build --mode e2e failed"
 fi
 
+# The owner's scenarios: the app driven with a fixed seed, clock and position (factory evals/DRIVE.md).
+# The same e2e build as above; Mapbox's style and Firebase Auth are answered from .factory/scenarios/fixtures.
+[ -d "$E2E_DIST" ] && [ -d "$ROOT/.factory/scenarios" ] && node "$E/drive.mjs" --dir "$E2E_DIST" --base / --scenarios "$ROOT/.factory/scenarios" --repeat 2
+
 exit 0

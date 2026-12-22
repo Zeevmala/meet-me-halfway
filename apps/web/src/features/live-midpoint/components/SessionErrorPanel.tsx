@@ -127,6 +127,7 @@ export default function SessionErrorPanel({ errorCode, errorDetails }: Props) {
               <button
                 type="button"
                 className="live-btn live-btn-primary"
+                data-factory-skip
                 onClick={handleOpenInBrowser}
               >
                 {t("live.openInBrowser")}
