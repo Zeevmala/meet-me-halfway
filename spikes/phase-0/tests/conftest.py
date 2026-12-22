@@ -15,6 +15,14 @@ WEST, SOUTH = 34.770, 32.060
 STEP_DEG = 0.002
 
 
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Run the routing pipeline tests before any other test opens a Valhalla graph."""
+    # Compatibility: Valhalla 3.9.3 keeps process-wide state from the first graph it opens.
+    # A default-configuration actor on a later graph reports timedistancematrix, not
+    # costmatrix. Each measurement opens one graph per process, so only the tests meet this.
+    items.sort(key=lambda item: item.path.name != "test_pipeline.py")
+
+
 def grid_lonlat(column: int, row: int) -> tuple[float, float]:
     """Coordinates of a grid crossing (WGS84 lon, lat)."""
     return WEST + column * STEP_DEG, SOUTH + row * STEP_DEG

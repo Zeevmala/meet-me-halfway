@@ -26,6 +26,21 @@ candidates, so each extra pass repeats the whole search. A fourth way was added 
 that reason: one pass over up to 2,400 candidates, one request per person in parallel.
 It is held against the same lines, with coarse to fine as its accuracy reference.
 
+**The same search with OSRM.** Valhalla searches the road graph outward from each person
+when the request arrives. With that, five drivers took 3.4 to 4.5 s at p95 against a line
+of 1.0 s, and the owner chose to test a faster engine. OSRM prepares shortcuts through the
+road graph in advance (contraction hierarchies), so each search touches a small part of
+it. The price is one prepared dataset per travel profile, with its speeds fixed when the
+dataset is built. `mmh_phase0.engine_bench` runs the same sessions and the same candidate
+points through OSRM's car, bicycle and foot profiles, each search as one table request
+for the whole group. It times coarse to fine and one pass as for Valhalla, and adds an
+exhaustive pass over every 250 m point in the middle zone (up to 20,000) as the
+reference for accuracy.
+
+The two engines are then compared on each session: the ratio of their travel times over
+the same pairs, how far apart their fair points lie, and how much longer the longest
+trip is at one engine's point when the other engine times it.
+
 **Venues.** Cafés in Tel Aviv-Yafo, Haifa and Be'er Sheva are counted in OpenStreetMap
 (`amenity=cafe`) and in the latest Overture Places release (primary category `cafe` or
 `coffee_shop`): how many, how many carry opening hours, a Latin-script name and contact
@@ -40,6 +55,11 @@ point, so this no longer decides whether the core works.
 | Memory while serving | Workers' peak resident memory, summed, at most 2,048 MB |
 | Accuracy of the search | Its best longest trip is within 60 s of the exhaustive search's at p95 |
 | Venue coverage | At least 30 named cafés per city across both sources |
+
+OSRM is held to the same lines, fixed before its first run: driving, 5 people, one pass
+at p95 at most 1.0 s with no request refused; at most 2,048 MB resident with all three
+profiles loaded in one process; all three profiles prepared in at most 900 s; and one
+pass within 60 s of the exhaustive pass at p95.
 
 ## Earlier runs
 
@@ -58,6 +78,11 @@ above.
 - Each worker loads the routing graph itself, so the summed memory overstates a server
   that maps one shared graph file.
 - Travel times are free-flow. Traffic is a separate Phase 0 measurement.
+- OSRM is timed through its Python bindings in one process, one request at a time. Its
+  preparation memory is read from the operating system per tool, and cannot read lower
+  than the memory the measuring process itself held when it started the tool.
+- Neither engine's travel times have been checked against real trips. Their agreement
+  says how much the choice of engine moves the point, not which engine is right.
 - The venue step counts what the data holds. Whether a listed café exists and is open
   needs a check against reality; the job uploads a sample list for that.
 - City boxes are bounding boxes, so they take in sea and strips of neighbouring towns.
@@ -75,6 +100,10 @@ python -m mmh_phase0.osm_pois --pbf israel-and-palestine-latest.osm.pbf --out po
 python -m mmh_phase0.street_points --pbf israel-and-palestine-latest.osm.pbf --out streets.json
 python -m mmh_phase0.point_bench --pbf israel-and-palestine-latest.osm.pbf --pois pois.json \
   --street-points streets.json --workdir work --out-json point-search.json --out-md point-search.md
+python -m mmh_phase0.engine_bench --pbf israel-and-palestine-latest.osm.pbf --pois pois.json \
+  --street-points streets.json --workdir work-osrm --valhalla-report point-search.json \
+  --valhalla-config work/valhalla_one_to_many.json --out-json engine-osrm.json \
+  --out-md engine-osrm.md
 python -m mmh_phase0.venue_audit --pois pois.json --out-json venues.json --out-md venues.md \
   --sample-csv sample.csv
 ```

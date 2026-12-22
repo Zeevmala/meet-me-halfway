@@ -1,7 +1,8 @@
 name: Phase 0 measurements
 
 # Measures two assumptions of the rebuild plan before any product code exists:
-# the time Valhalla needs to find a fair meeting point, and café coverage in open venue data.
+# the time a routing engine needs to find a fair meeting point (Valhalla, then OSRM on the
+# same sessions), and café coverage in open venue data.
 # It builds and deploys nothing, and needs no secrets.
 
 on:
@@ -76,6 +77,16 @@ jobs:
             --street-points "$RUNNER_TEMP/streets.json" --workdir "$RUNNER_TEMP/valhalla" \
             --out-json "$RUNNER_TEMP/out/point-search.json" --out-md "$RUNNER_TEMP/out/point-search.md"
           cat "$RUNNER_TEMP/out/point-search.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Measure the same search with OSRM
+        run: |
+          set -euo pipefail
+          python -m mmh_phase0.engine_bench \
+            --pbf "$RUNNER_TEMP/israel.osm.pbf" --pois "$RUNNER_TEMP/pois.json" \
+            --street-points "$RUNNER_TEMP/streets.json" --workdir "$RUNNER_TEMP/osrm" \
+            --valhalla-report "$RUNNER_TEMP/out/point-search.json" \
+            --valhalla-config "$RUNNER_TEMP/valhalla/valhalla_one_to_many.json" \
+            --out-json "$RUNNER_TEMP/out/engine-osrm.json" --out-md "$RUNNER_TEMP/out/engine-osrm.md"
+          cat "$RUNNER_TEMP/out/engine-osrm.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

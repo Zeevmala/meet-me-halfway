@@ -172,7 +172,7 @@ def dense_reference(
     }
 
 
-def _timed_runs(run: Callable[[], dict[str, Any] | None], repeats: int) -> dict[str, Any] | None:
+def timed_runs(run: Callable[[], dict[str, Any] | None], repeats: int) -> dict[str, Any] | None:
     results: list[dict[str, Any]] = []
     for _ in range(repeats):
         result = run()
@@ -204,11 +204,11 @@ def run_scenario(
     for mode in scenario.modes:
         entry: dict[str, Any] = {}
         try:
-            entry["parallel"] = _timed_runs(
+            entry["parallel"] = timed_runs(
                 lambda mode=mode: search_point(parallel, street_points, scenario.origins, mode),
                 repeats,
             )
-            entry["one_pass"] = _timed_runs(
+            entry["one_pass"] = timed_runs(
                 lambda mode=mode: search_point(
                     parallel,
                     street_points,
