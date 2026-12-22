@@ -3,6 +3,10 @@
 The headline number is one request of five people against 300 candidate venues,
 the size the rebuild plan sends for every fairness computation. The go/no-go
 lines below were fixed before the first run.
+
+Two configurations are timed. ``one_to_many`` forces one Dijkstra search per
+person for every travel mode. ``default`` leaves the choice to Valhalla, which
+for driving runs a bidirectional search from every person and every venue.
 """
 
 from __future__ import annotations
@@ -16,7 +20,7 @@ from typing import Any
 
 import valhalla
 
-from .fairness import pick_fairest, tied_venues, venue_costs
+from .fairness import Durations, pick_fairest, tied_venues, venue_costs
 from .geo import REGIONS, BBox
 from .osm_pois import Poi, load_pois
 from .scenarios import Scenario, build_scenarios, candidate_venues
@@ -34,6 +38,7 @@ MAX_P95_FIVE_BY_300_DRIVING_S = 1.0
 MAX_BUILD_S = 900.0
 MAX_SERVE_RSS_MB = 2048.0
 FAIRNESS_TOLERANCE_S = 120.0
+ALL_MODES: tuple[str, ...] = ("auto", "bicycle", "pedestrian")
 
 METRO_PLAN: dict[str, int] = {"Gush Dan": 14, "Jerusalem": 4, "Haifa": 4, "Be'er Sheva": 4}
 INTERCITY_PAIRS: tuple[tuple[str, str], ...] = (
@@ -58,8 +63,12 @@ def run_scenario(
     venues: Sequence[Poi],
     candidates: int,
     repeats: int,
-) -> dict[str, Any]:
-    """Time every eligible travel mode for one session and score the driving result."""
+    modes: Sequence[str],
+) -> tuple[dict[str, Any], dict[str, list[list[float | None]]]]:
+    """Time the given travel modes for one session.
+
+    :returns: the report row, and the duration matrix of every mode that answered
+    """
     chosen = candidate_venues(venues, scenario.origins, candidates)
     targets = [(venue.lon, venue.lat) for venue in chosen]
     row: dict[str, Any] = {
@@ -69,31 +78,39 @@ def run_scenario(
         "venues": len(targets),
         "modes": {},
     }
-    for mode in scenario.modes:
+    matrices: dict[str, list[list[float | None]]] = {}
+    for mode in modes:
+        if mode not in scenario.modes:
+            continue
         timings: list[float] = []
         durations: list[list[float | None]] | None = None
+        algorithm = "unknown"
         try:
             for _ in range(repeats):
-                seconds, durations = timed_matrix(actor, scenario.origins, targets, mode)
+                seconds, durations, algorithm = timed_matrix(actor, scenario.origins, targets, mode)
                 timings.append(seconds)
         except (valhalla.ValhallaError, RuntimeError, ValueError) as error:
             row["modes"][mode] = {"error": str(error)[:200]}
             continue
         assert durations is not None
         cells = [cell for line in durations for cell in line]
+        found = [cell for cell in cells if cell is not None]
         entry: dict[str, Any] = {
+            "algorithm": algorithm,
             "first_s": timings[0],
             "median_s": statistics.median(timings),
-            "unreachable": sum(1 for cell in cells if cell is None),
+            "unreachable": len(cells) - len(found),
             "cells": len(cells),
+            "longest_returned_s": max(found, default=None),
         }
         if mode == "auto":
             entry["fairness"] = score_fairness(durations)
         row["modes"][mode] = entry
-    return row
+        matrices[mode] = durations
+    return row, matrices
 
 
-def score_fairness(durations: Sequence[Sequence[float | None]]) -> dict[str, Any] | None:
+def score_fairness(durations: Durations) -> dict[str, Any] | None:
     """Compare the approved rule with the venue nearest the centroid (candidate 0)."""
     costs = venue_costs(durations)
     pick = pick_fairest(durations, FAIRNESS_TOLERANCE_S)
@@ -101,6 +118,7 @@ def score_fairness(durations: Sequence[Sequence[float | None]]) -> dict[str, Any
         return None
     centroid_cost = next((cost for cost in costs if cost.index == 0), None)
     return {
+        "pick": pick.index,
         "worst_s": pick.worst_s,
         "mean_s": pick.mean_s,
         "centroid_worst_s": None if centroid_cost is None else centroid_cost.worst_s,
@@ -115,10 +133,13 @@ def aggregate(rows: Sequence[Mapping[str, Any]], modes: Sequence[str]) -> dict[s
     latency: dict[str, Any] = {}
     unreachable: dict[str, float | None] = {}
     errors: dict[str, int] = {}
+    algorithms: dict[str, list[str]] = {}
+    longest: dict[str, float | None] = {}
     for mode in modes:
         entries = [(row, row["modes"][mode]) for row in rows if mode in row["modes"]]
         good = [(row, entry) for row, entry in entries if "error" not in entry]
         errors[mode] = len(entries) - len(good)
+        algorithms[mode] = sorted({entry["algorithm"] for _, entry in good})
         latency[mode] = {
             "all": summarize([entry["median_s"] for _, entry in good]),
             "five_people": summarize([e["median_s"] for r, e in good if r["people"] == 5]),
@@ -127,7 +148,11 @@ def aggregate(rows: Sequence[Mapping[str, Any]], modes: Sequence[str]) -> dict[s
         unreachable[mode] = share(
             sum(entry["unreachable"] for _, entry in good), sum(entry["cells"] for _, entry in good)
         )
-    mixed = [
+        longest[mode] = max(
+            (e["longest_returned_s"] for _, e in good if e["longest_returned_s"] is not None),
+            default=None,
+        )
+    summed = [
         sum(row["modes"][mode]["median_s"] for mode in modes)
         for row in rows
         if all(mode in row["modes"] and "error" not in row["modes"][mode] for mode in modes)
@@ -143,9 +168,11 @@ def aggregate(rows: Sequence[Mapping[str, Any]], modes: Sequence[str]) -> dict[s
         if item["centroid_worst_s"] is not None
     ]
     return {
+        "algorithms": algorithms,
         "latency_s": latency,
-        "three_modes_summed_s": summarize(mixed),
+        "all_modes_summed_s": summarize(summed) if len(modes) > 1 else None,
         "unreachable_share": unreachable,
+        "longest_returned_s": longest,
         "errors": errors,
         "fairness": {
             "tolerance_s": FAIRNESS_TOLERANCE_S,
@@ -160,8 +187,46 @@ def aggregate(rows: Sequence[Mapping[str, Any]], modes: Sequence[str]) -> dict[s
     }
 
 
+def compare_driving(
+    first: Sequence[Mapping[str, list[list[float | None]]]],
+    second: Sequence[Mapping[str, list[list[float | None]]]],
+) -> dict[str, Any]:
+    """How far the two configurations' driving times and venue picks differ."""
+    differences: list[float] = []
+    only_first = only_second = sessions = different_picks = 0
+    for matrices_a, matrices_b in zip(first, second, strict=True):
+        a, b = matrices_a.get("auto"), matrices_b.get("auto")
+        if a is None or b is None:
+            continue
+        sessions += 1
+        for row_a, row_b in zip(a, b, strict=True):
+            for cell_a, cell_b in zip(row_a, row_b, strict=True):
+                if cell_a is not None and cell_b is not None:
+                    differences.append(abs(cell_a - cell_b))
+                elif cell_a is not None:
+                    only_first += 1
+                elif cell_b is not None:
+                    only_second += 1
+        pick_a = pick_fairest(a, FAIRNESS_TOLERANCE_S)
+        pick_b = pick_fairest(b, FAIRNESS_TOLERANCE_S)
+        if (pick_a is None) != (pick_b is None) or (
+            pick_a is not None and pick_b is not None and pick_a.index != pick_b.index
+        ):
+            different_picks += 1
+    return {
+        "sessions": sessions,
+        "abs_difference_s": summarize(differences),
+        "share_of_pairs_differing_over_30s": share(
+            sum(1 for value in differences if value > 30.0), len(differences)
+        ),
+        "pairs_only_one_to_many_found": only_first,
+        "pairs_only_default_found": only_second,
+        "sessions_with_a_different_pick": different_picks,
+    }
+
+
 def verdict(build: GraphBuild, serve_rss_mb: float, summary: Mapping[str, Any]) -> dict[str, str]:
-    """Hold the numbers against the lines fixed above."""
+    """Hold one configuration's numbers against the lines fixed above."""
     headline = summary["latency_s"]["auto"]["five_people"]
     checks = {
         "matrix_latency": headline is not None
@@ -179,15 +244,37 @@ def _fmt(value: float | None, unit: str = "", digits: int = 2) -> str:
     return "n/a" if value is None else f"{value:.{digits}f}{unit}"
 
 
+def _latency_rows(name: str, summary: Mapping[str, Any]) -> list[str]:
+    rows: list[str] = []
+    for mode, stats in summary["latency_s"].items():
+        everyone, five = stats["all"], stats["five_people"]
+        unreachable = summary["unreachable_share"][mode]
+        rows.append(
+            f"| {name} | {mode} | {', '.join(summary['algorithms'][mode]) or 'n/a'} | "
+            f"{everyone['n'] if everyone else 0} | "
+            f"{_fmt(everyone['p50'] if everyone else None, ' s')} | "
+            f"{_fmt(five['p95'] if five else None, ' s')} | "
+            f"{_fmt(everyone['max'] if everyone else None, ' s')} | "
+            f"{_fmt(None if unreachable is None else unreachable * 100, ' %', 1)} | "
+            f"{_fmt(summary['longest_returned_s'][mode], ' s', 0)} | "
+            f"{summary['errors'][mode]} |"
+        )
+    return rows
+
+
 def render_markdown(report: Mapping[str, Any]) -> str:
     """The report as a GitHub job summary."""
-    build, summary, lines_ = report["build"], report["summary"], report["thresholds"]
+    build, lines_ = report["build"], report["thresholds"]
+    one_to_many, default = report["one_to_many"], report["default"]
+    summary, agreement = one_to_many["summary"], report["driving_agreement"]
     out = [
         "## Routing: Valhalla on the Israel extract",
         "",
-        f"Verdict: **{report['verdict']['overall']}** "
-        f"(latency {report['verdict']['matrix_latency']}, "
-        f"build {report['verdict']['graph_build']}, memory {report['verdict']['memory']})",
+        f"One search per person: **{one_to_many['verdict']['overall']}** "
+        f"(latency {one_to_many['verdict']['matrix_latency']}, "
+        f"build {one_to_many['verdict']['graph_build']}, "
+        f"memory {one_to_many['verdict']['memory']}). "
+        f"Valhalla's default for driving: latency **{default['verdict']['matrix_latency']}**.",
         "",
         f"Machine: {report['machine']['cpus']} CPUs, {report['machine']['memory_gb']} GB, "
         f"{report['machine']['cpu_model']}. "
@@ -198,35 +285,39 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         f"| Graph build | {_fmt(build['seconds'], ' s', 0)} | {lines_['max_build_s']:.0f} s |",
         f"| Graph size on disk | {_fmt(build['tile_mb'], ' MB', 0)} | |",
         f"| Peak memory, build | {_fmt(build['peak_rss_mb'], ' MB', 0)} | |",
-        f"| Peak memory, serving | {_fmt(report['serve_peak_rss_mb'], ' MB', 0)} | "
+        f"| Peak memory, one search per person | {_fmt(one_to_many['peak_rss_mb'], ' MB', 0)} | "
         f"{lines_['max_serve_rss_mb']:.0f} MB |",
+        f"| Peak memory, after the default pass too | "
+        f"{_fmt(default['peak_rss_mb_cumulative'], ' MB', 0)} | |",
         "",
-        "| Mode | Sessions | p50 | p95 | Max | 5 people p95 | Unreachable pairs | Errors |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Configuration | Mode | Algorithm | Sessions | p50 | 5 people p95 | Max "
+        "| Unreachable pairs | Longest trip returned | Errors |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        *_latency_rows("one search per person", summary),
+        *_latency_rows("default", default["summary"]),
     ]
-    for mode, stats in summary["latency_s"].items():
-        everyone, five = stats["all"], stats["five_people"]
-        unreachable = summary["unreachable_share"][mode]
-        out.append(
-            f"| {mode} | {everyone['n'] if everyone else 0} | "
-            f"{_fmt(everyone['p50'] if everyone else None, ' s')} | "
-            f"{_fmt(everyone['p95'] if everyone else None, ' s')} | "
-            f"{_fmt(everyone['max'] if everyone else None, ' s')} | "
-            f"{_fmt(five['p95'] if five else None, ' s')} | "
-            f"{_fmt(None if unreachable is None else unreachable * 100, ' %', 1)} | "
-            f"{summary['errors'][mode]} |"
-        )
-    mixed, fair = summary["three_modes_summed_s"], summary["fairness"]
+    summed, fair = summary["all_modes_summed_s"], summary["fairness"]
     saved = fair["worst_trip_saved_vs_centroid_s"]
     tied = fair["tied_venues_within_120s"]
     improved = fair["share_with_shorter_worst_trip"]
+    difference = agreement["abs_difference_s"]
+    over = agreement["share_of_pairs_differing_over_30s"]
     out += [
         "",
         f"Line for the headline: driving, 5 people by {report['inputs']['candidates']} venues, "
         f"p95 at most {lines_['max_p95_five_by_300_driving_s']:.1f} s.",
         "",
         f"A session with all three modes costs three requests: p95 "
-        f"{_fmt(mixed['p95'] if mixed else None, ' s')} summed.",
+        f"{_fmt(summed['p95'] if summed else None, ' s')} summed, one search per person.",
+        "",
+        f"Driving times, default against one search per person, over {agreement['sessions']} "
+        f"sessions: median difference {_fmt(difference['p50'] if difference else None, ' s', 0)}, "
+        f"p95 {_fmt(difference['p95'] if difference else None, ' s', 0)}, "
+        f"max {_fmt(difference['max'] if difference else None, ' s', 0)}; "
+        f"{_fmt(None if over is None else over * 100, ' %', 1)} of pairs differ by over 30 s; "
+        f"{agreement['sessions_with_a_different_pick']} sessions get a different venue. "
+        f"Pairs found by only one: {agreement['pairs_only_one_to_many_found']} by one search "
+        f"per person, {agreement['pairs_only_default_found']} by the default.",
         "",
         f"Fairness on driving times ({fair['sessions']} sessions, tolerance "
         f"{fair['tolerance_s']:.0f} s): the chosen venue's longest trip is shorter than the "
@@ -249,16 +340,28 @@ def measure(
     candidates: int,
     repeats: int,
 ) -> dict[str, Any]:
-    """Run the whole routing measurement and return the report."""
+    """Run the whole routing measurement and return the report.
+
+    The one-search-per-person pass runs first, so its peak memory is read before
+    the default pass can raise the process's high-water mark.
+    """
     venues = [poi for poi in pois if poi.is_cafe and poi.names]
     if not venues:
         raise ValueError("the extract holds no named cafés")
     build = build_graph(pbf, workdir)
-    actor = open_actor(build.config_path)
     scenarios = build_scenarios(pois, regions, metro_plan, intercity_pairs, seed)
-    rows = [run_scenario(actor, scenario, venues, candidates, repeats) for scenario in scenarios]
-    summary = aggregate(rows, ("auto", "bicycle", "pedestrian"))
-    serve_rss_mb = process_peak_rss_mb()
+
+    actor = open_actor(build.one_to_many_config_path)
+    first = [run_scenario(actor, s, venues, candidates, repeats, ALL_MODES) for s in scenarios]
+    one_to_many_rss = process_peak_rss_mb()
+    one_to_many_summary = aggregate([row for row, _ in first], ALL_MODES)
+    del actor
+
+    actor = open_actor(build.config_path)
+    second = [run_scenario(actor, s, venues, candidates, repeats, ("auto",)) for s in scenarios]
+    cumulative_rss = process_peak_rss_mb()
+    default_summary = aggregate([row for row, _ in second], ("auto",))
+
     return {
         "measurement": "routing",
         "valhalla": valhalla.__version__,
@@ -277,15 +380,28 @@ def measure(
             "tile_mb": build.tile_bytes / 2**20,
             "peak_rss_mb": build.peak_rss_mb,
         },
-        "serve_peak_rss_mb": serve_rss_mb,
-        "summary": summary,
+        "one_to_many": {
+            "summary": one_to_many_summary,
+            "peak_rss_mb": one_to_many_rss,
+            "verdict": verdict(build, one_to_many_rss, one_to_many_summary),
+        },
+        "default": {
+            "summary": default_summary,
+            "peak_rss_mb_cumulative": cumulative_rss,
+            "verdict": verdict(build, cumulative_rss, default_summary),
+        },
+        "driving_agreement": compare_driving(
+            [matrices for _, matrices in first], [matrices for _, matrices in second]
+        ),
         "thresholds": {
             "max_p95_five_by_300_driving_s": MAX_P95_FIVE_BY_300_DRIVING_S,
             "max_build_s": MAX_BUILD_S,
             "max_serve_rss_mb": MAX_SERVE_RSS_MB,
         },
-        "verdict": verdict(build, serve_rss_mb, summary),
-        "scenarios": rows,
+        "scenarios": {
+            "one_to_many": [row for row, _ in first],
+            "default": [row for row, _ in second],
+        },
     }
 
 

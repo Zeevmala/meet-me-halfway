@@ -12,6 +12,13 @@ Be'er Sheva, plus sessions split between two of them. Each asks for one travel-t
 against the 300 named cafés nearest the group's centroid, for driving, cycling and walking.
 The report gives graph build time, graph size, peak memory and matrix latency.
 
+Two configurations are timed. One forces a single Dijkstra search per person
+(`timedistancematrix`) for every travel mode, and is the one held against the lines below.
+The other leaves the choice to Valhalla, which for driving runs a bidirectional search
+from every person and every venue (`costmatrix`). The first run used only that default
+and failed the latency and memory lines, which is why both are now reported, along with
+how far their driving times differ.
+
 **Venues.** Cafés in Tel Aviv-Yafo, Haifa and Be'er Sheva are counted in OpenStreetMap
 (`amenity=cafe`) and in the latest Overture Places release (primary category `cafe` or
 `coffee_shop`): how many, how many carry opening hours, a Latin-script name and contact

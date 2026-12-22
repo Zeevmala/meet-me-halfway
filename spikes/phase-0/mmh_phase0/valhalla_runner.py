@@ -18,11 +18,19 @@ import valhalla
 LonLat = tuple[float, float]
 
 
+ONE_TO_MANY = "timedistancematrix"
+
+
 @dataclass(frozen=True)
 class GraphBuild:
-    """What building the routing graph cost."""
+    """What building the routing graph cost, and the two configurations that read it.
+
+    ``config_path`` leaves Valhalla's matrix algorithm at its default. ``one_to_many_config_path``
+    forces one Dijkstra search per person for every travel mode.
+    """
 
     config_path: Path
+    one_to_many_config_path: Path
     seconds: float
     tile_bytes: int
     peak_rss_mb: float
@@ -42,6 +50,9 @@ def build_graph(pbf: Path, workdir: Path, concurrency: int | None = None) -> Gra
     config = valhalla.get_config(tile_extract="", tile_dir=tile_dir)
     config_path = workdir / "valhalla.json"
     config_path.write_text(json.dumps(config), encoding="utf-8")
+    config["thor"]["source_to_target_algorithm"] = ONE_TO_MANY
+    one_to_many_config_path = workdir / "valhalla_one_to_many.json"
+    one_to_many_config_path.write_text(json.dumps(config), encoding="utf-8")
     command = [sys.executable, "-m", "valhalla", "valhalla_build_tiles", "-c", str(config_path)]
     if concurrency:
         command += ["-j", str(concurrency)]
@@ -51,7 +62,9 @@ def build_graph(pbf: Path, workdir: Path, concurrency: int | None = None) -> Gra
     seconds = time.perf_counter() - started
     # Compatibility: ru_maxrss is kilobytes on Linux (bytes on macOS); CI runs Linux.
     peak_rss_mb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024
-    return GraphBuild(config_path, seconds, _dir_bytes(tile_dir), peak_rss_mb)
+    return GraphBuild(
+        config_path, one_to_many_config_path, seconds, _dir_bytes(tile_dir), peak_rss_mb
+    )
 
 
 def open_actor(config_path: Path) -> valhalla.Actor:
@@ -82,8 +95,8 @@ def timed_matrix(
     origins: Sequence[LonLat],
     targets: Sequence[LonLat],
     costing: str,
-) -> tuple[float, list[list[float | None]]]:
-    """One sources-to-targets request: wall seconds and the duration matrix.
+) -> tuple[float, list[list[float | None]], str]:
+    """One sources-to-targets request: wall seconds, the duration matrix, the algorithm used.
 
     Valhalla takes lat/lon keys; this package holds lon, lat tuples.
     """
@@ -97,7 +110,8 @@ def timed_matrix(
     started = time.perf_counter()
     response = actor.matrix(request)
     seconds = time.perf_counter() - started
-    return seconds, parse_durations(response, len(origins), len(targets))
+    durations = parse_durations(response, len(origins), len(targets))
+    return seconds, durations, str(response.get("algorithm", "unknown"))
 
 
 def process_peak_rss_mb() -> float:
