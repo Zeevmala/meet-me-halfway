@@ -1,7 +1,7 @@
 name: Phase 0 measurements
 
 # Measures two assumptions of the rebuild plan before any product code exists:
-# Valhalla's speed on the Israel extract, and café coverage in open venue data.
+# the time Valhalla needs to find a fair meeting point, and café coverage in open venue data.
 # It builds and deploys nothing, and needs no secrets.
 
 on:
@@ -45,7 +45,7 @@ jobs:
   routing:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -65,15 +65,17 @@ jobs:
           curl -fsSI "$OSM_PBF_URL" | grep -i '^last-modified' || true
       - name: Extract places
         run: python -m mmh_phase0.osm_pois --pbf "$RUNNER_TEMP/israel.osm.pbf" --out "$RUNNER_TEMP/pois.json"
-      - name: Measure routing
+      - name: Extract street points
+        run: python -m mmh_phase0.street_points --pbf "$RUNNER_TEMP/israel.osm.pbf" --out "$RUNNER_TEMP/streets.json"
+      - name: Measure time to a fair point
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out"
-          python -m mmh_phase0.routing_bench \
+          python -m mmh_phase0.point_bench \
             --pbf "$RUNNER_TEMP/israel.osm.pbf" --pois "$RUNNER_TEMP/pois.json" \
-            --workdir "$RUNNER_TEMP/valhalla" \
-            --out-json "$RUNNER_TEMP/out/routing.json" --out-md "$RUNNER_TEMP/out/routing.md"
-          cat "$RUNNER_TEMP/out/routing.md" >> "$GITHUB_STEP_SUMMARY"
+            --street-points "$RUNNER_TEMP/streets.json" --workdir "$RUNNER_TEMP/valhalla" \
+            --out-json "$RUNNER_TEMP/out/point-search.json" --out-md "$RUNNER_TEMP/out/point-search.md"
+          cat "$RUNNER_TEMP/out/point-search.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
