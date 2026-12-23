@@ -23,6 +23,19 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     items.sort(key=lambda item: item.path.name != "test_pipeline.py")
 
 
+STATIONS: tuple[tuple[int, float, float, dict[str, str]], ...] = (
+    (1001, 34.7705, 32.0605, {"railway": "station", "name": "תחנה 1", "name:en": "South West"}),
+    (1002, 34.7915, 32.0605, {"railway": "tram_stop", "name": "תחנה 2", "name:en": "South East"}),
+    (1003, 34.7705, 32.0815, {"railway": "halt", "name": "תחנה 3", "name:en": "North West"}),
+    (1004, 34.7915, 32.0815, {"railway": "station", "name": "תחנה 4", "name:en": "North East"}),
+    (1005, 34.7810, 32.0710, {"railway": "tram_stop", "name": "תחנה 5", "name:en": "Centre"}),
+    (1006, 34.7812, 32.0711, {"railway": "tram_stop", "name": "תחנה 5", "name:en": "Centre"}),
+    (1007, 34.7760, 32.0660, {"railway": "tram_stop", "name": "תחנת הדוגמה"}),
+    (1008, 34.7850, 32.0750, {"railway": "level_crossing", "name": "Crossing"}),
+    (1009, 34.7860, 32.0760, {"railway": "station"}),
+)
+
+
 def grid_lonlat(column: int, row: int) -> tuple[float, float]:
     """Coordinates of a grid crossing (WGS84 lon, lat)."""
     return WEST + column * STEP_DEG, SOUTH + row * STEP_DEG
@@ -30,7 +43,7 @@ def grid_lonlat(column: int, row: int) -> tuple[float, float]:
 
 @pytest.fixture(scope="session")
 def synthetic_pbf(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A 12 by 12 residential grid with cafés and shops on its crossings."""
+    """A 12 by 12 residential grid with cafés and shops on its crossings, and a few stations."""
     path = tmp_path_factory.mktemp("osm") / "grid.osm.pbf"
     writer = osmium.SimpleWriter(str(path))
     try:
@@ -52,6 +65,10 @@ def synthetic_pbf(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 writer.add_node(
                     osmium.osm.mutable.Node(id=node_id, location=(lon, lat), tags=tags, version=1)
                 )
+        for node_id, lon, lat, tags in STATIONS:
+            writer.add_node(
+                osmium.osm.mutable.Node(id=node_id, location=(lon, lat), tags=tags, version=1)
+            )
         way_id = 1
         for row in range(GRID):
             refs = [row * GRID + column + 1 for column in range(GRID)]

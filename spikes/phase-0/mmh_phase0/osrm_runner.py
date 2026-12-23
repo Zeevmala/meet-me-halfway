@@ -152,3 +152,24 @@ def timed_table(
     response = engine.Table(parameters)
     durations = parse_table(response["durations"], people, len(targets))
     return time.perf_counter() - started, durations
+
+
+def time_and_distance(
+    engine: osrm.OSRM, origin: LonLat, target: LonLat
+) -> tuple[float | None, float | None]:
+    """Seconds and metres of the fastest route between two points, or None where there is none.
+
+    OSRM takes lon, lat order (WGS84).
+    """
+    parameters = osrm.TableParameters(
+        coordinates=[origin, target],
+        sources=[0],
+        destinations=[1],
+        annotations=["duration", "distance"],
+        generate_hints=False,
+    )
+    parameters.skip_waypoints = True
+    response = engine.Table(parameters)
+    seconds = parse_table(response["durations"], 1, 1)[0][0]
+    metres = parse_table(response["distances"], 1, 1)[0][0]
+    return seconds, metres

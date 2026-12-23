@@ -41,6 +41,13 @@ The two engines are then compared on each session: the ratio of their travel tim
 the same pairs, how far apart their fair points lie, and how much longer the longest
 trip is at one engine's point when the other engine times it.
 
+**Trips to time in real life.** Neither engine's travel times have been checked against
+reality. `mmh_phase0.trip_sheet` picks seeded trips between railway and light-rail
+stations around Tel Aviv: 8 walks of 0.7 to 2 km, 8 rides of 2.5 to 6 km and 7 drives of
+6 to 20 km, measured in a straight line. It predicts each with OSRM and with Valhalla.
+Drives are listed twice, off-peak and peak, which makes 30 timings. The measured times
+go into the rebuild plan, not into this repository.
+
 **Venues.** Cafés in Tel Aviv-Yafo, Haifa and Be'er Sheva are counted in OpenStreetMap
 (`amenity=cafe`) and in the latest Overture Places release (primary category `cafe` or
 `coffee_shop`): how many, how many carry opening hours, a Latin-script name and contact
@@ -104,6 +111,8 @@ python -m mmh_phase0.engine_bench --pbf israel-and-palestine-latest.osm.pbf --po
   --street-points streets.json --workdir work-osrm --valhalla-report point-search.json \
   --valhalla-config work/valhalla_one_to_many.json --out-json engine-osrm.json \
   --out-md engine-osrm.md
+python -m mmh_phase0.trip_sheet --pbf israel-and-palestine-latest.osm.pbf --workdir work-trips \
+  --out-json trips.json --out-md trips.md --out-csv trips.csv
 python -m mmh_phase0.venue_audit --pois pois.json --out-json venues.json --out-md venues.md \
   --sample-csv sample.csv
 ```
