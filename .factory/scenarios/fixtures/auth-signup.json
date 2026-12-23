@@ -1,0 +1,7 @@
+{
+  "kind": "identitytoolkit#SignupNewUserResponse",
+  "localId": "factory-scenario-user",
+  "idToken": "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL3NlY3VyZXRva2VuLmdvb2dsZS5jb20vZGVtby1tZWV0LW1lLWhhbGZ3YXkiLCJhdWQiOiJkZW1vLW1lZXQtbWUtaGFsZndheSIsImF1dGhfdGltZSI6MTc4MjAzMjQwMCwiaWF0IjoxNzgyMDMyNDAwLCJleHAiOjE4OTM0NTYwMDAsInN1YiI6ImZhY3Rvcnktc2NlbmFyaW8tdXNlciIsInVzZXJfaWQiOiJmYWN0b3J5LXNjZW5hcmlvLXVzZXIiLCJmaXJlYmFzZSI6eyJzaWduX2luX3Byb3ZpZGVyIjoiYW5vbnltb3VzIiwiaWRlbnRpdGllcyI6e319fQ.",
+  "refreshToken": "factory-refresh-token",
+  "expiresIn": "3600"
+}

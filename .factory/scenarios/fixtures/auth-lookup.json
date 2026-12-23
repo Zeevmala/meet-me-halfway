@@ -1,0 +1,11 @@
+{
+  "kind": "identitytoolkit#GetAccountInfoResponse",
+  "users": [
+    {
+      "localId": "factory-scenario-user",
+      "providerUserInfo": [],
+      "lastLoginAt": "1782032400000",
+      "createdAt": "1782032400000"
+    }
+  ]
+}
