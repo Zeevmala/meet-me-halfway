@@ -8,7 +8,7 @@
  * reducer must agree with the model, and the durable record alone must
  * rebuild the same state. `Sim` checks the snapshot rules on every step.
  */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { expect, it } from "vitest";
 import { nameKey } from "../../src/core/protocol";
 import { memberForToken, snapshotOf } from "../../src/core/session";
@@ -22,8 +22,21 @@ import {
 } from "../../src/core/types";
 import { Sim, token } from "./sim";
 
-const CONTEXTS = 8;
-const NAMES = ["Dana", "Noa", "Avi", "Lior", "Maya", "Tal", " dana ", "NOA"];
+const CONTEXTS = 24;
+const NAMES = [
+  "Dana",
+  "Noa",
+  "Avi",
+  "Lior",
+  "Maya",
+  "Tal",
+  "Omer",
+  "Shira",
+  "Yael",
+  "Ron",
+  " dana ",
+  "NOA",
+];
 
 interface ModelMember {
   name: string;
@@ -59,6 +72,25 @@ interface Real {
   sim: Sim;
 }
 
+/**
+ * How often the generated runs reached the situations the test is for. A
+ * model-based test that only ever opens and closes passes without checking
+ * anything, so the test fails if any of these stays at zero.
+ */
+const reached = {
+  twoOrMoreMembers: 0,
+  sessionFull: 0,
+  handshakeRepeatedAfterLostReply: 0,
+  rejoinDroppedAnOlderRejoinToken: 0,
+  resumedWhileOldConnectionThoughtOpen: 0,
+  replacedProposalRefused: 0,
+  destinationLocked: 0,
+  left: 0,
+  duplicateDelivered: 0,
+  evictedWithBoundConnections: 0,
+  crashedWithPositions: 0,
+};
+
 function ownerOf(m: Model, ctx: number): string | null {
   for (const [id, member] of m.members) {
     if (member.contexts.includes(ctx)) return id;
@@ -83,7 +115,11 @@ function displayName(raw: string): string {
 }
 
 /** What the model says a message does. Returns the error the object must answer, or null. */
-function transition(m: Model, conn: string, message: ClientMessage): ErrorCode | null {
+function transition(
+  m: Model,
+  conn: string,
+  message: ClientMessage,
+): ErrorCode | null {
   const bound = m.conns.get(conn) ?? null;
   switch (message.t) {
     case "join":
@@ -94,7 +130,10 @@ function transition(m: Model, conn: string, message: ClientMessage): ErrorCode |
       if (memberId === null) {
         if (message.t === "resume") return "unknown-token";
         if (message.t === "join") {
-          if (m.members.size >= LIMITS.members) return "session-full";
+          if (m.members.size >= LIMITS.members) {
+            reached.sessionFull += 1;
+            return "session-full";
+          }
           const key = nameKey(displayName(message.name));
           for (const member of m.members.values()) {
             if (nameKey(member.name) === key) return "name-taken";
@@ -112,6 +151,9 @@ function transition(m: Model, conn: string, message: ClientMessage): ErrorCode |
           if (member === undefined) return "unknown-member";
           memberId = message.memberId;
           const [first, ...rest] = member.contexts;
+          if (rest.length >= LIMITS.rejoinTokens) {
+            reached.rejoinDroppedAnOlderRejoinToken += 1;
+          }
           member.contexts = [
             ...(first === undefined ? [] : [first]),
             ...[...rest, ctx].slice(-LIMITS.rejoinTokens),
@@ -119,8 +161,17 @@ function transition(m: Model, conn: string, message: ClientMessage): ErrorCode |
           member.rejoinCount += 1;
         }
       }
+      if (
+        [...m.conns].some(
+          ([other, bound]) =>
+            other !== conn && bound === memberId && m.abandoned.has(other),
+        )
+      ) {
+        reached.resumedWhileOldConnectionThoughtOpen += 1;
+      }
       m.conns.set(conn, memberId);
       m.seq += 1;
+      if (m.members.size >= 2) reached.twoOrMoreMembers += 1;
       return null;
     }
     default:
@@ -162,12 +213,16 @@ function transition(m: Model, conn: string, message: ClientMessage): ErrorCode |
       return null;
     case "accept": {
       if (m.proposal === null || m.proposal.id !== message.proposalId) {
+        if (m.proposal !== null && m.proposal.by !== bound) {
+          reached.replacedProposalRefused += 1;
+        }
         return "stale-proposal";
       }
       if (m.proposal.by === bound && m.members.size > 1) return "own-proposal";
       const { lat, lng, label } = m.proposal;
       m.destination = { lat, lng, label };
       m.proposal = null;
+      reached.destinationLocked += 1;
       m.seq += 1;
       return null;
     }
@@ -178,6 +233,7 @@ function transition(m: Model, conn: string, message: ClientMessage): ErrorCode |
       }
       return null;
     case "leave":
+      reached.left += 1;
       m.members.delete(bound);
       for (const [other, memberId] of [...m.conns]) {
         if (memberId === bound) {
@@ -191,17 +247,29 @@ function transition(m: Model, conn: string, message: ClientMessage): ErrorCode |
   }
 }
 
-/** Send one message to the reducer and the model, and hold the reducer to the model's answer. */
-function deliver(m: Model, r: Real, conn: string, message: ClientMessage): void {
+/** Send one message to the reducer and the model, and hold the reducer to the model's answer. Returns that answer's error, or null. */
+function deliver(
+  m: Model,
+  r: Real,
+  conn: string,
+  message: ClientMessage,
+): ErrorCode | null {
   const expected = transition(m, conn, message);
   r.sim.send(conn, message);
   const reply = r.sim.last(conn);
   if (expected !== null) {
-    expect(reply, JSON.stringify(message)).toEqual({ t: "error", code: expected });
+    expect(reply, JSON.stringify(message)).toEqual({
+      t: "error",
+      code: expected,
+    });
   } else if (message.t === "leave") {
     expect(reply).toEqual({ t: "left" });
     expect(r.sim.closed.get(conn)?.code).toBe(CLOSE.left);
-  } else if (message.t === "join" || message.t === "resume" || message.t === "rejoin") {
+  } else if (
+    message.t === "join" ||
+    message.t === "resume" ||
+    message.t === "rejoin"
+  ) {
     expect(reply, JSON.stringify(message)).toMatchObject({
       t: "welcome",
       memberId: m.conns.get(conn),
@@ -209,6 +277,7 @@ function deliver(m: Model, r: Real, conn: string, message: ClientMessage): void 
     });
   }
   if (m.conns.has(conn)) m.lastMessage.set(conn, message);
+  return expected;
 }
 
 function assertAgrees(m: Model, r: Real): void {
@@ -241,14 +310,15 @@ function assertAgrees(m: Model, r: Real): void {
     })),
   );
   expect(state.members.length).toBeLessThanOrEqual(LIMITS.members);
-  expect(new Set(state.members.map((member) => nameKey(member.name))).size).toBe(
-    state.members.length,
-  );
+  expect(
+    new Set(state.members.map((member) => nameKey(member.name))).size,
+  ).toBe(state.members.length);
 
   for (let ctx = 0; ctx < CONTEXTS; ctx++) {
-    expect(memberForToken(state, token(ctx))?.id ?? null, `context ${ctx}`).toBe(
-      ownerOf(m, ctx),
-    );
+    expect(
+      memberForToken(state, token(ctx))?.id ?? null,
+      `context ${ctx}`,
+    ).toBe(ownerOf(m, ctx));
   }
 
   expect(new Map(sim.runtime.bindings)).toEqual(m.conns);
@@ -291,13 +361,19 @@ class OpenCmd implements Cmd {
     const conn = `c${m.nextConn++}`;
     r.sim.open(conn);
     if (m.conns.size >= LIMITS.connections) {
-      expect(r.sim.last(conn)).toEqual({ t: "error", code: "too-many-connections" });
+      expect(r.sim.last(conn)).toEqual({
+        t: "error",
+        code: "too-many-connections",
+      });
       expect(r.sim.closed.get(conn)?.code).toBe(CLOSE.tooManyConnections);
     } else {
       expect(r.sim.last(conn)).toEqual({
         t: "hello",
         v: 1,
-        roster: [...m.members].map(([id, member]) => ({ id, name: member.name })),
+        roster: [...m.members].map(([id, member]) => ({
+          id,
+          name: member.name,
+        })),
         full: m.members.size >= LIMITS.members,
       });
       m.conns.set(conn, null);
@@ -325,21 +401,30 @@ class HandshakeCmd implements Cmd {
   private message(m: Model): ClientMessage {
     const tok = token(this.ctx);
     if (this.kind === "join") {
-      return { t: "join", token: tok, name: pick(NAMES, this.nameIndex) ?? "Dana" };
+      return {
+        t: "join",
+        token: tok,
+        name: pick(NAMES, this.nameIndex) ?? "Dana",
+      };
     }
     if (this.kind === "resume") return { t: "resume", token: tok };
     const ids = [...m.members.keys(), "m999"];
-    return { t: "rejoin", token: tok, memberId: pick(ids, this.memberIndex) ?? "m999" };
+    return {
+      t: "rejoin",
+      token: tok,
+      memberId: pick(ids, this.memberIndex) ?? "m999",
+    };
   }
   run(m: Model, r: Real): void {
     const conn = pick(usable(m), this.connIndex);
     if (conn === undefined) return;
     const message = this.message(m);
-    deliver(m, r, conn, message);
+    const refused = deliver(m, r, conn, message);
     assertAgrees(m, r);
     if (!this.replyLost) return;
 
     const before = m.conns.get(conn) ?? null;
+    const became = refused === null ? before : null;
     r.sim.close(conn);
     m.conns.delete(conn);
     m.lastMessage.delete(conn);
@@ -350,8 +435,12 @@ class HandshakeCmd implements Cmd {
     r.sim.open(retry);
     m.conns.set(retry, null);
     deliver(m, r, retry, message);
-    if (before !== null) {
-      expect(m.conns.get(retry), "a repeated handshake is the same member").toBe(before);
+    if (became !== null) {
+      expect(
+        m.conns.get(retry),
+        "a repeated handshake is the same member",
+      ).toBe(became);
+      reached.handshakeRepeatedAfterLostReply += 1;
     }
     assertAgrees(m, r);
   }
@@ -389,6 +478,7 @@ class DuplicateCmd implements Cmd {
     const conn = pick([...m.lastMessage.keys()], this.connIndex);
     const message = conn === undefined ? undefined : m.lastMessage.get(conn);
     if (conn === undefined || message === undefined) return;
+    reached.duplicateDelivered += 1;
     deliver(m, r, conn, message);
     assertAgrees(m, r);
   }
@@ -477,6 +567,9 @@ class EvictCmd implements Cmd {
     return true;
   }
   run(m: Model, r: Real): void {
+    if ([...m.conns.values()].some((bound) => bound !== null)) {
+      reached.evictedWithBoundConnections += 1;
+    }
     r.sim.evict();
     assertAgrees(m, r);
   }
@@ -490,6 +583,9 @@ class CrashCmd implements Cmd {
     return true;
   }
   run(m: Model, r: Real): void {
+    if ([...m.members.values()].some((member) => member.position !== null)) {
+      reached.crashedWithPositions += 1;
+    }
     r.sim.crash();
     m.conns.clear();
     m.abandoned.clear();
@@ -502,7 +598,9 @@ class CrashCmd implements Cmd {
 }
 
 const index = fc.nat({ max: 63 });
-const ctx = fc.nat({ max: CONTEXTS - 1 });
+// Low-numbered contexts come up often, so many handshakes are by a context
+// that already speaks for someone; the rest are contexts nobody has seen.
+const ctx = fc.oneof(fc.nat({ max: 5 }), fc.nat({ max: CONTEXTS - 1 }));
 // CRS: WGS84 degrees over the whole valid domain, poles and antimeridian included.
 // Compatibility: JSON has no negative zero, so the generators do not make one.
 const lat = fc.double({ min: -90, max: 90, noNaN: true }).map((x) => x + 0);
@@ -515,14 +613,25 @@ const label = fc.option(fc.constantFrom("The bench", "Café", "Parking lot"), {
 function handshake(kind: "join" | "resume" | "rejoin"): fc.Arbitrary<Cmd> {
   return fc
     .tuple(index, ctx, index, index, fc.boolean())
-    .map(([c, x, n, member, lost]) => new HandshakeCmd(kind, c, x, n, member, lost));
+    .map(
+      ([c, x, n, member, lost]) =>
+        new HandshakeCmd(kind, c, x, n, member, lost),
+    );
 }
 
+// Opening and joining are listed more than once so that runs spend most of
+// their length with people in the session.
 const commands: fc.Arbitrary<Cmd>[] = [
+  fc.constant(new OpenCmd()),
+  fc.constant(new OpenCmd()),
   fc.constant(new OpenCmd()),
   handshake("join"),
   handshake("join"),
+  handshake("join"),
   handshake("resume"),
+  handshake("resume"),
+  handshake("rejoin"),
+  handshake("rejoin"),
   handshake("rejoin"),
   fc
     .tuple(index, lat, lng, accuracyM)
@@ -534,33 +643,39 @@ const commands: fc.Arbitrary<Cmd>[] = [
           "position",
         ),
     ),
-  index.map((c) => new MessageCmd(c, () => ({ t: "stopSharing" }), "stopSharing")),
+  index.map(
+    (c) => new MessageCmd(c, () => ({ t: "stopSharing" }), "stopSharing"),
+  ),
   fc
     .tuple(index, fc.constantFrom(...TRAVEL_MODES))
     .map(([c, mode]) => new MessageCmd(c, () => ({ t: "mode", mode }), "mode")),
-  fc.tuple(index, lat, lng, label).map(
-    ([c, la, ln, text]) =>
-      new MessageCmd(
-        c,
-        () => ({
-          t: "propose",
-          lat: la,
-          lng: ln,
-          ...(text === undefined ? {} : { label: text }),
-        }),
-        "propose",
-      ),
+  ...[0, 1].map(() =>
+    fc.tuple(index, lat, lng, label).map(
+      ([c, la, ln, text]) =>
+        new MessageCmd(
+          c,
+          () => ({
+            t: "propose",
+            lat: la,
+            lng: ln,
+            ...(text === undefined ? {} : { label: text }),
+          }),
+          "propose",
+        ),
+    ),
   ),
-  fc.tuple(index, fc.boolean()).map(
-    ([c, stale]) =>
-      new MessageCmd(
-        c,
-        (m) => ({
-          t: "accept",
-          proposalId: stale ? "p0" : (m.proposal?.id ?? "p0"),
-        }),
-        stale ? "accept a replaced proposal" : "accept",
-      ),
+  ...[false, false, true].map((stale) =>
+    index.map(
+      (c) =>
+        new MessageCmd(
+          c,
+          (m) => ({
+            t: "accept",
+            proposalId: stale ? "p0" : (m.proposal?.id ?? "p0"),
+          }),
+          stale ? "accept a replaced proposal" : "accept",
+        ),
+    ),
   ),
   index.map((c) => new MessageCmd(c, () => ({ t: "unlock" }), "unlock")),
   index.map((c) => new MessageCmd(c, () => ({ t: "leave" }), "leave")),
@@ -602,13 +717,24 @@ function setup(): { model: Model; real: Real } {
   };
 }
 
-it("agrees with the model for every order of inputs", () => {
-  fc.assert(
-    fc.property(fc.commands(commands, { maxCommands: 60 }), (cmds) => {
-      fc.modelRun(setup, cmds);
-    }),
-    { seed: 42, numRuns: 200 },
+it("agrees with the model for every order of inputs", async () => {
+  // Compatibility: fast-check 5 reports a failed property by rejecting the
+  // promise `assert` returns. Not awaited, a failure is not this test's.
+  await fc.assert(
+    // Compatibility: fast-check 4 and later keep sequences short unless the
+    // size is given, even with maxCommands set.
+    fc.property(
+      fc.commands(commands, { maxCommands: 60, size: "max" }),
+      (cmds) => {
+        fc.modelRun(setup, cmds);
+      },
+    ),
+    { seed: 42, numRuns: 500 },
   );
+  console.info("model test reached", reached);
+  for (const [situation, times] of Object.entries(reached)) {
+    expect(times, `the runs never reached: ${situation}`).toBeGreaterThan(0);
+  }
 });
 
 it("a context that never joined can take up a member and remove them, as the design says", () => {
@@ -622,7 +748,9 @@ it("a context that never joined can take up a member and remove them, as the des
     rejoinCount: 1,
   });
   sim.send("stranger", { t: "leave" });
-  expect(sim.lastSnapshot("b")?.members.map((member) => member.name)).toEqual(["Noa"]);
+  expect(sim.lastSnapshot("b")?.members.map((member) => member.name)).toEqual([
+    "Noa",
+  ]);
   expect(sim.last("a")).toEqual({ t: "left" });
   // The real Dana is told, and one message brings her back under her name.
   sim.open("a2");

@@ -15,6 +15,16 @@ export CI=true
   npm run build
 )
 
+# The session service (the rebuild's server side, docs/designs/2026-12-23-rebuild-session-object.md).
+# Its model test is the proof that a member is never lost, so it gates too. Mirrors
+# .github/workflows/session.yml. It needs no account, secret or network: workerd runs locally.
+(
+  cd apps/session
+  npm run format:check
+  npm run tsc
+  npm test
+)
+
 # Security rules are where the participant cap and read restrictions live, so they gate too.
 # Compatibility: firebase-tools 15 needs Java 21; GitHub's Ubuntu runners ship it beside the default JDK.
 if [ -n "${JAVA_HOME_21_X64:-}" ]; then

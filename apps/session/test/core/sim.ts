@@ -71,7 +71,9 @@ export class Sim {
       this.snapshotBySeq.set(snapshot.seq, body);
       const last = this.lastSeqByConn.get(conn);
       if (last !== undefined && snapshot.seq <= last) {
-        throw new Error(`seq went back on ${conn}: ${last} then ${snapshot.seq}`);
+        throw new Error(
+          `seq went back on ${conn}: ${last} then ${snapshot.seq}`,
+        );
       }
       this.lastSeqByConn.set(conn, snapshot.seq);
     }
@@ -85,7 +87,9 @@ export class Sim {
       }
       for (const [conn, memberId] of out.runtime.bindings) {
         if (memberId !== null && !snapshotTo.has(conn)) {
-          throw new Error(`bound connection ${conn} was not sent seq ${stepSeq}`);
+          throw new Error(
+            `bound connection ${conn} was not sent seq ${stepSeq}`,
+          );
         }
       }
     }
@@ -119,7 +123,10 @@ export class Sim {
   evict(): void {
     this.runtime = restore(
       roundTrip(this.persisted),
-      [...this.runtime.bindings].map(([conn, memberId]) => ({ conn, memberId })),
+      [...this.runtime.bindings].map(([conn, memberId]) => ({
+        conn,
+        memberId,
+      })),
     );
   }
 
@@ -132,7 +139,10 @@ export class Sim {
   rebuilt(): Runtime {
     return restore(
       roundTrip(this.persisted),
-      [...this.runtime.bindings].map(([conn, memberId]) => ({ conn, memberId })),
+      [...this.runtime.bindings].map(([conn, memberId]) => ({
+        conn,
+        memberId,
+      })),
     );
   }
 

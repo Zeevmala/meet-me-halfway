@@ -11,7 +11,15 @@ describe("session codes", () => {
   });
 
   it("refuses what the generator could not produce", () => {
-    for (const code of ["", "ABCDE", "ABCDEFG", "abcdef", "ABCDE0", "ABCDEI", "ABC EF"]) {
+    for (const code of [
+      "",
+      "ABCDE",
+      "ABCDEFG",
+      "abcdef",
+      "ABCDE0",
+      "ABCDEI",
+      "ABC EF",
+    ]) {
       expect(isValidCode(code), code).toBe(false);
     }
   });

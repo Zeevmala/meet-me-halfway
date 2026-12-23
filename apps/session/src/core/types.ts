@@ -145,7 +145,10 @@ export type ServerMessage =
   | {
       readonly t: "hello";
       readonly v: typeof PROTOCOL_VERSION;
-      readonly roster: readonly { readonly id: string; readonly name: string }[];
+      readonly roster: readonly {
+        readonly id: string;
+        readonly name: string;
+      }[];
       readonly full: boolean;
     }
   | {

@@ -5,4 +5,4 @@ Unattended runs read this file to find the design a ticket refers to.
 
 | Document | Covers | Status |
 | --- | --- | --- |
-| _none yet_ | | |
+| [2026-12-23-rebuild-session-object.md](2026-12-23-rebuild-session-object.md) | Rebuild, slice 1: the server-side session object in `apps/session` (members, positions, destination, reconnect) and its wire protocol, version 1 | Proposed 2026-12-23. Approved when its pull request is merged |

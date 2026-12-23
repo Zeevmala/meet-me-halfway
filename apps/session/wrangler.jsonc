@@ -3,7 +3,7 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
   "durable_objects": {
-    "bindings": [{ "name": "SESSION", "class_name": "SessionObject" }]
+    "bindings": [{ "name": "SESSION", "class_name": "SessionObject" }],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SessionObject"] }]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SessionObject"] }],
 }

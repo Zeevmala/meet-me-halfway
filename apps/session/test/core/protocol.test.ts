@@ -40,7 +40,9 @@ describe("parseClientMessage", () => {
   });
 
   it("normalises a name and a label", () => {
-    expect(parse({ t: "join", token: token(1), name: "  Dana \t Levi " })).toEqual({
+    expect(
+      parse({ t: "join", token: token(1), name: "  Dana \t Levi " }),
+    ).toEqual({
       ok: true,
       value: { t: "join", token: token(1), name: "Dana Levi" },
     });
@@ -103,8 +105,14 @@ describe("parseClientMessage", () => {
         error: "bad-message",
       });
     }
-    expect(parseClientMessage("{")).toEqual({ ok: false, error: "bad-message" });
-    expect(parseClientMessage(null)).toEqual({ ok: false, error: "bad-message" });
+    expect(parseClientMessage("{")).toEqual({
+      ok: false,
+      error: "bad-message",
+    });
+    expect(parseClientMessage(null)).toEqual({
+      ok: false,
+      error: "bad-message",
+    });
     // JSON has no NaN or Infinity; 1e999 parses to Infinity.
     expect(
       parseClientMessage('{"t":"position","lat":1e999,"lng":0,"accuracyM":1}'),
