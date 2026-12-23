@@ -80,6 +80,7 @@ interface Real {
 const reached = {
   twoOrMoreMembers: 0,
   sessionFull: 0,
+  boundConnectionMovedToAnotherMember: 0,
   handshakeRepeatedAfterLostReply: 0,
   rejoinDroppedAnOlderRejoinToken: 0,
   resumedWhileOldConnectionThoughtOpen: 0,
@@ -168,6 +169,9 @@ function transition(
         )
       ) {
         reached.resumedWhileOldConnectionThoughtOpen += 1;
+      }
+      if (bound !== null && bound !== memberId) {
+        reached.boundConnectionMovedToAnotherMember += 1;
       }
       m.conns.set(conn, memberId);
       m.seq += 1;
@@ -610,9 +614,27 @@ const label = fc.option(fc.constantFrom("The bench", "Café", "Parking lot"), {
   nil: undefined,
 });
 
+// Joins mostly come from contexts nobody has seen, so sessions fill up.
+// Rejoins mostly come from such contexts too and mostly aim at the first
+// member, so one member collects more rejoin tokens than are kept.
+const freshCtx = fc.oneof(
+  { weight: 1, arbitrary: ctx },
+  { weight: 3, arbitrary: fc.nat({ max: CONTEXTS - 1 }) },
+);
+const firstMember = fc.oneof(
+  { weight: 3, arbitrary: fc.constant(0) },
+  { weight: 1, arbitrary: index },
+);
+
 function handshake(kind: "join" | "resume" | "rejoin"): fc.Arbitrary<Cmd> {
   return fc
-    .tuple(index, ctx, index, index, fc.boolean())
+    .tuple(
+      index,
+      kind === "resume" ? ctx : freshCtx,
+      index,
+      kind === "rejoin" ? firstMember : index,
+      fc.boolean(),
+    )
     .map(
       ([c, x, n, member, lost]) =>
         new HandshakeCmd(kind, c, x, n, member, lost),

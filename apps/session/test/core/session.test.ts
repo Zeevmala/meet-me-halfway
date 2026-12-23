@@ -220,6 +220,17 @@ describe("resuming", () => {
     expect(sim.runtime.state?.members).toHaveLength(2);
   });
 
+  it("moves a bound connection to the member whose token it sends", () => {
+    const { sim, dana, noa } = twoPeople();
+    sim.send("a", { t: "resume", token: token(2) });
+    expect(sim.last("a")).toMatchObject({ t: "welcome", memberId: noa });
+    expect(sim.runtime.bindings.get("a")).toBe(noa);
+    expect(sim.lastSnapshot("b")?.members).toMatchObject([
+      { id: dana, connected: false },
+      { id: noa, connected: true },
+    ]);
+  });
+
   it("refuses a token that speaks for nobody", () => {
     const { sim } = twoPeople();
     sim.open("c");
