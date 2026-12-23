@@ -1,0 +1,169 @@
+name: Phase 0 measurements
+
+# Measures two assumptions of the rebuild plan before any product code exists:
+# the time a routing engine needs to find a fair meeting point (Valhalla, then OSRM on the
+# same sessions), and café coverage in open venue data. It also draws up trips between
+# stations, with both engines' predicted times, for timing in real life.
+# It builds and deploys nothing, and needs no secrets.
+
+on:
+  pull_request:
+    paths:
+      - "spikes/phase-0/**"
+      - ".github/workflows/phase0.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase0-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OSM_PBF_URL: https://download.geofabrik.de/asia/israel-and-palestine-latest.osm.pbf
+  PYTHON_VERSION: "3.13"
+
+defaults:
+  run:
+    working-directory: spikes/phase-0
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: spikes/phase-0/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q
+
+  routing:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: spikes/phase-0/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - name: Download the OpenStreetMap extract
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 15 --connect-timeout 30 \
+            -o "$RUNNER_TEMP/israel.osm.pbf" "$OSM_PBF_URL"
+          ls -l "$RUNNER_TEMP/israel.osm.pbf"
+          curl -fsSI "$OSM_PBF_URL" | grep -i '^last-modified' || true
+      - name: Extract places
+        run: python -m mmh_phase0.osm_pois --pbf "$RUNNER_TEMP/israel.osm.pbf" --out "$RUNNER_TEMP/pois.json"
+      - name: Extract street points
+        run: python -m mmh_phase0.street_points --pbf "$RUNNER_TEMP/israel.osm.pbf" --out "$RUNNER_TEMP/streets.json"
+      - name: Measure time to a fair point
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          python -m mmh_phase0.point_bench \
+            --pbf "$RUNNER_TEMP/israel.osm.pbf" --pois "$RUNNER_TEMP/pois.json" \
+            --street-points "$RUNNER_TEMP/streets.json" --workdir "$RUNNER_TEMP/valhalla" \
+            --out-json "$RUNNER_TEMP/out/point-search.json" --out-md "$RUNNER_TEMP/out/point-search.md"
+          cat "$RUNNER_TEMP/out/point-search.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Measure the same search with OSRM
+        run: |
+          set -euo pipefail
+          python -m mmh_phase0.engine_bench \
+            --pbf "$RUNNER_TEMP/israel.osm.pbf" --pois "$RUNNER_TEMP/pois.json" \
+            --street-points "$RUNNER_TEMP/streets.json" --workdir "$RUNNER_TEMP/osrm" \
+            --valhalla-report "$RUNNER_TEMP/out/point-search.json" \
+            --valhalla-config "$RUNNER_TEMP/valhalla/valhalla_one_to_many.json" \
+            --out-json "$RUNNER_TEMP/out/engine-osrm.json" --out-md "$RUNNER_TEMP/out/engine-osrm.md"
+          cat "$RUNNER_TEMP/out/engine-osrm.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: phase0-routing
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+          retention-days: 30
+
+  trips:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: spikes/phase-0/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - name: Download the OpenStreetMap extract
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 15 --connect-timeout 30 \
+            -o "$RUNNER_TEMP/israel.osm.pbf" "$OSM_PBF_URL"
+      - name: Draw up trips to time in real life
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          python -m mmh_phase0.trip_sheet --pbf "$RUNNER_TEMP/israel.osm.pbf" \
+            --workdir "$RUNNER_TEMP/engines" --out-json "$RUNNER_TEMP/out/trips.json" \
+            --out-md "$RUNNER_TEMP/out/trips.md" --out-csv "$RUNNER_TEMP/out/trips.csv"
+          cat "$RUNNER_TEMP/out/trips.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: phase0-trips
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+          retention-days: 30
+
+  venues:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: spikes/phase-0/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - name: Download the OpenStreetMap extract
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 15 --connect-timeout 30 \
+            -o "$RUNNER_TEMP/israel.osm.pbf" "$OSM_PBF_URL"
+      - name: Extract places
+        run: python -m mmh_phase0.osm_pois --pbf "$RUNNER_TEMP/israel.osm.pbf" --out "$RUNNER_TEMP/pois.json"
+      - name: Measure venue coverage
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          python -m mmh_phase0.venue_audit --pois "$RUNNER_TEMP/pois.json" \
+            --out-json "$RUNNER_TEMP/out/venues.json" --out-md "$RUNNER_TEMP/out/venues.md" \
+            --sample-csv "$RUNNER_TEMP/out/venue-sample.csv"
+          cat "$RUNNER_TEMP/out/venues.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: phase0-venues
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+          retention-days: 30
