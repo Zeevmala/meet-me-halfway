@@ -1,0 +1,57 @@
+name: Session CI
+
+# The rebuild's session service (apps/session): formatting, types, the reducer's
+# tests (the model-based test among them) and the reconnect scenarios inside
+# Cloudflare's local runtime. It needs no secrets and no Cloudflare account,
+# and it builds and deploys nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/session/**"
+      - ".github/workflows/session.yml"
+  pull_request:
+    paths:
+      - "apps/session/**"
+      - ".github/workflows/session.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: session-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: apps/session
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          # The same Node major as web.yml and .factory/node-version.
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: apps/session/package-lock.json
+      - run: npm ci
+      # Vacuous while every dependency is development-only; it starts to bite
+      # with the first runtime dependency.
+      - name: npm audit
+        run: npm audit --audit-level=high --omit=dev
+      - name: prettier check
+        run: npm run format:check
+      - name: tsc
+        run: npm run tsc
+      - name: reducer tests (model-based test included)
+        run: npm run test:core
+      - name: reconnect scenarios (workerd)
+        run: npm run test:workers

@@ -44,6 +44,17 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+  # The session service. Its own group, because it has its own lockfile.
+  # vitest and @cloudflare/vitest-plugin move together: the plugin names the
+  # vitest majors it supports.
+  - package-ecosystem: "npm"
+    directory: "/apps/session"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 1
+    groups:
+      npm-session:
+        patterns: ["*"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
