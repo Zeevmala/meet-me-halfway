@@ -1,0 +1,134 @@
+"""The search, on open ground where the right answer is known. CRS: WGS84 lon, lat."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from fair_point.fairness import longest_trips
+from fair_point.geo import Points, distances_m
+from fair_point.search import (
+    NoFairPoint,
+    OutsideArea,
+    Person,
+    Settings,
+    everyones_seconds,
+    find_fair_point,
+)
+
+from .conftest import SPEED_M_S, StraightLines
+
+places = st.tuples(st.floats(34.76, 34.85), st.floats(32.00, 32.08))
+modes = st.sampled_from(sorted(SPEED_M_S))
+
+
+def pair(
+    a: tuple[float, float], b: tuple[float, float], mode_a: str, mode_b: str
+) -> tuple[Person, Person]:
+    return Person("a", *a, mode_a), Person("b", *b, mode_b)
+
+
+@given(places, places, modes, modes)
+def test_two_people_get_a_point_as_good_as_trying_every_point(
+    open_ground: Points,
+    a: tuple[float, float],
+    b: tuple[float, float],
+    mode_a: str,
+    mode_b: str,
+) -> None:
+    people, times, settings = pair(a, b, mode_a, mode_b), StraightLines(), Settings()
+    found = find_fair_point(people, open_ground, times, settings)
+    every = longest_trips(everyones_seconds(times, people, open_ground, settings))
+    slowest = min(SPEED_M_S[mode_a], SPEED_M_S[mode_b])
+    # A lattice cell away is as close as a point can promise.
+    assert max(found.seconds) <= every.min() + settings.tolerance_s + 100.0 / slowest
+
+
+@given(places, places, modes, modes)
+def test_swapping_two_people_swaps_their_times_and_nothing_else(
+    open_ground: Points,
+    a: tuple[float, float],
+    b: tuple[float, float],
+    mode_a: str,
+    mode_b: str,
+) -> None:
+    one, two = pair(a, b, mode_a, mode_b)
+    found = find_fair_point((one, two), open_ground, StraightLines())
+    swapped = find_fair_point((two, one), open_ground, StraightLines())
+    assert (swapped.lon, swapped.lat) == (found.lon, found.lat)
+    assert swapped.seconds == found.seconds[::-1]
+
+
+def test_two_drivers_meet_about_halfway(open_ground: Points) -> None:
+    people = pair((34.76, 32.03), (34.85, 32.03), "driving", "driving")
+    found = find_fair_point(people, open_ground, StraightLines())
+    assert found.lon == pytest.approx(34.805, abs=0.002)
+    assert found.lat == pytest.approx(32.03, abs=0.004)
+    assert abs(found.seconds[0] - found.seconds[1]) < 45
+
+
+def test_a_walker_and_a_driver_meet_near_the_walker(open_ground: Points) -> None:
+    people = pair((34.76, 32.03), (34.85, 32.03), "walking", "driving")
+    found = find_fair_point(people, open_ground, StraightLines())
+    to_walker = distances_m(np.array([[found.lon, found.lat]]), 34.76, 32.03)[0]
+    to_driver = distances_m(np.array([[found.lon, found.lat]]), 34.85, 32.03)[0]
+    assert to_walker * 4 < to_driver
+
+
+def test_two_people_at_the_same_door_meet_there(open_ground: Points) -> None:
+    here = (34.80, 32.03)
+    found = find_fair_point(pair(here, here, "walking", "walking"), open_ground, StraightLines())
+    assert max(found.seconds) < 120
+
+
+def test_the_current_point_is_kept_until_another_is_clearly_better(open_ground: Points) -> None:
+    a, b = (34.76, 32.03), (34.85, 32.03)
+    people = pair(a, b, "driving", "driving")
+    first = find_fair_point(people, open_ground, StraightLines())
+    assert not first.kept
+    shown = (first.lon, first.lat)
+
+    nudged = pair((34.7605, 32.0305), b, "driving", "driving")
+    held = find_fair_point(nudged, open_ground, StraightLines(), current=shown)
+    assert held.kept and (held.lon, held.lat) == shown
+    assert held.seconds != first.seconds
+
+    moved = pair((34.80, 32.03), b, "driving", "driving")
+    fresh = find_fair_point(moved, open_ground, StraightLines(), current=shown)
+    assert not fresh.kept and fresh.lon > first.lon
+
+
+def test_asking_again_does_not_cost_another_request(open_ground: Points) -> None:
+    people = pair((34.76, 32.03), (34.85, 32.03), "driving", "driving")
+    plain, holding = StraightLines(), StraightLines()
+    find_fair_point(people, open_ground, plain)
+    find_fair_point(people, open_ground, holding, current=(34.80, 32.03))
+    assert holding.tables == plain.tables
+
+
+def test_someone_far_from_any_road_is_named(open_ground: Points) -> None:
+    people = pair((34.76, 32.03), (34.85, 32.03), "driving", "walking")
+    with pytest.raises(OutsideArea) as caught:
+        find_fair_point(people, open_ground, StraightLines(moved_m=501.0))
+    assert caught.value.person_id == "a"
+    with pytest.raises(OutsideArea):
+        find_fair_point(people, np.empty((0, 2)), StraightLines(moved_m=501.0))
+
+
+def test_places_the_engine_moved_too_far_are_not_offered(open_ground: Points) -> None:
+    people = pair((34.76, 32.03), (34.85, 32.03), "driving", "driving")
+    with pytest.raises(NoFairPoint):
+        find_fair_point(people, open_ground, StraightLines(moved_m=101.0))
+
+
+def test_no_street_between_them_is_no_fair_point() -> None:
+    people = pair((34.76, 32.03), (34.85, 32.03), "driving", "driving")
+    with pytest.raises(NoFairPoint):
+        find_fair_point(people, np.empty((0, 2)), StraightLines())
+
+
+def test_one_person_has_no_fair_point() -> None:
+    with pytest.raises(ValueError, match="two"):
+        find_fair_point([Person("a", 34.8, 32.0, "driving")], np.empty((0, 2)), StraightLines())
