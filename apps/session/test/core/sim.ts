@@ -18,6 +18,9 @@ import type {
   Snapshot,
 } from "../../src/core/types";
 
+/** The link's secret of every session in these tests. */
+export const KEY = "K".repeat(22);
+
 export const T0 = Date.UTC(2026, 11, 23, 12, 0, 0);
 
 /** A well-formed member token for browser context `n`: 43 base64url characters. */
@@ -41,7 +44,7 @@ export class Sim {
   private readonly lastSeqByConn = new Map<string, number>();
 
   constructor(code: string | null = "ABCDEF") {
-    if (code !== null) this.apply({ kind: "create", code });
+    if (code !== null) this.apply({ kind: "create", code, key: KEY });
   }
 
   apply(input: Input): Output {

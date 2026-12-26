@@ -1,0 +1,346 @@
+import { describe, expect, it } from "vitest";
+import { distanceM } from "../../src/core/geo";
+import { searchWanted } from "../../src/core/meeting";
+import { snapshotOf } from "../../src/core/session";
+import {
+  LIMITS,
+  type Meeting,
+  type MeetingPoint,
+  type Origin,
+  type SessionState,
+} from "../../src/core/types";
+import { Sim, T0, token } from "./sim";
+
+const TEL_AVIV = { lat: 32.0853, lng: 34.7818, accuracyM: 12 };
+const HAIFA = { lat: 32.794, lng: 34.9896, accuracyM: 20 };
+// CRS: one degree of latitude is about 111.2 km on WGS84.
+const METRES_PER_DEGREE_LAT = 111_195;
+
+function found(at = T0): Meeting {
+  return {
+    kind: "point",
+    lat: 32.44,
+    lng: 34.91,
+    basis: "free-flow",
+    times: [
+      { memberId: "m1", mode: "driving", seconds: 2410 },
+      { memberId: "m2", mode: "cycling", seconds: 2385 },
+    ],
+    at,
+  };
+}
+
+function elsewhere(): Meeting {
+  return {
+    kind: "point",
+    lat: 32.5,
+    lng: 34.95,
+    basis: "free-flow",
+    times: [
+      { memberId: "m1", mode: "driving", seconds: 2500 },
+      { memberId: "m2", mode: "cycling", seconds: 2490 },
+    ],
+    at: T0,
+  };
+}
+
+function stateOf(sim: Sim): SessionState {
+  const { state } = sim.runtime;
+  if (state === null) throw new Error("no session");
+  return state;
+}
+
+function wanted(sim: Sim): readonly Origin[] | null {
+  return searchWanted(stateOf(sim), sim.now);
+}
+
+/** Dana in Tel Aviv and Noa in Haifa, both placed, nothing asked yet. */
+function placed(): Sim {
+  const sim = new Sim();
+  sim.open("a");
+  sim.open("b");
+  sim.send("a", { t: "join", token: token(1), name: "Dana" });
+  sim.send("b", { t: "join", token: token(2), name: "Noa", mode: "cycling" });
+  sim.send("a", { t: "position", ...TEL_AVIV });
+  sim.send("b", { t: "position", ...HAIFA });
+  return sim;
+}
+
+/** The same, with the service's answer in. */
+function answered(meeting: Meeting | null = found()): Sim {
+  const sim = placed();
+  const origins = wanted(sim);
+  if (origins === null) throw new Error("no search wanted");
+  sim.apply({ kind: "answer", origins, meeting });
+  return sim;
+}
+
+describe("when a search is wanted", () => {
+  it("waits for two people with a position", () => {
+    const sim = new Sim();
+    sim.open("a");
+    sim.open("b");
+    sim.send("a", { t: "join", token: token(1), name: "Dana" });
+    sim.send("a", { t: "position", ...TEL_AVIV });
+    expect(wanted(sim)).toBeNull();
+    sim.send("b", { t: "join", token: token(2), name: "Noa" });
+    expect(wanted(sim)).toBeNull();
+    sim.send("b", { t: "position", ...HAIFA });
+    expect(wanted(sim)).toEqual([
+      { id: "m1", lat: TEL_AVIV.lat, lng: TEL_AVIV.lng, mode: "driving" },
+      { id: "m2", lat: HAIFA.lat, lng: HAIFA.lng, mode: "driving" },
+    ]);
+  });
+
+  it("is satisfied by an answer, and by a reason there is none", () => {
+    expect(wanted(answered())).toBeNull();
+    expect(
+      wanted(
+        answered({
+          kind: "none",
+          reason: "no-fair-point",
+          memberId: null,
+          at: T0,
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("asks again when a travel mode changes", () => {
+    const sim = answered();
+    sim.send("b", { t: "mode", mode: "walking" });
+    expect(wanted(sim)?.[1]?.mode).toBe("walking");
+  });
+
+  it("asks again when a third person is placed", () => {
+    const sim = answered();
+    sim.open("c");
+    sim.send("c", { t: "join", token: token(3), name: "Omer" });
+    expect(wanted(sim)).toBeNull();
+    sim.send("c", { t: "position", ...TEL_AVIV });
+    expect(wanted(sim)).toHaveLength(3);
+  });
+
+  it("holds still for small moves and asks again for large ones", () => {
+    const moved = (metres: number) => {
+      const sim = answered();
+      sim.send("a", {
+        t: "position",
+        ...TEL_AVIV,
+        lat: TEL_AVIV.lat + metres / METRES_PER_DEGREE_LAT,
+      });
+      return wanted(sim);
+    };
+    expect(moved(290)).toBeNull();
+    expect(moved(310)).not.toBeNull();
+  });
+
+  it("uses a smaller step for people close together", () => {
+    const sim = placed();
+    // 1 km apart: the step is 10% of that.
+    sim.send("b", {
+      t: "position",
+      ...TEL_AVIV,
+      lat: TEL_AVIV.lat + 1000 / METRES_PER_DEGREE_LAT,
+    });
+    const origins = wanted(sim);
+    if (origins === null) throw new Error("no search wanted");
+    sim.apply({ kind: "answer", origins, meeting: found() });
+    const step = (metres: number) =>
+      sim.send("a", {
+        t: "position",
+        ...TEL_AVIV,
+        lat: TEL_AVIV.lat - metres / METRES_PER_DEGREE_LAT,
+      });
+    step(90);
+    expect(wanted(sim)).toBeNull();
+    step(110);
+    expect(wanted(sim)).not.toBeNull();
+  });
+
+  it("asks again some time after a failure, and not before", () => {
+    const failed = answered(null);
+    expect(wanted(failed)).toBeNull();
+    failed.now += LIMITS.searchRetryMs - 1;
+    expect(wanted(failed)).toBeNull();
+    failed.now += 1;
+    expect(wanted(failed)).not.toBeNull();
+
+    const real = answered();
+    real.now += LIMITS.searchRetryMs;
+    expect(wanted(real)).toBeNull();
+  });
+
+  it("does not hold a failure against a new travel mode", () => {
+    const sim = answered(null);
+    sim.send("b", { t: "mode", mode: "walking" });
+    expect(wanted(sim)).not.toBeNull();
+  });
+
+  it("never looks under a locked place, and looks again once it is unlocked", () => {
+    const sim = answered();
+    sim.send("a", { t: "propose", lat: 32.44, lng: 34.91 });
+    const proposalId = stateOf(sim).proposal?.id ?? "";
+    sim.send("b", { t: "accept", proposalId });
+    expect(stateOf(sim).destination).not.toBeNull();
+    sim.send("b", { t: "mode", mode: "walking" });
+    expect(wanted(sim)).toBeNull();
+    sim.send("a", { t: "unlock" });
+    expect(wanted(sim)).not.toBeNull();
+  });
+});
+
+describe("an answer", () => {
+  it("reaches everyone in the snapshot, without what it was asked with", () => {
+    const sim = answered();
+    const snapshot = snapshotOf(sim.runtime, sim.now);
+    expect(snapshot?.meeting).toEqual(found());
+    expect(JSON.stringify(snapshot)).not.toContain("askedFor");
+    expect(sim.inbox.get("a")?.at(-1)).toMatchObject({
+      t: "snapshot",
+      meeting: { kind: "point" },
+    });
+  });
+
+  it("is dropped when a mode changed while it was being found", () => {
+    const sim = placed();
+    const origins = wanted(sim);
+    if (origins === null) throw new Error("no search wanted");
+    sim.send("a", { t: "mode", mode: "walking" });
+    sim.apply({ kind: "answer", origins, meeting: found() });
+    expect(stateOf(sim).meeting).toBeNull();
+    expect(wanted(sim)?.[0]?.mode).toBe("walking");
+  });
+
+  it("is dropped when a place was agreed meanwhile", () => {
+    const sim = answered();
+    const origins = stateOf(sim).asked?.origins ?? [];
+    sim.send("a", { t: "propose", lat: 32.44, lng: 34.91 });
+    const proposalId = stateOf(sim).proposal?.id ?? "";
+    sim.send("b", { t: "accept", proposalId });
+    sim.apply({ kind: "answer", origins, meeting: elsewhere() });
+    expect(stateOf(sim).meeting).toEqual(found());
+  });
+
+  it("does nothing once the session is gone", () => {
+    const sim = placed();
+    const origins = wanted(sim) ?? [];
+    sim.expire();
+    expect(
+      sim.apply({ kind: "answer", origins, meeting: found() }).send,
+    ).toEqual([]);
+  });
+});
+
+describe("when the service cannot say", () => {
+  it("shows the middle by distance, with no times and its own label", () => {
+    const { meeting } = stateOf(answered(null));
+    expect(meeting).toMatchObject({
+      kind: "point",
+      basis: "straight-line",
+      times: [],
+    });
+    if (meeting?.kind !== "point") throw new Error("no point");
+    expect(
+      Math.abs(distanceM(meeting, TEL_AVIV) - distanceM(meeting, HAIFA)),
+    ).toBeLessThan(1);
+  });
+
+  it("keeps a travel-time point it already has for the same people", () => {
+    const sim = answered();
+    sim.send("a", { t: "position", ...TEL_AVIV, lat: TEL_AVIV.lat + 0.01 });
+    const origins = wanted(sim);
+    if (origins === null) throw new Error("no search wanted");
+    sim.apply({ kind: "answer", origins, meeting: null });
+    expect(stateOf(sim).meeting).toEqual(found());
+    expect(wanted(sim)).toBeNull();
+    sim.now += LIMITS.searchRetryMs;
+    expect(wanted(sim)).not.toBeNull();
+  });
+
+  it("does not keep one that was for another travel mode", () => {
+    const sim = answered();
+    sim.send("b", { t: "mode", mode: "walking" });
+    const origins = wanted(sim);
+    if (origins === null) throw new Error("no search wanted");
+    sim.apply({ kind: "answer", origins, meeting: null });
+    expect(stateOf(sim).meeting).toMatchObject({ basis: "straight-line" });
+  });
+});
+
+describe("the point stays, or goes, with the people", () => {
+  it("stays when someone's connection drops", () => {
+    const sim = answered();
+    sim.close("b");
+    expect(stateOf(sim).meeting).toEqual(found());
+  });
+
+  it("goes when one of two leaves or stops sharing", () => {
+    const left = answered();
+    left.send("b", { t: "leave" });
+    expect(stateOf(left).meeting).toBeNull();
+
+    const stopped = answered();
+    stopped.send("b", { t: "stopSharing" });
+    expect(stateOf(stopped).meeting).toBeNull();
+  });
+});
+
+describe("a pending proposal", () => {
+  function proposed(): { sim: Sim; proposalId: string } {
+    const sim = answered();
+    sim.send("a", { t: "propose", lat: 32.44, lng: 34.91 });
+    return { sim, proposalId: stateOf(sim).proposal?.id ?? "" };
+  }
+
+  it("can be withdrawn by the one who made it, or turned down", () => {
+    for (const conn of ["a", "b"]) {
+      const { sim, proposalId } = proposed();
+      sim.send(conn, { t: "withdraw", proposalId });
+      expect(stateOf(sim).proposal).toBeNull();
+      expect(stateOf(sim).destination).toBeNull();
+    }
+  });
+
+  it("is not withdrawn by a message about an older one", () => {
+    const { sim } = proposed();
+    sim.send("b", { t: "withdraw", proposalId: "p1" });
+    expect(sim.inbox.get("b")?.at(-1)).toEqual({
+      t: "error",
+      code: "stale-proposal",
+    });
+    expect(stateOf(sim).proposal).not.toBeNull();
+  });
+
+  it("carries the minutes of its own place into the agreement", () => {
+    const { sim, proposalId } = proposed();
+    const { basis, times } = found() as MeetingPoint;
+    expect(stateOf(sim).proposal?.estimate).toEqual({ basis, times });
+    sim.send("b", { t: "accept", proposalId });
+    expect(stateOf(sim).destination?.estimate).toEqual({ basis, times });
+  });
+
+  it("carries no minutes when the point moved just before the tap", () => {
+    const sim = answered();
+    const origins = stateOf(sim).asked?.origins ?? [];
+    sim.apply({ kind: "answer", origins, meeting: elsewhere() });
+    sim.send("a", { t: "propose", lat: 32.44, lng: 34.91 });
+    expect(stateOf(sim).proposal).toMatchObject({ lat: 32.44, estimate: null });
+  });
+
+  it("goes when anyone's travel mode changes", () => {
+    const { sim } = proposed();
+    sim.send("b", { t: "mode", mode: "walking" });
+    expect(stateOf(sim).proposal).toBeNull();
+  });
+
+  it("goes with the member who made it, and stays when another leaves", () => {
+    const one = proposed().sim;
+    one.send("a", { t: "leave" });
+    expect(stateOf(one).proposal).toBeNull();
+
+    const other = proposed().sim;
+    other.send("b", { t: "leave" });
+    expect(stateOf(other).proposal).not.toBeNull();
+  });
+});

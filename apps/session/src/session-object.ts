@@ -2,7 +2,9 @@
  * The session's Durable Object: one per session, addressed by the session
  * code. It runs the reducer in `core/session.ts`, stores the record the
  * reducer marks durable and holds the WebSockets.
- * Design: docs/designs/2026-12-23-rebuild-session-object.md
+ * It is also the only caller of the fair point service.
+ * Design: docs/designs/2026-12-23-rebuild-session-object.md, extended by
+ * docs/designs/2026-12-26-two-person-midpoint.md
  *
  * Compatibility: this uses the WebSocket Hibernation API, so the platform can
  * drop the object from memory while its sockets stay open. Nothing is kept in
@@ -17,7 +19,10 @@ import {
   type Output,
   type Runtime,
 } from "./core/session";
+import { searchWanted } from "./core/meeting";
 import type { SessionState } from "./core/types";
+
+import { fairPointConfig, findMeeting } from "./fair-point";
 
 const RECORD = "session";
 
@@ -37,9 +42,16 @@ function attachmentOf(ws: WebSocket): Attachment | null {
 
 export class SessionObject extends DurableObject {
   private runtime: Runtime = restore(null, []);
+  /** Whether a search is running. One at a time; lost with the memory, and the next input starts another. */
+  private searching = false;
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
+    // Answered by the platform without waking this object. A phone sends it
+    // to find out whether its socket is still alive.
+    ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair("ping", "pong"),
+    );
     void ctx.blockConcurrencyWhile(async () => {
       const state = (await ctx.storage.get<SessionState>(RECORD)) ?? null;
       const live = ctx
@@ -51,18 +63,23 @@ export class SessionObject extends DurableObject {
   }
 
   /** Create the session under this code. False if one already exists here. */
-  async create(code: string): Promise<boolean> {
-    const out = await this.apply({ kind: "create", code });
+  async create(code: string, key: string): Promise<boolean> {
+    const out = await this.apply({ kind: "create", code, key });
     const expiresAt = out.runtime.state?.expiresAt;
     if (out.created !== true || expiresAt === undefined) return false;
     await this.ctx.storage.setAlarm(expiresAt);
     return true;
   }
 
-  /** The WebSocket upgrade for one browser context. */
-  override async fetch(request: Request): Promise<Response> {
+  /** Whether this link opens a session: it exists, has not expired, and the key is its key. */
+  exists(key: string): boolean {
     const { state } = this.runtime;
-    if (state === null || Date.now() >= state.expiresAt) {
+    return state !== null && Date.now() < state.expiresAt && state.key === key;
+  }
+
+  /** The WebSocket upgrade for one browser context. The link's key is `?k=`. */
+  override async fetch(request: Request): Promise<Response> {
+    if (!this.exists(new URL(request.url).searchParams.get("k") ?? "")) {
       return new Response("No such session", { status: 404 });
     }
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
@@ -91,6 +108,33 @@ export class SessionObject extends DurableObject {
       conn,
       data: typeof data === "string" ? data : null,
     });
+    // Not awaited: the next message must not wait for a search.
+    this.ctx.waitUntil(this.findPoint());
+  }
+
+  /**
+   * Look for a fair point for as long as the record says one is wanted. An
+   * answer can be out of date when it arrives; the reducer decides that.
+   */
+  private async findPoint(): Promise<void> {
+    if (this.searching) return;
+    this.searching = true;
+    try {
+      for (;;) {
+        const { state } = this.runtime;
+        const origins = state && searchWanted(state, Date.now());
+        if (!origins) return;
+        const meeting = await findMeeting(
+          origins,
+          Date.now(),
+          fairPointConfig(this.env),
+          (input, init) => fetch(input, init),
+        );
+        await this.apply({ kind: "answer", origins, meeting });
+      }
+    } finally {
+      this.searching = false;
+    }
   }
 
   override async webSocketClose(

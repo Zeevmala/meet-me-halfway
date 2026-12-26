@@ -24,11 +24,20 @@ export function request(path: string, init?: RequestInit): Promise<Response> {
   return exports.default.fetch(new Request(`${ORIGIN}${path}`, init));
 }
 
-export async function createSession(): Promise<string> {
+/** What a share link holds. */
+export interface Link {
+  readonly code: string;
+  readonly key: string;
+}
+
+export function socketPath({ code, key }: Link): string {
+  return `/api/sessions/${code}/ws?k=${key}`;
+}
+
+export async function createSession(): Promise<Link> {
   const response = await request("/api/sessions", { method: "POST" });
   expect(response.status).toBe(201);
-  const body = await response.json<{ code: string }>();
-  return body.code;
+  return response.json<Link>();
 }
 
 export class Client {
@@ -36,11 +45,15 @@ export class Client {
   closeCode: number | null = null;
   private read = 0;
   private wake: (() => void) | null = null;
+  private pong: ((text: string) => void) | null = null;
 
   constructor(private readonly ws: WebSocket) {
     ws.accept();
     ws.addEventListener("message", (event) => {
-      this.messages.push(JSON.parse(event.data as string) as ServerMessage);
+      const text = event.data as string;
+      // Not JSON: the platform's own answer to a "ping".
+      if (text === "pong") this.pong?.(text);
+      else this.messages.push(JSON.parse(text) as ServerMessage);
       this.wake?.();
     });
     ws.addEventListener("close", (event) => {
@@ -55,6 +68,11 @@ export class Client {
 
   sendRaw(data: string | ArrayBuffer): void {
     this.ws.send(data);
+  }
+
+  /** The next answer to a "ping". */
+  nextPong(): Promise<string> {
+    return new Promise((resolve) => (this.pong = resolve));
   }
 
   /** The phone drops its side. */
@@ -113,9 +131,9 @@ export class Client {
 
 /** Open a connection and read its hello. */
 export async function connect(
-  code: string,
+  link: Link,
 ): Promise<{ client: Client; hello: Of<"hello"> }> {
-  const response = await request(`/api/sessions/${code}/ws`, {
+  const response = await request(socketPath(link), {
     headers: { Upgrade: "websocket" },
   });
   expect(response.status).toBe(101);
@@ -127,11 +145,11 @@ export async function connect(
 
 /** Open a connection and join as a new member. */
 export async function join(
-  code: string,
+  link: Link,
   ctx: number,
   name: string,
 ): Promise<{ client: Client; memberId: string; snapshot: Snapshot }> {
-  const { client } = await connect(code);
+  const { client } = await connect(link);
   client.send({ t: "join", token: token(ctx), name });
   const welcome = await client.take("welcome");
   return { client, memberId: welcome.memberId, snapshot: welcome.snapshot };
@@ -139,11 +157,11 @@ export async function join(
 
 /** Open a connection and resume with a context's token. */
 export async function resume(
-  code: string,
+  link: Link,
   ctx: number,
   lastSeq?: number,
 ): Promise<{ client: Client; welcome: Of<"welcome"> }> {
-  const { client } = await connect(code);
+  const { client } = await connect(link);
   client.send({
     t: "resume",
     token: token(ctx),
