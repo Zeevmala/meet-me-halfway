@@ -55,6 +55,15 @@ updates:
     groups:
       npm-session:
         patterns: ["*"]
+  # The rebuild's client. Its own group, because it has its own lockfile.
+  - package-ecosystem: "npm"
+    directory: "/apps/meet"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 1
+    groups:
+      npm-meet:
+        patterns: ["*"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

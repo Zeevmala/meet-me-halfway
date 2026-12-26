@@ -104,7 +104,7 @@ The upgrade's 404 is invisible to a browser (a failed WebSocket has no status), 
 | | |
 | --- | --- |
 | Tiles | OpenFreeMap's public server, OpenMapTiles schema |
-| Style | Ours, `src/map/style.ts`, dark, English labels first (`name:en`, then `name:latin`, then `name`) |
+| Style | Ours, `src/map/style.ts`, dark, English labels first (`name:en`, then `name:latin`, then `name`). Labels are drawn with the phone's own font, so no font files are fetched |
 | Licence | Data © OpenStreetMap contributors (ODbL), schema © OpenMapTiles (CC BY). Both are credited on the map |
 | Cost | None. No key and no published request limit |
 | Risk | Donation-funded, no uptime promise, "may discontinue it at any time without notice" (its terms, read 2026-12-26) |
@@ -119,13 +119,13 @@ Tile requests show OpenFreeMap (and Cloudflare in front of it) which part of the
 - `apps/session/test/core/session.model.test.ts` gains `answer` and `withdraw`: a locked place never moves; a proposal's minutes belong to its own place; a point is never shown for fewer than two placed members; no key or token reaches a phone.
 - `apps/session/test/workers/`: the point through the real object with the service faked at `fetch`: found, service down with and without a point in hand, outside the area, moved while asking, and the link's key.
 - `apps/meet/src/**/*.test.ts`: the connection on a hand-stepped clock against **the real reducer** as its server, so client and server cannot drift apart: a drop at every step of the handshake, a lost `welcome`, a dead socket, a reload. The screens as a table.
-- `apps/meet/e2e/`: two Chromium contexts, Tel Aviv and Haifa, through `wrangler dev`: create, open the link, join, see each other, get the point, agree, reload and still be there, lose the network and come back. The map's tiles are a small fixture, because the terms of the tile server bar automated collection and a test should not depend on it. Contrast and screen names are checked with the accessibility tree.
+- `apps/meet/e2e/`: two Chromium contexts, Tel Aviv and Haifa, through `wrangler dev`: create, open the link, join, see each other, get the point, agree, reload and still be there, lose the network and come back. The map's tiles are a small fixture, because the terms of the tile server bar automated collection and a test should not depend on it. Everything on screen is found by its accessible name.
 
 What these cannot show: real phones, WhatsApp's browser, the real tile server under this style, real travel times until the service's pull request is ready, and Cloudflare's network.
 
 ## Dependencies this slice adds
 
-`apps/meet`, pinned. Runtime: `react`, `react-dom`, `maplibre-gl` (all three named in the approved plan). Development: `vite`, `vitest`, `typescript`, `prettier`, `@playwright/test`, `@types/react`, `@types/react-dom`, `@types/node`, `@types/geojson`. `apps/session` gains `wrangler`, which runs the Worker locally.
+`apps/meet`, pinned. Runtime: `react`, `react-dom`, `maplibre-gl` (all three named in the approved plan). Development: `vite`, `vitest`, `typescript`, `prettier`, `@playwright/test`, `@types/react`, `@types/react-dom`, `@types/node`, `@types/geojson`, and `@maplibre/geojson-vt` with `@maplibre/vt-pbf` (both already inside MapLibre), which draw the test's basemap. `apps/session` gains `wrangler`, which runs the Worker locally.
 
 ## Defaults
 
@@ -141,6 +141,10 @@ What these cannot show: real phones, WhatsApp's browser, the real tile server un
 | "Approximate location" | Less exact than 1 km | |
 | Tile source | OpenFreeMap | See "The basemap" |
 | Font | The phone's own | San Francisco on an iPhone, nothing to load |
+
+## Running it
+
+`npm run build` in `apps/meet`, then `npm run dev` in `apps/session`, serves the whole app at `http://localhost:8787`. With `FAIR_POINT_URL` and `FAIR_POINT_TOKEN` in `apps/session/.dev.vars` (never committed) it asks that service; without them it shows the stand-in. No Cloudflare account is needed.
 
 ## Before it works on two real phones
 

@@ -1,0 +1,73 @@
+name: Meet CI
+
+# The rebuild's client (apps/meet): formatting, types, its tests against the
+# session's own reducer, the build, and two browsers through the real Worker
+# and session object on this runner. The basemap and the fair point service
+# are local stand-ins, so it needs no secrets, no account and no network
+# beyond installing packages and the browser. It deploys nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/meet/**"
+      - "apps/session/**"
+      - ".github/workflows/meet.yml"
+  pull_request:
+    paths:
+      - "apps/meet/**"
+      - "apps/session/**"
+      - ".github/workflows/meet.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meet-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          # The same Node major as web.yml and .factory/node-version.
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: |
+            apps/meet/package-lock.json
+            apps/session/package-lock.json
+      - run: npm --prefix apps/session ci
+      - run: npm --prefix apps/meet ci
+      - name: npm audit
+        working-directory: apps/meet
+        run: npm audit --audit-level=high --omit=dev
+      - name: prettier check
+        run: npm --prefix apps/meet run format:check
+      - name: tsc
+        run: npm --prefix apps/meet run tsc
+      - name: connection, location and screens
+        run: npm --prefix apps/meet test
+      - name: build
+        run: npm --prefix apps/meet run build
+      - name: install Chromium
+        working-directory: apps/meet
+        run: npx playwright install --with-deps chromium
+      - name: two people, end to end
+        run: npm --prefix apps/meet run test:e2e
+      - name: keep the report and the picture of the midpoint
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: meet-e2e
+          path: apps/meet/playwright-report
+          if-no-files-found: ignore
+          retention-days: 14
