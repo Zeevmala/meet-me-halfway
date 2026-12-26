@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from fair_point.engine import Table
 from fair_point.fairness import longest_trips
 from fair_point.geo import Points, distances_m
 from fair_point.search import (
@@ -81,6 +84,31 @@ def test_two_people_at_the_same_door_meet_there(open_ground: Points) -> None:
     here = (34.80, 32.03)
     found = find_fair_point(pair(here, here, "walking", "walking"), open_ground, StraightLines())
     assert max(found.seconds) < 120
+
+
+class River(StraightLines):
+    """Open ground cut by a river along a meridian, with one bridge far to the north."""
+
+    BANK = 34.805
+    BRIDGE = (34.805, 32.06)
+
+    def table(self, mode: str, origins: Points, targets: Points) -> Table:
+        plain = super().table(mode, origins, targets)
+        to_bridge = distances_m(origins, *self.BRIDGE)[:, None]
+        from_bridge = distances_m(targets, *self.BRIDGE)[None, :]
+        across = (origins[:, :1] < self.BANK) != (targets[:, 0][None, :] < self.BANK)
+        detour = (to_bridge + from_bridge) / SPEED_M_S[mode]
+        return dataclasses.replace(plain, seconds=np.where(across, detour, plain.seconds))
+
+
+@pytest.mark.parametrize("mode", sorted(SPEED_M_S))
+def test_two_people_across_a_river_meet_at_the_bridge(open_ground: Points, mode: str) -> None:
+    # The bridge is 3.3 km north of two people who stand 1.9 km apart.
+    people = pair((34.795, 32.03), (34.815, 32.03), mode, mode)
+    times, settings = River(), Settings()
+    found = find_fair_point(people, open_ground, times, settings)
+    every = longest_trips(everyones_seconds(times, people, open_ground, settings))
+    assert max(found.seconds) <= every.min() + settings.tolerance_s + 100.0 / SPEED_M_S[mode]
 
 
 def test_the_current_point_is_kept_until_another_is_clearly_better(open_ground: Points) -> None:

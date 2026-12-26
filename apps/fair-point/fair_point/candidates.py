@@ -1,12 +1,15 @@
-"""Which street points to ask about: the middle zone, and thinning to a lattice."""
+"""Which street points to ask about: zones around people, and thinning to a lattice."""
 
 from __future__ import annotations
 
 import math
 
 import numpy as np
+import numpy.typing as npt
 
-from .geo import METRES_PER_DEGREE_LAT, LonLat, Points, distances_m
+from .geo import METRES_PER_DEGREE_LAT, Points, distances_m
+
+Mask = npt.NDArray[np.bool_]
 
 CELL_M = 100.0
 """The finest lattice: the data build keeps one street point per cell of this size."""
@@ -53,23 +56,22 @@ def thin_to_count(points: Points, limit: int, spacing_m: float) -> tuple[Points,
     return kept, spacing
 
 
-def middle_zone(points: Points, people: Points, centre: LonLat, radius_m: float) -> Points:
-    """Points within ``radius_m`` of everyone.
+def within_each(points: Points, people: Points, radii_m: npt.NDArray[np.float64]) -> Mask:
+    """Which points lie within each person's own radius of that person, everyone at once."""
+    lat = points[:, 1]
+    reach = radii_m / METRES_PER_DEGREE_LAT
+    inside: Mask = (lat >= (people[:, 1] - reach).max()) & (lat <= (people[:, 1] + reach).min())
+    for (person_lon, person_lat), radius in zip(people, radii_m, strict=True):
+        near = np.flatnonzero(inside)
+        distance = distances_m(points[near], float(person_lon), float(person_lat))
+        inside[near] = distance <= radius
+    return inside
 
-    For two people this is a lens around the middle.
-    """
-    lat_margin = radius_m / METRES_PER_DEGREE_LAT
-    near = np.abs(points[:, 1] - centre[1]) <= lat_margin
-    zone: Points = points[near]
-    for lon, lat in people:
-        zone = zone[distances_m(zone, float(lon), float(lat)) <= radius_m]
-    return zone
 
-
-def near_any(points: Points, places: Points, radius_m: float) -> Points:
-    """Points within ``radius_m`` of at least one place."""
+def near_any(points: Points, places: Points, radii_m: npt.NDArray[np.float64]) -> Points:
+    """Points within a place's own radius of it, for at least one place."""
     keep = np.zeros(len(points), dtype=bool)
-    for lon, lat in places:
-        keep |= distances_m(points, float(lon), float(lat)) <= radius_m
+    for (lon, lat), radius in zip(places, radii_m, strict=True):
+        keep |= distances_m(points, float(lon), float(lat)) <= radius
     kept: Points = points[keep]
     return kept

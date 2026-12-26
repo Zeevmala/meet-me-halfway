@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 
-from fair_point.candidates import middle_zone, near_any, thin_to_count, thin_to_lattice
+from fair_point.candidates import near_any, thin_to_count, thin_to_lattice, within_each
 from fair_point.geo import Points, centre_of, distances_m
 
 unit = st.floats(0, 1)
@@ -82,22 +83,34 @@ def test_impossible_limits_are_refused() -> None:
     assert len(thin_to_lattice(np.empty((0, 2)), 100.0)) == 0
 
 
-@given(clouds(1, 80), clouds(2, 4), st.floats(100, 200_000))
-def test_the_zone_is_exactly_the_points_near_everyone(
-    points: Points, people: Points, radius: float
+radii = st.lists(st.floats(100, 200_000), min_size=4, max_size=4).map(np.array)
+
+
+@given(clouds(1, 80), clouds(2, 4), radii)
+def test_a_zone_is_exactly_the_points_near_everyone(
+    points: Points, people: Points, reach: npt.NDArray[np.float64]
 ) -> None:
-    zone = middle_zone(points, people, centre_of(people), radius)
+    reach = reach[: len(people)]
     near_all = np.all(
-        [distances_m(points, float(lon), float(lat)) <= radius for lon, lat in people], axis=0
+        [
+            distances_m(points, float(lon), float(lat)) <= radius
+            for (lon, lat), radius in zip(people, reach, strict=True)
+        ],
+        axis=0,
     )
-    assert np.array_equal(zone, points[near_all])
+    assert np.array_equal(within_each(points, people, reach), near_all)
 
 
-@given(clouds(1, 80), clouds(1, 4), st.floats(100, 200_000))
+@given(clouds(1, 80), clouds(1, 4), radii)
 def test_near_any_is_exactly_the_points_near_someone(
-    points: Points, places: Points, radius: float
+    points: Points, places: Points, reach: npt.NDArray[np.float64]
 ) -> None:
+    reach = reach[: len(places)]
     near = np.any(
-        [distances_m(points, float(lon), float(lat)) <= radius for lon, lat in places], axis=0
+        [
+            distances_m(points, float(lon), float(lat)) <= radius
+            for (lon, lat), radius in zip(places, reach, strict=True)
+        ],
+        axis=0,
     )
-    assert np.array_equal(near_any(points, places, radius), points[near])
+    assert np.array_equal(near_any(points, places, reach), points[near])

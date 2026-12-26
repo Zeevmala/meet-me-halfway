@@ -81,17 +81,14 @@ def test_the_search_is_as_good_as_trying_every_point(town: RoutingData) -> None:
         assert max(found.seconds) <= best + settings.tolerance_s + 30.0
         again = everyones_seconds(town.times, people, np.array([[found.lon, found.lat]]), settings)
         assert tuple(again[:, 0]) == pytest.approx(found.seconds)
-        # One pass over the whole zone is the rule itself.
-        whole = find_fair_point(
-            people,
-            town.street_points,
-            town.times,
-            dataclasses.replace(settings, candidates_per_pass=5_000, reach_same_mode=9.0),
+        # Room for every point in one pass is the rule itself.
+        roomy = dataclasses.replace(
+            settings, candidates_per_pass=5_000, reach_same_mode=99.0, reach_mixed_modes=99.0
         )
-        if len({person.mode for person in people}) == 1:
-            pick = pick_fairest(seconds, settings.tolerance_s)
-            assert pick is not None
-            assert (whole.lon, whole.lat) == tuple(town.street_points[pick])
+        whole = find_fair_point(people, town.street_points, town.times, roomy)
+        pick = pick_fairest(seconds, settings.tolerance_s)
+        assert pick is not None
+        assert (whole.lon, whole.lat) == tuple(town.street_points[pick])
     assert several_passes >= 8
 
 

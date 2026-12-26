@@ -7,8 +7,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .candidates import CELL_M, middle_zone, near_any, thin_to_count
-from .engine import TravelTimes
+from .candidates import CELL_M, near_any, thin_to_count, within_each
+from .engine import TOP_SPEED_M_S, TravelTimes
 from .fairness import Seconds, longest_trips, pick_fairest
 from .geo import LonLat, Points, centre_of, distances_m
 
@@ -30,10 +30,11 @@ class Settings:
     tolerance_s: float = 30.0
     candidates_per_pass: int = 600
     leaders: int = 4
-    max_passes: int = 5
+    max_passes: int = 8
     reach_same_mode: float = 1.6
     reach_mixed_modes: float = 2.0
     min_radius_m: float = 300.0
+    top_speed_share: float = 1.0
     max_person_moved_m: float = 500.0
     max_point_moved_m: float = 100.0
     keep_within_s: float = 60.0
@@ -69,8 +70,8 @@ def _locations(people: Sequence[Person]) -> Points:
     return np.array([(person.lon, person.lat) for person in people], dtype=np.float64)
 
 
-def zone_radius_m(people: Sequence[Person], settings: Settings) -> float:
-    """How far from every person a candidate may lie.
+def middle_radii_m(people: Sequence[Person], settings: Settings) -> Seconds:
+    """How far from each person the first look goes.
 
     Mixed modes look further: a fair point between a driver and a walker is close to the walker.
     """
@@ -78,7 +79,18 @@ def zone_radius_m(people: Sequence[Person], settings: Settings) -> float:
     farthest = float(distances_m(locations, *centre_of(locations)).max())
     mixed = len({person.mode for person in people}) > 1
     reach = settings.reach_mixed_modes if mixed else settings.reach_same_mode
-    return max(settings.min_radius_m, reach * farthest)
+    return np.full(len(people), max(settings.min_radius_m, reach * farthest))
+
+
+def reachable_radii_m(people: Sequence[Person], longest_s: float, settings: Settings) -> Seconds:
+    """How far from each person a place with a longest trip of at most ``longest_s`` can lie.
+
+    Nobody gets further than their mode's top speed takes them, so every better point is
+    inside. The margin covers how far OSRM may move a person before the trip starts.
+    """
+    speeds = np.array([TOP_SPEED_M_S[person.mode] for person in people])
+    radii: Seconds = speeds * settings.top_speed_share * longest_s + settings.max_person_moved_m
+    return radii
 
 
 def everyones_seconds(
@@ -121,8 +133,12 @@ def find_fair_point(
 ) -> FairPoint:
     """The fair point for a group, found coarse to fine.
 
-    Each pass looks closer around the few candidates with the shortest longest trips. The
-    tolerance rule is applied once, at the end, over everything evaluated: refining around
+    The first look is at the middle. Its best longest trip then bounds where a better point
+    can be, and the second look covers the rest of that area: across a river or a motorway
+    the fair point can lie well off the middle. After that each pass looks closer around the
+    few best candidates that have not been looked at closely yet.
+
+    The tolerance rule is applied once, at the end, over everything evaluated: refining around
     a tolerance pick would let the search drift away from the fair point.
 
     :param street_points: every candidate, one per ``CELL_M`` lattice cell
@@ -134,48 +150,58 @@ def find_fair_point(
         raise ValueError("a fair point needs at least two people")
     settings = settings or Settings()
     locations = _locations(people)
-    centre = centre_of(locations)
-    zone = middle_zone(street_points, locations, centre, zone_radius_m(people, settings))
-    if len(zone) == 0:
-        everyones_seconds(times, people, np.array([centre]), settings)
+    middle = within_each(street_points, locations, middle_radii_m(people, settings))
+    if not middle.any():
+        everyones_seconds(times, people, np.array([centre_of(locations)]), settings)
         raise NoFairPoint
 
-    current_seconds: Seconds | None = None
-    asked: list[Points] = []
-    answers: list[Seconds] = []
-    pool = zone
-    passes = 0
-    while passes < settings.max_passes:
-        candidates, spacing = thin_to_count(pool, settings.candidates_per_pass, CELL_M)
-        targets = candidates
-        if passes == 0 and current is not None:
-            targets = np.concatenate([candidates, np.array([current], dtype=np.float64)])
-        seconds = everyones_seconds(times, people, targets, settings)
-        if len(targets) > len(candidates):
-            current_seconds, seconds = seconds[:, -1], seconds[:, :-1]
-        passes += 1
-        asked.append(candidates)
-        answers.append(seconds)
+    limit = settings.candidates_per_pass
+    points, spacing = thin_to_count(street_points[middle], limit, CELL_M)
+    targets = points
+    if current is not None:
+        targets = np.concatenate([points, np.array([current], dtype=np.float64)])
+    seconds = everyones_seconds(times, people, targets, settings)
+    current_seconds, seconds = seconds[:, len(points) :], seconds[:, : len(points)]
+    # How closely the surroundings of each evaluated point have been looked at, in metres.
+    looked_at = np.full(len(points), spacing)
+    passes = 1
+    best = float(longest_trips(seconds).min())
+    if not np.isfinite(best):
+        raise NoFairPoint
+
+    possible = middle | within_each(
+        street_points, locations, reachable_radii_m(people, best, settings)
+    )
+    zone = street_points[possible]
+    pool = street_points[possible & ~middle]
+    while True:
+        if len(pool) > 0:
+            candidates, spacing = thin_to_count(pool, limit, CELL_M)
+            points = np.concatenate([points, candidates])
+            asked = everyones_seconds(times, people, candidates, settings)
+            seconds = np.concatenate([seconds, asked], axis=1)
+            looked_at = np.concatenate([looked_at, np.full(len(candidates), spacing)])
+            passes += 1
         longest = longest_trips(seconds)
         leaders = np.argsort(longest, kind="stable")[: settings.leaders]
-        leaders = leaders[np.isfinite(longest[leaders])]
-        if spacing <= CELL_M or len(leaders) == 0:
+        leaders = leaders[np.isfinite(longest[leaders]) & (looked_at[leaders] > CELL_M)]
+        if len(leaders) == 0 or passes >= settings.max_passes:
             break
-        pool = near_any(zone, candidates[leaders], 1.5 * spacing)
+        pool = near_any(zone, points[leaders], 1.5 * looked_at[leaders])
+        looked_at[leaders] = CELL_M
 
-    points, all_seconds = np.concatenate(asked), np.concatenate(answers, axis=1)
-    chosen = pick_fairest(all_seconds, settings.tolerance_s)
-    if current is not None and current_seconds is not None:
-        best = float(longest_trips(all_seconds).min())
-        if _keeps(float(longest_trips(current_seconds[:, None])[0]), best, settings):
-            kept = tuple(float(value) for value in current_seconds)
+    if current is not None:
+        shown = float(longest_trips(current_seconds)[0])
+        if _keeps(shown, float(longest.min()), settings):
+            kept = tuple(float(value) for value in current_seconds[:, 0])
             return FairPoint(*current, kept, True, len(points), passes)
+    chosen = pick_fairest(seconds, settings.tolerance_s)
     if chosen is None:
         raise NoFairPoint
     return FairPoint(
         float(points[chosen, 0]),
         float(points[chosen, 1]),
-        tuple(float(value) for value in all_seconds[:, chosen]),
+        tuple(float(value) for value in seconds[:, chosen]),
         False,
         len(points),
         passes,

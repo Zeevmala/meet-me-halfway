@@ -23,6 +23,14 @@ from .geo import Points
 PROFILES: Mapping[str, str] = {"driving": "car", "cycling": "bicycle", "walking": "foot"}
 """Travel mode, as the session service names it, to OSRM profile."""
 
+TOP_SPEED_M_S: Mapping[str, float] = {
+    "driving": 110 / 3.6,
+    "cycling": 21 / 3.6,
+    "walking": 5 / 3.6,
+}
+"""Faster than each profile ever goes: a limit of 130 km/h times the car profile's 0.8, the
+bicycle profile's own ceiling, and the foot profile's one speed."""
+
 MAX_TABLE_LOCATIONS = 25_000
 
 

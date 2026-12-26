@@ -24,20 +24,25 @@ from typing import Any
 
 import numpy as np
 
-from .candidates import middle_zone, thin_to_count
+from .candidates import CELL_M, thin_to_count, within_each
 from .data import RoutingData, open_data
 from .fairness import Seconds, longest_trips, pick_fairest
 from .geo import LonLat, Points, centre_of, distances_m
-from .search import Person, Settings, everyones_seconds, find_fair_point, zone_radius_m
+from .search import (
+    Person,
+    Settings,
+    everyones_seconds,
+    find_fair_point,
+    middle_radii_m,
+    reachable_radii_m,
+)
 
 MAX_BEHIND_P95_S = 30.0
 MAX_ANSWER_P95_S = 1.0
 MAX_ROUTE_DIFFERENCE_S = 2.0
 MAX_POINT_MOVED_M = 100.0
 
-WIDER = 1.25
-"""How much wider the reference looks than the search, so that a too narrow zone shows."""
-REFERENCE_POINTS = 60_000
+REFERENCE_POINTS = 100_000
 REFERENCE_CHUNK = 10_000
 TOLERANCES_S = (0.0, 30.0, 60.0, 120.0)
 SEED = 20261226
@@ -150,21 +155,26 @@ def ask(url: str, token: str, people: Sequence[Person]) -> Reply:
     return Reply(status, json.loads(body), time.perf_counter() - started)
 
 
-def reference(data: RoutingData, people: Sequence[Person]) -> tuple[Points, Seconds, float]:
-    """Everyone's times to every street point of a wider zone.
+def reference(
+    data: RoutingData, people: Sequence[Person], longest_s: float
+) -> tuple[Seconds, float]:
+    """Everyone's times to every street point that could beat a longest trip of ``longest_s``.
 
+    Nobody travels faster than their mode's top speed, so a better point cannot lie outside.
     Zones with more than ``REFERENCE_POINTS`` points, which only pairs in two cities have,
     are thinned; the spacing that was used comes back with the answer.
     """
     locations = np.array([(person.lon, person.lat) for person in people])
-    radius = WIDER * zone_radius_m(people, Settings())
-    zone = middle_zone(data.street_points, locations, centre_of(locations), radius)
-    points, spacing = thin_to_count(zone, REFERENCE_POINTS, 100.0)
+    settings = Settings(top_speed_share=1.0)
+    zone = within_each(
+        data.street_points, locations, reachable_radii_m(people, longest_s, settings)
+    ) | within_each(data.street_points, locations, middle_radii_m(people, settings))
+    points, spacing = thin_to_count(data.street_points[zone], REFERENCE_POINTS, CELL_M)
     seconds = [
-        everyones_seconds(data.times, people, points[start : start + REFERENCE_CHUNK], Settings())
+        everyones_seconds(data.times, people, points[start : start + REFERENCE_CHUNK], settings)
         for start in range(0, len(points), REFERENCE_CHUNK)
     ]
-    return points, np.concatenate(seconds, axis=1), spacing
+    return np.concatenate(seconds, axis=1), spacing
 
 
 def _place(lonlat: LonLat) -> Points:
@@ -179,7 +189,7 @@ def accuracy_row(data: RoutingData, pair: Pair, reply: Reply) -> dict[str, Any]:
     people = pair.people
     point = (float(reply.body["point"]["lng"]), float(reply.body["point"]["lat"]))
     told = [float(entry["seconds"]) for entry in reply.body["people"]]
-    _, every, spacing = reference(data, people)
+    every, spacing = reference(data, people, max(told))
     best = float(longest_trips(every).min())
     routed, moved = [], []
     for person in people:
@@ -201,6 +211,7 @@ def accuracy_row(data: RoutingData, pair: Pair, reply: Reply) -> dict[str, Any]:
         "longest_s": max(told),
         "gap_s": abs(told[0] - told[1]),
         "behind_s": max(told) - best,
+        "best_s": best,
         "reference_points": every.shape[1],
         "reference_spacing_m": spacing,
         "route_difference_s": max(abs(a - b) for a, b in zip(told, routed, strict=True)),
@@ -275,32 +286,43 @@ def accuracy_summary(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return {"groups": groups, "checks": checks}
 
 
-def sizes_table(data: RoutingData, pairs: Sequence[Pair]) -> list[dict[str, Any]]:
-    """The search at other sizes, in this process, against the largest: what the default buys."""
-    sizes = [(300, 1), (300, 4), (600, 1), (600, 4), (1200, 4)]
-    results: dict[tuple[int, int], tuple[list[float], list[float]]] = {}
-    for per_pass, leaders in sizes:
-        settings = Settings(candidates_per_pass=per_pass, leaders=leaders)
-        longest, spent = [], []
-        for pair in pairs:
+VARIANTS: Mapping[str, Settings] = {
+    "default": Settings(),
+    "300 a pass": Settings(candidates_per_pass=300),
+    "400 a pass": Settings(candidates_per_pass=400),
+    "1200 a pass": Settings(candidates_per_pass=1200),
+    "1 leader": Settings(leaders=1),
+    "8 leaders": Settings(leaders=8),
+    "60% of top speed": Settings(top_speed_share=0.6),
+    "400 a pass, 60% of top speed": Settings(candidates_per_pass=400, top_speed_share=0.6),
+    "only the middle": Settings(top_speed_share=0.0, max_person_moved_m=500.0),
+}
+
+
+def variants_table(
+    data: RoutingData, pairs: Sequence[Pair], best_s: Sequence[float]
+) -> list[dict[str, Any]]:
+    """The search with other numbers, in this process: what each default buys and costs."""
+    table = []
+    for name, settings in VARIANTS.items():
+        behind, spent, passes = [], [], []
+        for pair, best in zip(pairs, best_s, strict=True):
             started = time.perf_counter()
             found = find_fair_point(pair.people, data.street_points, data.times, settings)
             spent.append(time.perf_counter() - started)
-            longest.append(max(found.seconds))
-        results[per_pass, leaders] = longest, spent
-    largest = results[1200, 4][0]
-    return [
-        {
-            "per_pass": per_pass,
-            "leaders": leaders,
-            "behind_largest_p95_s": percentile(
-                [a - b for a, b in zip(longest, largest, strict=True)], 95
-            ),
-            "seconds_p50": percentile(spent, 50),
-            "seconds_p95": percentile(spent, 95),
-        }
-        for (per_pass, leaders), (longest, spent) in results.items()
-    ]
+            behind.append(max(found.seconds) - best)
+            passes.append(found.passes)
+        table.append(
+            {
+                "name": name,
+                "behind_p95_s": percentile(behind, 95),
+                "behind_max_s": max(behind),
+                "passes_p50": statistics.median(passes),
+                "seconds_p50": percentile(spent, 50),
+                "seconds_p95": percentile(spent, 95),
+            }
+        )
+    return table
 
 
 def speed_summary(replies: Sequence[tuple[Pair, Reply]], first_s: float) -> dict[str, Any]:
@@ -331,7 +353,7 @@ def _verdict(checks: Mapping[str, bool]) -> str:
     return ", ".join(f"{name}: **{'yes' if ok else 'NO'}**" for name, ok in checks.items())
 
 
-def accuracy_markdown(summary: Mapping[str, Any], sizes: Sequence[Mapping[str, Any]]) -> str:
+def accuracy_markdown(summary: Mapping[str, Any], variants: Sequence[Mapping[str, Any]]) -> str:
     """The accuracy report as a job summary."""
     out = [
         "## Fair point, two people: accuracy",
@@ -369,13 +391,14 @@ def accuracy_markdown(summary: Mapping[str, Any], sizes: Sequence[Mapping[str, A
             out.append(f"| {group} | {cells} |")
     out += [
         "",
-        "| Candidates a pass | Leaders | Behind the largest, p95 | Search time, p50 | p95 |",
-        "| --- | --- | --- | --- | --- |",
+        "| Search | Behind every point, p95 | max | Passes, p50 | Time, p50 | p95 |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     out += [
-        f"| {row['per_pass']} | {row['leaders']} | {row['behind_largest_p95_s']:.0f} s "
-        f"| {row['seconds_p50'] * 1000:.0f} ms | {row['seconds_p95'] * 1000:.0f} ms |"
-        for row in sizes
+        f"| {row['name']} | {row['behind_p95_s']:.0f} s | {row['behind_max_s']:.0f} s "
+        f"| {row['passes_p50']:.0f} | {row['seconds_p50'] * 1000:.0f} ms "
+        f"| {row['seconds_p95'] * 1000:.0f} ms |"
+        for row in variants
     ]
     return "\n".join(out) + "\n"
 
@@ -410,9 +433,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if arguments.what == "accuracy":
         rows = [accuracy_row(data, pair, ask(arguments.url, token, pair.people)) for pair in pairs]
         report = accuracy_summary(rows)
-        sizes = sizes_table(data, pairs)
-        text = accuracy_markdown(report, sizes)
-        report |= {"sizes": sizes, "rows": rows}
+        answered = [(pair, row) for pair, row in zip(pairs, rows, strict=True) if "best_s" in row]
+        variants = (
+            variants_table(data, [p for p, _ in answered], [row["best_s"] for _, row in answered])
+            if answered
+            else []
+        )
+        text = accuracy_markdown(report, variants)
+        report |= {"variants": variants, "rows": rows}
     else:
         report = speed_summary(
             [(pair, ask(arguments.url, token, pair.people)) for pair in pairs], first.waited_s

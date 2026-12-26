@@ -25,14 +25,14 @@ For each candidate point, take the longer of the two trips. The best candidate h
 ## How a request is answered
 
 1. **Read and check.** Two to five people, each with an id, `lat`, `lng` and a mode, and optionally the `current` point the group sees now. Unknown fields are refused.
-2. **Candidates.** Street points in the middle zone: within `reach` times the farther person's distance to the centre, of everyone. Same mode: 1.6, which for two people is the lens from 20% to 80% of the way. Mixed modes: 2.0, the whole lens, because a fair point between a driver and a walker lies close to the walker.
-3. **Coarse to fine.** Thin the zone to a lattice of at most `per_pass` points and ask OSRM for everyone's time to each: one table request per travel mode in the group. Then look again, on a finer lattice, around the best few. Stop at the finest lattice.
+2. **Look at the middle.** Street points within `reach` times the farther person's distance to the centre, of everyone. Same mode: 1.6, which for two people is the lens from 20% to 80% of the way. Mixed modes: 2.0, the whole lens, because a fair point between a driver and a walker lies close to the walker. Thin them to a lattice of at most `candidates_per_pass` points and ask OSRM for everyone's time to each: one table request per travel mode in the group.
+3. **Look everywhere a better point can be, then closer.** The best longest trip so far, T, bounds the rest: nobody gets further than their mode's top speed takes them in T, so every better point lies within that distance of everyone. The rest of that area is looked at once, thinned the same way. Then each pass looks closer around the best few candidates of the whole search that have not been looked at closely, until all of them have been looked at on the finest lattice.
 4. **Pick** by the rule, over every point evaluated.
 5. **Hold still.** When the request carries `current`, it is one more column in the first table. It is returned again, with fresh times, unless the best point makes the longest trip shorter by at least 60 s and 5% (the live app's margin, `fair-meeting.ts`). Otherwise GPS noise alone would move the marker.
 
 **Where OSRM really put a place.** OSRM moves each coordinate to a road its profile may use, however far that is, and times the trip between those places. When the nearest road is an island cut off from the network, it moves further still, and its own "nearest" service does not say so. So every table is read together with the distance each place was actually moved. A person moved more than 500 m gives `outside-area`. A candidate moved more than 100 m, in anyone's mode, counts as out of reach. Without this a person would be shown a time to somewhere else.
 
-A single best leader per pass can lead into a side valley: `spikes/phase-0` found coarse to fine 28 s behind an exhaustive search at p95. Following the best few leaders is meant to close that. The workflow measures it against an exhaustive search over a wider zone, so an answer lost by the zone itself shows too.
+The bound in step 3 was added after the first run on Israel's data, which looked at the middle only. In 7 of 92 pairs a point outside the middle was 40 to 281 s better: across a motorway, a river or a mountain, the fair point is at the crossing. The accuracy line caught it because its reference looked wider than the search.
 
 ## Candidates
 
@@ -76,7 +76,7 @@ Lines, fixed before the first run, for two people:
 
 | Measurement | Go when |
 | --- | --- |
-| Longest trip, against trying every point in a wider zone | at most 30 s worse at p95, in every mode group |
+| Longest trip, against trying every point that could be better | at most 30 s worse at p95, in every mode group |
 | Time to answer, measured by the caller, container held to 0.5 CPU and 4 GB | p95 at most 1.0 s |
 | Reported time against OSRM's own route to the returned point | within 2 s for every person |
 | How far OSRM moved the returned point, in each person's mode | at most 100 m |
@@ -88,7 +88,8 @@ Each is mine, not the owner's, and each is one constant.
 
 - Tolerance **30 s**. The plan leaves it open and the spike's 120 s looked too wide for points. The app shows whole minutes, so half a minute is a difference nobody sees.
 - Candidate cell **100 m**, moved at most **100 m**; a person moved at most **500 m**. Zone reach **1.6** and **2.0**, at least 300 m wide for people who stand close together.
-- Up to **600** candidates a pass, following the best **4**. The workflow reports other sizes beside it.
+- Up to **600** candidates a pass, following the best **4**. The workflow reports other numbers beside it.
+- Top speeds for the bound: 110, 21 and 5 km/h, above anything the three OSRM profiles use.
 - Two worker processes.
 - Two to five people accepted, because a session holds five.
 - The image is published only when someone runs the workflow by hand on `main` and ticks "publish". A schedule comes with the first deployment; until then nothing would use it.
