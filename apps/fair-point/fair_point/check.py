@@ -44,8 +44,9 @@ MAX_POINT_MOVED_M = 100.0
 
 REFERENCE_POINTS = 100_000
 REFERENCE_CHUNK = 10_000
-TOLERANCES_S = (0.0, 30.0, 60.0, 120.0)
-SEED = 20261226
+TOLERANCES_S = (0.0, 10.0, 30.0, 60.0, 120.0)
+SEED = 20261227
+"""Not 20261226: the search's numbers were chosen on that seed's pairs, so it cannot judge them."""
 
 # CRS: WGS84 west, south, east, north. Boxes from spikes/phase-0, not municipal boundaries.
 REGIONS: Mapping[str, tuple[float, float, float, float]] = {
@@ -288,14 +289,10 @@ def accuracy_summary(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 VARIANTS: Mapping[str, Settings] = {
     "default": Settings(),
-    "300 a pass": Settings(candidates_per_pass=300),
-    "400 a pass": Settings(candidates_per_pass=400),
-    "1200 a pass": Settings(candidates_per_pass=1200),
+    "600 a pass": Settings(candidates_per_pass=600),
     "1 leader": Settings(leaders=1),
-    "8 leaders": Settings(leaders=8),
-    "60% of top speed": Settings(top_speed_share=0.6),
-    "400 a pass, 60% of top speed": Settings(candidates_per_pass=400, top_speed_share=0.6),
-    "only the middle": Settings(top_speed_share=0.0, max_person_moved_m=500.0),
+    "bound at full top speed": Settings(top_speed_share=1.0),
+    "only the middle": Settings(top_speed_share=0.0),
 }
 
 
@@ -380,8 +377,8 @@ def accuracy_markdown(summary: Mapping[str, Any], variants: Sequence[Mapping[str
         "",
         "Median minutes for each person by tolerance, trying every point:",
         "",
-        "| Pairs | 0 s | 30 s | 60 s | 120 s |",
-        "| --- | --- | --- | --- | --- |",
+        "| Pairs | 0 s | 10 s | 30 s | 60 s | 120 s |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     for group, block in summary["groups"].items():
         if "by_tolerance_p50_s" in block:

@@ -27,14 +27,14 @@ class Person:
 class Settings:
     """The search's numbers. All are defaults of the design, not the owner's decisions."""
 
-    tolerance_s: float = 30.0
-    candidates_per_pass: int = 600
+    tolerance_s: float = 10.0
+    candidates_per_pass: int = 400
     leaders: int = 4
     max_passes: int = 8
     reach_same_mode: float = 1.6
     reach_mixed_modes: float = 2.0
     min_radius_m: float = 300.0
-    top_speed_share: float = 1.0
+    top_speed_share: float = 0.6
     max_person_moved_m: float = 500.0
     max_point_moved_m: float = 100.0
     keep_within_s: float = 60.0
@@ -85,8 +85,10 @@ def middle_radii_m(people: Sequence[Person], settings: Settings) -> Seconds:
 def reachable_radii_m(people: Sequence[Person], longest_s: float, settings: Settings) -> Seconds:
     """How far from each person a place with a longest trip of at most ``longest_s`` can lie.
 
-    Nobody gets further than their mode's top speed takes them, so every better point is
-    inside. The margin covers how far OSRM may move a person before the trip starts.
+    At a share of 1 this is a proof: nobody gets further than their mode's top speed takes
+    them. In a straight line nobody comes near it either, so the default share is lower, and
+    the check on real data looks for what it misses. The margin covers how far OSRM may move
+    a person before the trip starts.
     """
     speeds = np.array([TOP_SPEED_M_S[person.mode] for person in people])
     radii: Seconds = speeds * settings.top_speed_share * longest_s + settings.max_person_moved_m

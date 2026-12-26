@@ -86,17 +86,25 @@ Lines, fixed before the first run, for two people:
 
 Each is mine, not the owner's, and each is one constant.
 
-- Tolerance **30 s**. The plan leaves it open and the spike's 120 s looked too wide for points. The app shows whole minutes, so half a minute is a difference nobody sees.
+- Tolerance **10 s**. It was 30 s in the first draft. Measured over 20 pairs of drivers, 30 s widened the gap between the two people's trips from 8 s to 49 s at the median and saved 6 s of average trip. With two people a tolerance buys almost nothing and costs fairness, so only a small one is left.
 - Candidate cell **100 m**, moved at most **100 m**; a person moved at most **500 m**. Zone reach **1.6** and **2.0**, at least 300 m wide for people who stand close together.
-- Up to **600** candidates a pass, following the best **4**. The workflow reports other numbers beside it.
-- Top speeds for the bound: 110, 21 and 5 km/h, above anything the three OSRM profiles use.
+- Up to **400** candidates a pass, following the best **4**. The workflow reports other numbers beside it.
+- Top speeds for the bound: 110, 21 and 5 km/h, above anything the three OSRM profiles use, and the search uses **60%** of them. The full speeds are a proof, and the reference in the workflow uses them. Nobody averages them in a straight line, and at 60% the search took two thirds of the time and lost nothing on the measured pairs.
 - Two worker processes.
 - Two to five people accepted, because a session holds five.
 - The image is published only when someone runs the workflow by hand on `main` and ticks "publish". A schedule comes with the first deployment; until then nothing would use it.
 
 ## Where to run it
 
-HOSTING
+What it needs, measured in the workflow with the container held to each size: 1.3 GB of memory at the peak (about 0.1 GB of its own and 1.2 GB of data files that the system can drop and read again), 2 GB of disk, and SPEEDLINE. Prices were read on the hosts' pages on 2026-12-26 and exclude VAT.
+
+| Host | Size | Cost a month | For | Against |
+| --- | --- | --- | --- | --- |
+| **Cloudflare Containers** | `standard-1`: half a CPU, 4 GiB, 8 GB disk | about $27 if it never sleeps; a few dollars if it sleeps when nobody is searching. On top of the $5 plan the session service needs anyway | The same account and the same deploy as the session service. The service gets no public address, so no domain, certificate or server to patch | The first search after a sleep waits for a start, "often 1 to 3 s" by Cloudflare's own page. Images must be pushed to Cloudflare's registry, and it needs a small Worker in front |
+| Hetzner CX23 | 2 shared CPUs, 4 GB, 40 GB disk | €5.99 | Cheapest that is always awake, and fastest of the three | A second account, a server to patch, and a host name with a certificate before a Worker can call it. The page showed all three small plans as unavailable to order that day |
+| Fly.io | 2 shared CPUs, 2 GB | $13.39 in its cheapest region (US); the European price did not load | Runs the image as it is, sleeps and wakes | A second account, and 2 GB leaves little room |
+
+**Pick: Cloudflare Containers.** The owner opens that account for the session service in any case, and one account, one deploy and no public address are worth more now than the €20 a month between it and Hetzner at full load. The image has nothing from Cloudflare in it, so moving to Hetzner later is the one `docker run` line in the README. None of the three was tried: that needs an account.
 
 ## What this does not show
 
@@ -112,8 +120,8 @@ Shortened here; the experiments ran on a synthetic street grid.
    - Resolution: changed. The moved distance is read from every table answer, for people and candidates. The test town has a cut-off block, and the workflow has a line for it.
 2. **The caller was told to hold the point still with nothing to hold it with.** With 10 m of position noise the point moved in 12% of repeats for two drivers standing still, by up to 274 m at p95, while the old point was still as good.
    - Resolution: changed. `current` in the request, `kept` in the answer. Times to a place people pick themselves are a later slice.
-3. **With a driver and a walker, 30 s of tolerance makes the walker walk far to save the driver little.** Each km walked takes 12 minutes and saves the driver about 2.
-   - Resolution: kept, and measured. The shortest longest trip is the owner's rule (decision 9), and two people on foot or two drivers are the simple case. The workflow prints both people's minutes at 0, 30, 60 and 120 s for every kind of pair, for the owner to judge.
+3. **With a driver and a walker, a small tolerance makes the walker walk far to save the driver little.** Each km walked takes 12 minutes and saves the driver about 2.
+   - Resolution: kept, and measured. The shortest longest trip is the owner's rule (decision 9), and two people who travel the same way are the simple case. The workflow prints both people's minutes at five tolerances for every kind of pair. For a driver and a walker, the median pair meets after 7.4 and 7.0 minutes at 0 s; at 120 s the driver comes to the walker's door in 8.7.
 4. **"One point per 100 m cell" was not what the spike's rule produces.** It used mapped nodes only; an 800 m straight street had two candidates, and two walkers at its ends had none between them. The reference uses the same list, so no line would show it.
    - Resolution: changed. Points every 50 m along each street, with a test of that street. An empty zone is `no-fair-point`.
 5. **The test pairs themselves can put a point inside the West Bank, and nothing binding says so.** The straight middle of Jerusalem and Haifa, and of Jerusalem and Be'er Sheva, lies there.
