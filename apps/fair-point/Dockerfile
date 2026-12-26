@@ -11,7 +11,8 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir --disable-pip-version-check -r requirements.txt \
   && useradd --system --no-create-home fairpoint
 
-COPY data /data
+# OSRM writes some of its files readable by their owner only.
+COPY --chown=fairpoint data /data
 COPY gunicorn.conf.py ./
 COPY fair_point ./fair_point
 

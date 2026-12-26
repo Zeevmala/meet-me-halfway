@@ -146,13 +146,20 @@ jobs:
       # Preparing the data takes about twelve minutes and depends on these files only.
       - name: Fetch the kept routing data
         id: data
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: apps/fair-point/data
           key: routing-data-${{ env.EXTRACT_MD5 }}-${{ hashFiles('apps/fair-point/requirements*.txt', 'apps/fair-point/fair_point/build_data.py', 'apps/fair-point/fair_point/street_points.py', 'apps/fair-point/fair_point/candidates.py', 'apps/fair-point/fair_point/data.py', 'apps/fair-point/fair_point/engine.py', 'apps/fair-point/fair_point/geo.py') }}
       - name: Build the routing data
         if: steps.data.outputs.cache-hit != 'true'
         run: python -m fair_point.build_data --pbf "$RUNNER_TEMP/osm/israel.osm.pbf" --out data
+      # Saved here and not at the end, so that a failed check does not cost the next run a build.
+      - name: Keep the routing data
+        if: steps.data.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: apps/fair-point/data
+          key: ${{ steps.data.outputs.cache-primary-key }}
       - name: Show the data
         run: |
           cat data/manifest.json
