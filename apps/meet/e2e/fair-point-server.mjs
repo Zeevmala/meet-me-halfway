@@ -1,7 +1,7 @@
 /**
  * Stands in for the fair point service in the end-to-end test. It answers one
- * fixed point by the service's contract, version 1, and refuses anything the
- * contract does not allow. The minutes are made up.
+ * fixed point, or keeps the one it is sent, by the service's contract, version
+ * 1, and refuses anything the contract does not allow. The minutes are made up.
  */
 import { createServer } from "node:http";
 
@@ -17,7 +17,10 @@ function refusal(request, body) {
   const known = people.every(
     (person) => Object.keys(person).sort().join() === allowed,
   );
-  return known ? null : 400;
+  const fields = Object.keys(body).every((field) =>
+    ["people", "current"].includes(field),
+  );
+  return known && fields ? null : 400;
 }
 
 createServer(async (request, response) => {
@@ -36,7 +39,8 @@ createServer(async (request, response) => {
   if (status !== null) return answer(status, { error: "bad-request" });
   answer(200, {
     v: 1,
-    point: { lat: 32.4412, lng: 34.9101 },
+    point: body.current ?? { lat: 32.4412, lng: 34.9101 },
+    kept: body.current !== undefined,
     people: body.people.map(({ id, mode }, index) => ({
       id,
       seconds: SECONDS[mode] + index * 60,

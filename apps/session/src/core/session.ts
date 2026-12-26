@@ -12,7 +12,7 @@
  * connection bound to that member, or by the session's expiry.
  */
 import { sphericalMiddle } from "./geo";
-import { originsOf, samePeople } from "./meeting";
+import { heldPoint, originsOf, samePeople } from "./meeting";
 import { nameKey, parseClientMessage } from "./protocol";
 import {
   CLOSE,
@@ -378,15 +378,7 @@ function answer(
     );
   }
   // A travel-time point for the same people outlives a failed question.
-  const { meeting } = state;
-  if (
-    meeting?.kind === "point" &&
-    meeting.basis === "free-flow" &&
-    samePeople(
-      input.origins,
-      meeting.times.map(({ memberId, mode }) => ({ id: memberId, mode })),
-    )
-  ) {
+  if (heldPoint(state.meeting, input.origins) !== null) {
     return changed({ ...state, asked }, live.bindings, now);
   }
   const middle = sphericalMiddle(input.origins);

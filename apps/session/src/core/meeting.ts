@@ -5,6 +5,8 @@
 import { distanceM } from "./geo";
 import {
   LIMITS,
+  type Meeting,
+  type MeetingPoint,
   type Origin,
   type SessionState,
   type TravelMode,
@@ -35,6 +37,23 @@ export function samePeople(
       b.some((other) => other.id === one.id && other.mode === one.mode),
     )
   );
+}
+
+/**
+ * The travel-time point already on the screen, if it was found for exactly
+ * these people travelling this way. The stand-in is never one, and neither is
+ * a point from before a mode change, a join or a leave.
+ */
+export function heldPoint(
+  meeting: Meeting | null,
+  origins: readonly Origin[],
+): MeetingPoint | null {
+  if (meeting?.kind !== "point" || meeting.basis !== "free-flow") return null;
+  const timed = meeting.times.map(({ memberId, mode }) => ({
+    id: memberId,
+    mode,
+  }));
+  return samePeople(origins, timed) ? meeting : null;
 }
 
 /** How far someone has to move, in metres, before the point is looked for again. */

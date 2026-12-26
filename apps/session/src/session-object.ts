@@ -19,7 +19,7 @@ import {
   type Output,
   type Runtime,
 } from "./core/session";
-import { searchWanted } from "./core/meeting";
+import { heldPoint, searchWanted } from "./core/meeting";
 import type { SessionState } from "./core/types";
 
 import { fairPointConfig, findMeeting } from "./fair-point";
@@ -126,6 +126,7 @@ export class SessionObject extends DurableObject {
         if (!origins) return;
         const meeting = await findMeeting(
           origins,
+          heldPoint(state.meeting, origins),
           Date.now(),
           fairPointConfig(this.env),
           (input, init) => fetch(input, init),

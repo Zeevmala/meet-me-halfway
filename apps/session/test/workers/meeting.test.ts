@@ -19,15 +19,17 @@ const HAIFA = { lat: 32.794, lng: 34.9896, accuracyM: 20 };
 const POINT = { lat: 32.4412, lng: 34.9101 };
 
 interface Asked {
+  current?: { lat: number; lng: number };
   people: { id: string; lat: number; lng: number; mode: string }[];
 }
 
 let asked: Asked[] = [];
 let respond: (body: Asked) => Response | Promise<Response>;
 
-function found({ people }: Asked, point = POINT): Response {
+function found({ people, current }: Asked, point = current ?? POINT): Response {
   return Response.json({
     v: 1,
+    kept: point === current,
     point,
     people: people.map(({ id }, index) => ({ id, seconds: 2400 + index })),
     basis: "free-flow",
@@ -123,6 +125,22 @@ describe("the fair point", () => {
     await vi.waitFor(() => expect(asked).toHaveLength(2));
     const after = await dana.client.until((s) => s.seq >= before.seq + 2);
     expect(after.meeting).toEqual(before.meeting);
+  });
+
+  it("is held still for someone who moves, and looked for afresh after a mode change", async () => {
+    const { dana } = await twoPlaced();
+    const first = await dana.client.until(hasMeeting);
+    expect(asked[0]).not.toHaveProperty("current");
+
+    dana.client.send({ t: "position", ...TEL_AVIV, lat: TEL_AVIV.lat + 0.01 });
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[1]?.current).toEqual(POINT);
+    const second = await dana.client.until((s) => s.seq >= first.seq + 2);
+    expect(second.meeting).toMatchObject(POINT);
+
+    dana.client.send({ t: "mode", mode: "walking" });
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
+    expect(asked[2]).not.toHaveProperty("current");
   });
 
   it("is a reason when someone is outside the covered area", async () => {

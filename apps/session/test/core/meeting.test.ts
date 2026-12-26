@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { distanceM } from "../../src/core/geo";
-import { searchWanted } from "../../src/core/meeting";
+import { heldPoint, searchWanted } from "../../src/core/meeting";
 import { snapshotOf } from "../../src/core/session";
 import {
   LIMITS,
@@ -229,6 +229,51 @@ describe("an answer", () => {
     expect(
       sim.apply({ kind: "answer", origins, meeting: found() }).send,
     ).toEqual([]);
+  });
+});
+
+describe("the point to hold still", () => {
+  const held = (sim: Sim) => heldPoint(stateOf(sim).meeting, wanted(sim) ?? []);
+
+  it("is the one on the screen when someone only moved", () => {
+    const sim = answered();
+    sim.send("a", { t: "position", ...TEL_AVIV, lat: TEL_AVIV.lat + 0.01 });
+    expect(held(sim)).toEqual(found());
+  });
+
+  it("is none the first time, or when the stand-in is on the screen", () => {
+    expect(held(placed())).toBeNull();
+    const failed = answered(null);
+    failed.now += LIMITS.searchRetryMs;
+    expect(wanted(failed)).not.toBeNull();
+    expect(held(failed)).toBeNull();
+  });
+
+  it("is none after a mode change, a join or a leave", () => {
+    const mode = answered();
+    mode.send("b", { t: "mode", mode: "walking" });
+    expect(held(mode)).toBeNull();
+
+    const joined = answered();
+    joined.open("c");
+    joined.send("c", { t: "join", token: token(3), name: "Omer" });
+    joined.send("c", { t: "position", ...TEL_AVIV });
+    expect(held(joined)).toBeNull();
+
+    // Three were placed and answered for, then one left.
+    const origins = wanted(joined) ?? [];
+    const three = {
+      ...(found() as MeetingPoint),
+      times: origins.map(({ id, mode: by }) => ({
+        memberId: id,
+        mode: by,
+        seconds: 600,
+      })),
+    };
+    joined.apply({ kind: "answer", origins, meeting: three });
+    joined.send("c", { t: "leave" });
+    expect(wanted(joined)).toHaveLength(2);
+    expect(held(joined)).toBeNull();
   });
 });
 

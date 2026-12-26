@@ -22,7 +22,9 @@ Not in this slice: the fair point service itself (a separate pull request, built
 
 The session object is the only caller of the fair point service, because the call carries a secret.
 
-`POST {FAIR_POINT_URL}/v1/fair-point` with `{ people: [{ id, lat, lng, mode }] }` answers `{ v: 1, point, people: [{ id, seconds }], basis: "free-flow", dataDate }`. No name or session code is sent.
+`POST {FAIR_POINT_URL}/v1/fair-point` with `{ people: [{ id, lat, lng, mode }], current? }` answers `{ v: 1, point, people: [{ id, seconds }], kept, basis: "free-flow", dataDate }`. No name or session code is sent.
+
+**Holding still.** The service remembers nothing, so the object sends the point on the screen as `current`. The service gives it back with fresh times (`kept`) unless another point makes the longest trip at least 60 s and 5% shorter, the plan's own rule for switching. A phone's drifting location then changes the minutes and not the marker. `current` is left out the first time, over the stand-in, and after a mode change, a join or a leave, when the old point was the answer to another question.
 
 **When it asks.** `searchWanted(state, now)` in `src/core/meeting.ts` is a pure function of the stored record and the time. It wants a search when no destination is locked, at least two members have a position, and one of these holds:
 

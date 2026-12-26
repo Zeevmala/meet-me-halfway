@@ -5,8 +5,14 @@
  * ids, places and travel modes, and never a name or a session code. Anything
  * it says that this file does not understand counts as no answer.
  *
+ * It remembers nothing between questions, so the point on the screen is sent
+ * along as `current`. It gives that point back, with fresh times, unless
+ * another one is clearly better: a phone's drifting location then doesn't
+ * make the marker jump.
+ *
  * CRS: WGS84 (EPSG:4326) decimal degrees both ways.
  */
+import type { LatLng } from "./core/geo";
 import type { Meeting, Origin, TravelTime } from "./core/types";
 
 export interface FairPointConfig {
@@ -39,6 +45,7 @@ function isWithin(value: unknown, limit: number): value is number {
 function readPoint(
   body: unknown,
   origins: readonly Origin[],
+  current: LatLng | null,
   now: number,
 ): Meeting | null {
   if (!isRecord(body) || body.v !== 1 || body.basis !== "free-flow") {
@@ -63,7 +70,17 @@ function readPoint(
     }
     times.push({ memberId: id, mode, seconds });
   }
-  return { kind: "point", lat, lng, basis: "free-flow", times, at: now };
+  // A kept point stays the very numbers the phones hold, whatever rounding it
+  // went through: a proposal is matched to the point by them.
+  const place = body.kept === true && current !== null ? current : { lat, lng };
+  return {
+    kind: "point",
+    lat: place.lat,
+    lng: place.lng,
+    basis: "free-flow",
+    times,
+    at: now,
+  };
 }
 
 function readRefusal(
@@ -87,9 +104,14 @@ function readRefusal(
   return null;
 }
 
-/** A fair point, or the reason there is none, or null when the service could not say. Never throws. */
+/**
+ * A fair point, or the reason there is none, or null when the service could
+ * not say. `current` is the point to hold still if it is still fair, or null
+ * to look afresh. Never throws.
+ */
 export async function findMeeting(
   origins: readonly Origin[],
+  current: LatLng | null,
   now: number,
   config: FairPointConfig | null,
   fetchFn: Fetch,
@@ -109,13 +131,16 @@ export async function findMeeting(
           lng,
           mode,
         })),
+        ...(current === null
+          ? {}
+          : { current: { lat: current.lat, lng: current.lng } }),
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (response.status !== 200 && response.status !== 422) return null;
     const body: unknown = await response.json();
     return response.status === 200
-      ? readPoint(body, origins, now)
+      ? readPoint(body, origins, current, now)
       : readRefusal(body, origins, now);
   } catch {
     // Unreachable, too slow, or not JSON: all of them are "could not say".

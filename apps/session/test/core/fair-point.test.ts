@@ -34,7 +34,7 @@ function service(status: number, body: unknown) {
 describe("asking for a fair point", () => {
   it("sends the contract's request: ids, places and modes, and nothing else", async () => {
     const { requests, fetchFn } = service(200, ANSWER);
-    await findMeeting(ORIGINS, NOW, CONFIG, fetchFn);
+    await findMeeting(ORIGINS, null, NOW, CONFIG, fetchFn);
     const [request] = requests;
     expect(request?.url).toBe("https://fair-point.test/v1/fair-point");
     expect(request?.method).toBe("POST");
@@ -45,7 +45,7 @@ describe("asking for a fair point", () => {
 
   it("returns the point with each person's time, in the mode asked about", async () => {
     const { fetchFn } = service(200, ANSWER);
-    expect(await findMeeting(ORIGINS, NOW, CONFIG, fetchFn)).toEqual({
+    expect(await findMeeting(ORIGINS, null, NOW, CONFIG, fetchFn)).toEqual({
       kind: "point",
       lat: 32.44,
       lng: 34.91,
@@ -58,16 +58,39 @@ describe("asking for a fair point", () => {
     });
   });
 
+  it("sends the point on the screen, and takes a kept one as that very point", async () => {
+    const current = { lat: 32.4400004, lng: 34.9100004 };
+    const { requests, fetchFn } = service(200, { ...ANSWER, kept: true });
+    const meeting = await findMeeting(ORIGINS, current, NOW, CONFIG, fetchFn);
+    expect(await requests[0]?.json()).toEqual({ people: ORIGINS, current });
+    expect(meeting).toMatchObject({
+      ...current,
+      times: [{ seconds: 2410 }, { seconds: 2385 }],
+    });
+  });
+
+  it("takes the new point when the one on the screen was not kept", async () => {
+    const current = { lat: 32.5, lng: 34.95 };
+    const { fetchFn } = service(200, { ...ANSWER, kept: false });
+    expect(
+      await findMeeting(ORIGINS, current, NOW, CONFIG, fetchFn),
+    ).toMatchObject(ANSWER.point);
+  });
+
   it("says why there is no point, when the service knows", async () => {
     const outside = service(422, { error: "outside-area", id: "m2" });
-    expect(await findMeeting(ORIGINS, NOW, CONFIG, outside.fetchFn)).toEqual({
+    expect(
+      await findMeeting(ORIGINS, null, NOW, CONFIG, outside.fetchFn),
+    ).toEqual({
       kind: "none",
       reason: "outside-area",
       memberId: "m2",
       at: NOW,
     });
     const nowhere = service(422, { error: "no-fair-point" });
-    expect(await findMeeting(ORIGINS, NOW, CONFIG, nowhere.fetchFn)).toEqual({
+    expect(
+      await findMeeting(ORIGINS, null, NOW, CONFIG, nowhere.fetchFn),
+    ).toEqual({
       kind: "none",
       reason: "no-fair-point",
       memberId: null,
@@ -90,14 +113,14 @@ describe("asking for a fair point", () => {
     ["an answer with another shape", 200, []],
   ])("is null for %s", async (_name, status, body) => {
     const { fetchFn } = service(status, body);
-    expect(await findMeeting(ORIGINS, NOW, CONFIG, fetchFn)).toBeNull();
+    expect(await findMeeting(ORIGINS, null, NOW, CONFIG, fetchFn)).toBeNull();
   });
 
   it("is null when the network fails, and when no service is configured", async () => {
     const down = () => Promise.reject(new TypeError("network"));
-    expect(await findMeeting(ORIGINS, NOW, CONFIG, down)).toBeNull();
+    expect(await findMeeting(ORIGINS, null, NOW, CONFIG, down)).toBeNull();
     const { requests, fetchFn } = service(200, ANSWER);
-    expect(await findMeeting(ORIGINS, NOW, null, fetchFn)).toBeNull();
+    expect(await findMeeting(ORIGINS, null, NOW, null, fetchFn)).toBeNull();
     expect(requests).toHaveLength(0);
   });
 });
