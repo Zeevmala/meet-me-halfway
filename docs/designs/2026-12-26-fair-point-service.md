@@ -1,0 +1,119 @@
+# Rebuild, slice 2 (server side): the fair point service
+
+Status: **proposed, 2026-12-26.** It implements the fair-point search of the rebuild plan the owner approved on 2026-12-22, on OSRM (his decision 10). The owner approves this document by merging the pull request that adds it. Everything under "Defaults" was chosen to get the slice built and is not his decision. The client half of this slice (link, map, session wiring) is a separate design and pull request. The design-skeptic's five challenges and their resolutions are at the end; the text above them already includes what they changed.
+
+## The answer
+
+A small stateless HTTP service. It takes two people's locations and travel modes and returns one point on a local street that is fair by travel time, with each person's time to it. Behind it is one container image that holds everything it needs: the code, three OSRM datasets (car, bicycle, foot) and the list of street points, all built from one OpenStreetMap extract by one workflow.
+
+The answer is a place on the map, not a venue. People agree on where exactly to meet near it.
+
+## Scope
+
+In this slice:
+
+1. `apps/fair-point`: the search, the HTTP service, the data build and the Dockerfile.
+2. A workflow that tests the code, builds the Israel data, builds the image, and holds the image to accuracy and speed lines for two people on real data.
+3. A comparison of places to run it. Nothing is deployed and no account is opened.
+
+Not in this slice: traffic, transit, Valhalla (all open in the plan); venues; times to a place people picked themselves; the client's labelled fallback when the service is down; deployment.
+
+## The rule
+
+For each candidate point, take the longer of the two trips. The best candidate has the shortest longest trip. Every candidate within a tolerance of it counts as tied, and the tied one with the lowest average trip wins (the plan's decision 9). The code is written for any group of two or more, and is tested and measured for two.
+
+## How a request is answered
+
+1. **Read and check.** Two to five people, each with an id, `lat`, `lng` and a mode, and optionally the `current` point the group sees now. Unknown fields are refused.
+2. **Candidates.** Street points in the middle zone: within `reach` times the farther person's distance to the centre, of everyone. Same mode: 1.6, which for two people is the lens from 20% to 80% of the way. Mixed modes: 2.0, the whole lens, because a fair point between a driver and a walker lies close to the walker.
+3. **Coarse to fine.** Thin the zone to a lattice of at most `per_pass` points and ask OSRM for everyone's time to each: one table request per travel mode in the group. Then look again, on a finer lattice, around the best few. Stop at the finest lattice.
+4. **Pick** by the rule, over every point evaluated.
+5. **Hold still.** When the request carries `current`, it is one more column in the first table. It is returned again, with fresh times, unless the best point makes the longest trip shorter by at least 60 s and 5% (the live app's margin, `fair-meeting.ts`). Otherwise GPS noise alone would move the marker.
+
+**Where OSRM really put a place.** OSRM moves each coordinate to a road its profile may use, however far that is, and times the trip between those places. When the nearest road is an island cut off from the network, it moves further still, and its own "nearest" service does not say so. So every table is read together with the distance each place was actually moved. A person moved more than 500 m gives `outside-area`. A candidate moved more than 100 m, in anyone's mode, counts as out of reach. Without this a person would be shown a time to somewhere else.
+
+A single best leader per pass can lead into a side valley: `spikes/phase-0` found coarse to fine 28 s behind an exhaustive search at p95. Following the best few leaders is meant to close that. The workflow measures it against an exhaustive search over a wider zone, so an answer lost by the zone itself shows too.
+
+## Candidates
+
+Points on streets where a person can stop: secondary and smaller, no tunnels, bridges or private roads (the rule of `spikes/phase-0/street_points.py`). Each street gets its mapped nodes and a point at least every 50 m between them, because a long straight street has nodes only at its ends. Then one point is kept per 100 m cell.
+
+The spike kept one per 250 m. That is coarse for the simple case: for two people walking who are 800 m apart it leaves about ten candidates, and 125 m is a minute and a half on foot.
+
+## HTTP
+
+`POST /v1/fair-point` and `GET /healthz`. The full format is in `apps/fair-point/README.md`; version 1, JSON, `lat`/`lng` and mode words as in `apps/session`.
+
+- The caller is a server and sends a bearer token. The service refuses to start without one.
+- Locations travel in the body, never in a URL, and are never logged or stored. The session's privacy promises then need no new line for this service.
+- An error is a code and, for `outside-area`, the id of the person. No street in the zone, or none that everyone can reach, is `no-fair-point`.
+
+## Data build
+
+One command turns a PBF extract into a data folder: three OSRM datasets, `street_points.npy` and `manifest.json` (date of the map data, engine version, counts, the extract's checksum). The service refuses a folder whose engine version is not its own, because OSRM's files are only valid for the version that wrote them.
+
+The extract is Geofabrik's *Israel and Palestine*. About one download in four was refused in the spike's CI runs. The refusal belongs to the runner: trying again from the same one does not help. So three runners try, the file is checked against Geofabrik's published MD5 and kept in the Actions cache for the week, and the newest kept file is used when all three fail. The manifest carries the date of the data that was used, so a fallback is visible.
+
+The data is a database derived from OpenStreetMap, under ODbL. The image and the README carry the attribution, and the app has to show "© OpenStreetMap contributors" on the map.
+
+## Process model
+
+OSRM's Python binding holds Python's interpreter lock while it computes a table (measured 2026-12-26: four threads took four times as long as one). Threads therefore add nothing, and an async server would be blocked by every request. The service is a plain WSGI application under gunicorn with synchronous workers: one process answers one request, the operating system queues the rest. Each worker maps the datasets from disk instead of loading them, so workers share one copy in memory.
+
+## Dependencies
+
+Runtime: `osrm-bindings` (the OSRM project's own Python package, already used by the spike), `numpy`, `gunicorn`. Data build: `osmium`. Development: `pytest`, `hypothesis`, `ruff`, `mypy`. All pinned.
+
+Why Python, when the plan put the search in TypeScript inside the session object: the search makes several table requests of hundreds of points each. Next to the engine they are function calls. From the session object they would be several round trips of tens of kilobytes, and the object would have to hold the street points too. It is also the stack default for a new service. The session object keeps what is stateful: when to ask again and what everyone sees.
+
+## Checks
+
+- **Property tests** (Hypothesis, fixed seed): thinning keeps at most the limit and only input points; the zone holds only points within its radius of everyone; the pick is never worse than the best by more than the tolerance; swapping the two people swaps the times and nothing else.
+- **A brute-force oracle** on a small synthetic network with real OSRM datasets: the search equals trying every point.
+- **On the real data, in the workflow**, through HTTP against the container, for seeded pairs of people in and between Gush Dan, Jerusalem, Haifa and Be'er Sheva, in every mode and in mixed modes.
+
+Lines, fixed before the first run, for two people:
+
+| Measurement | Go when |
+| --- | --- |
+| Longest trip, against trying every point in a wider zone | at most 30 s worse at p95, in every mode group |
+| Time to answer, measured by the caller, container held to 0.5 CPU and 4 GB | p95 at most 1.0 s |
+| Reported time against OSRM's own route to the returned point | within 2 s for every person |
+| How far OSRM moved the returned point, in each person's mode | at most 100 m |
+| Errors | none |
+
+## Defaults
+
+Each is mine, not the owner's, and each is one constant.
+
+- Tolerance **30 s**. The plan leaves it open and the spike's 120 s looked too wide for points. The app shows whole minutes, so half a minute is a difference nobody sees.
+- Candidate cell **100 m**, moved at most **100 m**; a person moved at most **500 m**. Zone reach **1.6** and **2.0**, at least 300 m wide for people who stand close together.
+- Up to **600** candidates a pass, following the best **4**. The workflow reports other sizes beside it.
+- Two worker processes.
+- Two to five people accepted, because a session holds five.
+- The image is published only when someone runs the workflow by hand on `main` and ticks "publish". A schedule comes with the first deployment; until then nothing would use it.
+
+## Where to run it
+
+HOSTING
+
+## What this does not show
+
+- Whether OSRM's times are right. They are free-flow and have never been held against real trips. The owner's 30 timed trips are that check.
+- The map data covers the West Bank and Gaza as well as Israel, and nothing here keeps a suggested point or a route out of any area. Which areas to leave out is the owner's decision, and `docs/brain/DECISIONS.md` records that the service is not public before it is made.
+- Speed on the host that will run it.
+
+## Challenges (design-skeptic, 2026-12-26)
+
+Shortened here; the experiments ran on a synthetic street grid.
+
+1. **The snap checks did not see where OSRM really puts a point.** The draft trusted OSRM's nearest road. On an isolated block 970 m from the network, `Nearest` said 0 m while `Table` and `Route` both timed the trip from 970 m away, so the "same as the route" line passed too.
+   - Resolution: changed. The moved distance is read from every table answer, for people and candidates. The test town has a cut-off block, and the workflow has a line for it.
+2. **The caller was told to hold the point still with nothing to hold it with.** With 10 m of position noise the point moved in 12% of repeats for two drivers standing still, by up to 274 m at p95, while the old point was still as good.
+   - Resolution: changed. `current` in the request, `kept` in the answer. Times to a place people pick themselves are a later slice.
+3. **With a driver and a walker, 30 s of tolerance makes the walker walk far to save the driver little.** Each km walked takes 12 minutes and saves the driver about 2.
+   - Resolution: kept, and measured. The shortest longest trip is the owner's rule (decision 9), and two people on foot or two drivers are the simple case. The workflow prints both people's minutes at 0, 30, 60 and 120 s for every kind of pair, for the owner to judge.
+4. **"One point per 100 m cell" was not what the spike's rule produces.** It used mapped nodes only; an 800 m straight street had two candidates, and two walkers at its ends had none between them. The reference uses the same list, so no line would show it.
+   - Resolution: changed. Points every 50 m along each street, with a test of that street. An empty zone is `no-fair-point`.
+5. **The test pairs themselves can put a point inside the West Bank, and nothing binding says so.** The straight middle of Jerusalem and Haifa, and of Jerusalem and Be'er Sheva, lies there.
+   - Resolution: changed. A dated line in `docs/brain/DECISIONS.md`: not public until the owner decides which areas are left out. Not built, because leaving out points is a filter on a list and keeping routes out changes the OSRM build, and which one is wanted is his to say.

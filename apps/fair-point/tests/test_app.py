@@ -119,6 +119,12 @@ def test_anything_else_is_a_bad_request(client: Client, value: object) -> None:
     assert client.ask(value) == (400, {"error": "bad-request"})
 
 
+def test_a_valid_body_over_the_limit_is_a_bad_request(client: Client) -> None:
+    body = json.dumps({"people": [A, B]}).encode()
+    assert client.call(body.ljust(MAX_BODY_BYTES))[0] == 200
+    assert client.call(body.ljust(MAX_BODY_BYTES + 1)) == (400, {"error": "bad-request"})
+
+
 @pytest.mark.parametrize("body", [b"", b"{", b"\xff\xfe", b"[" * 4000, b" " * (MAX_BODY_BYTES + 1)])
 def test_a_body_that_is_not_json_is_a_bad_request(client: Client, body: bytes) -> None:
     assert client.call(body) == (400, {"error": "bad-request"})

@@ -57,8 +57,55 @@ jobs:
       - run: mypy
       - run: python -m pytest -q
 
-  israel:
+  # Geofabrik cannot be reached from about one runner in four, and trying again from the same
+  # runner does not help. Three runners try; the first to finish keeps the week's extract for
+  # every later run. When all three fail, the next job uses the newest kept extract.
+  extract:
     needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        runner: [1, 2, 3]
+    outputs:
+      week: ${{ steps.week.outputs.week }}
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+    steps:
+      - id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - name: Is this week's extract kept already?
+        id: kept
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/osm
+          key: osm-israel-${{ steps.week.outputs.week }}
+          lookup-only: true
+      - name: Download it
+        id: download
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/osm"
+          file="$RUNNER_TEMP/osm/israel.osm.pbf"
+          if sum=$(curl -fsSL --retry 1 --connect-timeout 20 "$OSM_PBF_URL.md5" | cut -d' ' -f1) \
+            && curl -fsSL --retry 1 --connect-timeout 20 -o "$file" "$OSM_PBF_URL" \
+            && echo "$sum  $file" | md5sum --check
+          then
+            echo "done=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::This runner could not download the map extract."
+          fi
+      - name: Keep it
+        if: steps.download.outputs.done == 'yes'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/osm
+          key: osm-israel-${{ steps.week.outputs.week }}
+
+  israel:
+    needs: extract
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -75,43 +122,24 @@ jobs:
           cache-dependency-path: apps/fair-point/requirements*.txt
       - run: python -m pip install -r requirements-build.txt
 
-      # Geofabrik refuses about one runner in four. One download a week is shared by every run,
-      # and when a new week's download is refused the newest kept extract is used instead.
-      - name: Name this week
-        run: echo "WEEK=$(date -u +%G-%V)" >> "$GITHUB_ENV"
       - name: Fetch the kept map extract
-        id: extract
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        id: extract
         with:
           path: ${{ runner.temp }}/osm
-          key: osm-israel-${{ env.WEEK }}
+          key: osm-israel-${{ needs.extract.outputs.week }}
           restore-keys: osm-israel-
-      - name: Download this week's map extract
-        if: steps.extract.outputs.cache-hit != 'true'
+      - name: Check the map extract
+        env:
+          THIS_WEEK: ${{ steps.extract.outputs.cache-hit }}
         run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/osm" "$RUNNER_TEMP/new"
-          fetch() {
-            curl -fsSL --retry 5 --retry-all-errors --retry-delay 15 --connect-timeout 30 -o "$2" "$1"
-          }
-          if fetch "$OSM_PBF_URL.md5" "$RUNNER_TEMP/new/md5" \
-            && fetch "$OSM_PBF_URL" "$RUNNER_TEMP/new/israel.osm.pbf" \
-            && echo "$(cut -d' ' -f1 "$RUNNER_TEMP/new/md5")  $RUNNER_TEMP/new/israel.osm.pbf" | md5sum --check
-          then
-            mv "$RUNNER_TEMP/new/israel.osm.pbf" "$RUNNER_TEMP/osm/israel.osm.pbf"
-            echo "FRESH_EXTRACT=yes" >> "$GITHUB_ENV"
-          elif [ -f "$RUNNER_TEMP/osm/israel.osm.pbf" ]; then
-            echo "::warning::This week's map extract could not be downloaded. Using the newest kept one."
-          else
-            echo "::error::The map extract could not be downloaded and none is kept."
+          if [ ! -f "$RUNNER_TEMP/osm/israel.osm.pbf" ]; then
+            echo "::error::The map extract could not be downloaded and none is kept. Run the workflow again."
             exit 1
           fi
-      - name: Keep the map extract
-        if: env.FRESH_EXTRACT == 'yes'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ${{ runner.temp }}/osm
-          key: osm-israel-${{ env.WEEK }}
+          if [ "$THIS_WEEK" != "true" ]; then
+            echo "::warning::This week's map extract could not be downloaded. Using the newest kept one."
+          fi
       - name: Sum the extract
         run: echo "EXTRACT_MD5=$(md5sum "$RUNNER_TEMP/osm/israel.osm.pbf" | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
