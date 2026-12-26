@@ -82,6 +82,32 @@ Lines, fixed before the first run, for two people:
 | How far OSRM moved the returned point, in each person's mode | at most 100 m |
 | Errors | none |
 
+## Results, two people, 2026-12-26
+
+Every line holds. Map data of 2026-12-25, 358,209 street points, 92 seeded pairs that were not used to choose the search's numbers, through HTTP against the container on a GitHub runner.
+
+| Pairs | n | Longest trip worse than the best possible, p95 | max | Gap between the two trips, median | Longest trip shorter than at the straight-line middle by, median |
+| --- | --- | --- | --- | --- | --- |
+| Driving, one city | 20 | 10 s | 10 s | 13 s | 92 s |
+| Cycling | 16 | 8 s | 8 s | 42 s | 210 s |
+| Walking | 16 | 4 s | 6 s | 41 s | 387 s |
+| Driving and walking | 16 | 7 s | 8 s | 35 s | 18 min |
+| Driving and cycling | 12 | 9 s | 9 s | 62 s | 332 s |
+| Driving, two cities | 12 | 10 s | 22 s | 101 s | 12 min |
+
+The longest trip was shorter than at the straight-line middle in all 92 pairs. Reported times match OSRM's own route within 0.5 s. A gap stays where the road network has no place in between, or where the last 10 s of tolerance buy the other person a shorter trip.
+
+| Container held to | Median | p95 | Pairs in two cities, p95 |
+| --- | --- | --- | --- |
+| 0.5 CPU, 4 GB (the line) | 0.30 s | 0.71 s | 1.55 s |
+| 1 CPU, 2 GB | 0.16 s | 0.49 s | 0.77 s |
+| 2 CPU, 4 GB | 0.16 s | 0.50 s | 0.76 s |
+| 0.25 CPU, 1 GB | 0.60 s | 1.73 s | 3.15 s |
+
+Looking only at the middle, as the first version did, would have been 82 s worse at p95 and an hour and a half at most.
+
+**Open finding: walking.** One walking pair in 16, 1.9 km apart in Haifa, got a two-hour walk to its fair point, and trying every point finds nothing better. The answer is right for the map data and useless for people: something in the walking data nearly cuts one of them off. `spikes/phase-0` left a similar walking disagreement between two engines unexplained.
+
 ## Defaults
 
 Each is mine, not the owner's, and each is one constant.
@@ -96,7 +122,7 @@ Each is mine, not the owner's, and each is one constant.
 
 ## Where to run it
 
-What it needs, measured in the workflow with the container held to each size: 1.3 GB of memory at the peak (about 0.1 GB of its own and 1.2 GB of data files that the system can drop and read again), 2 GB of disk, and SPEEDLINE. Prices were read on the hosts' pages on 2026-12-26 and exclude VAT.
+What it needs, measured in the workflow with the container held to each size: 1.3 GB of memory at the peak (about 0.1 GB of its own and 1.2 GB of data files that the system can drop and read again), 2 GB of disk, and half a CPU to stay inside the speed line. Prices were read on the hosts' pages on 2026-12-26 and exclude VAT.
 
 | Host | Size | Cost a month | For | Against |
 | --- | --- | --- | --- | --- |
@@ -104,7 +130,7 @@ What it needs, measured in the workflow with the container held to each size: 1.
 | Hetzner CX23 | 2 shared CPUs, 4 GB, 40 GB disk | €5.99 | Cheapest that is always awake, and fastest of the three | A second account, a server to patch, and a host name with a certificate before a Worker can call it. The page showed all three small plans as unavailable to order that day |
 | Fly.io | 2 shared CPUs, 2 GB | $13.39 in its cheapest region (US); the European price did not load | Runs the image as it is, sleeps and wakes | A second account, and 2 GB leaves little room |
 
-**Pick: Cloudflare Containers.** The owner opens that account for the session service in any case, and one account, one deploy and no public address are worth more now than the €20 a month between it and Hetzner at full load. The image has nothing from Cloudflare in it, so moving to Hetzner later is the one `docker run` line in the README. None of the three was tried: that needs an account.
+**Pick: Cloudflare Containers.** The owner opens that account for the session service in any case, and one account, one deploy and no public address are worth more now than the roughly $20 a month between it and Hetzner at full load. The image has nothing from Cloudflare in it, so moving to Hetzner later is the one `docker run` line in the README. None of the three was tried: that needs an account.
 
 ## What this does not show
 

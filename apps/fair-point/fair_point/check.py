@@ -208,6 +208,9 @@ def accuracy_row(data: RoutingData, pair: Pair, reply: Reply) -> dict[str, Any]:
     middle_longest = float(longest_trips(middle)[0])
     row |= {
         "apart_m": float(distances_m(locations[:1], *map(float, locations[1]))[0]),
+        # Seeded places on streets, not anyone's location: they let a strange answer be looked up.
+        "places_lon_lat": [[round(person.lon, 5), round(person.lat, 5)] for person in people],
+        "point_lon_lat": list(point),
         "seconds": told,
         "longest_s": max(told),
         "gap_s": abs(told[0] - told[1]),
