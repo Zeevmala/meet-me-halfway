@@ -99,14 +99,14 @@ The longest trip was shorter than at the straight-line middle in all 92 pairs. R
 
 | Container held to | Median | p95 | Pairs in two cities, p95 |
 | --- | --- | --- | --- |
-| 0.5 CPU, 4 GB (the line) | 0.30 s | 0.71 s | 1.55 s |
+| 0.5 CPU, 4 GB (the line) | 0.30 s | 0.71 s, and 0.84 s in a second run | 1.55 s |
 | 1 CPU, 2 GB | 0.16 s | 0.49 s | 0.77 s |
 | 2 CPU, 4 GB | 0.16 s | 0.50 s | 0.76 s |
 | 0.25 CPU, 1 GB | 0.60 s | 1.73 s | 3.15 s |
 
 Looking only at the middle, as the first version did, would have been 82 s worse at p95 and an hour and a half at most.
 
-**Open finding: walking.** One walking pair in 16, 1.9 km apart in Haifa, got a two-hour walk to its fair point, and trying every point finds nothing better. The answer is right for the map data and useless for people: something in the walking data nearly cuts one of them off. `spikes/phase-0` left a similar walking disagreement between two engines unexplained.
+**Open finding: walking.** One walking pair in 16, 1.9 km apart in Haifa, got a two-hour walk to its fair point, and trying every point finds nothing better. The answer is right for the map data and useless for people: something in the walking data nearly cuts one of them off. Both places are in the port and industrial area of Haifa Bay (read from the coordinates, not checked on the ground), where a river, railways and fenced yards lie between them, so it may be a real barrier or a missing crossing in the map. `spikes/phase-0` left a similar walking disagreement between two engines unexplained.
 
 ## Defaults
 
