@@ -16,7 +16,7 @@
   --live-whatsapp: #25d366;
   --live-amber: #ffb300;
   --live-gold: #ffb800;
-  --live-gray: #555;
+  --live-gray: #6b6b6b;
   --live-font:
     system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Hebrew", sans-serif;
   --live-mono: ui-monospace, "Cascadia Code", "Segoe UI Mono", monospace;
@@ -449,7 +449,7 @@
 
 .live-btn--whatsapp {
   background: var(--live-whatsapp);
-  color: #fff;
+  color: var(--live-bg);
   text-decoration: none;
 }
 

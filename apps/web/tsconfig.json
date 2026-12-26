@@ -23,6 +23,10 @@
   // Tests are NOT excluded — that exclusion had let 29 files drift out of sync
   // with the API they claim to test. This one file is the exception: it asserts
   // against the built public/sw.js on disk, so it needs node globals and is
-  // compiled by tsconfig.node.json instead.
-  "exclude": ["src/lib/register-sw.test.ts"]
+  // compiled by tsconfig.node.json instead. The contrast test reads the
+  // stylesheet off disk for the same reason.
+  "exclude": [
+    "src/lib/register-sw.test.ts",
+    "src/features/live-midpoint/styles/live-midpoint.contrast.test.ts"
+  ]
 }
