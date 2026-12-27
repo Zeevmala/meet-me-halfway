@@ -131,6 +131,7 @@ export class Scene {
   private following = true;
   private framed = "";
   private loaded = false;
+  private marks = "";
   private madeWay = "";
   private readonly credits: ReturnType<typeof setTimeout>;
 
@@ -189,16 +190,24 @@ export class Scene {
         METRES_PER_PIXEL *
         Math.cos((this.map.getCenter().lat * Math.PI) / 180)) /
       2 ** zoom;
-    this.map.getSource<GeoJSONSource>(MARKS)?.setData({
-      type: "FeatureCollection",
-      features: places.map((place) => ({
-        type: "Feature",
-        properties: {},
-        geometry: { type: "Point", coordinates: lngLat(place) },
-      })),
-    });
-    // A filter makes the map read every tile again, which is work for a phone,
-    // so only when a mark has moved by a few pixels.
+    // Both steps make the map lay its labels out again, which is work for a
+    // phone, so each is taken only when it changes something. 4 decimals are 10 m.
+    const marks = JSON.stringify(
+      places.map(({ lat, lng }) => [lat.toFixed(4), lng.toFixed(4)]),
+    );
+    if (marks !== this.marks) {
+      this.marks = marks;
+      this.map.getSource<GeoJSONSource>(MARKS)?.setData({
+        type: "FeatureCollection",
+        features: places.map((place) => ({
+          type: "Feature",
+          properties: {},
+          geometry: { type: "Point", coordinates: lngLat(place) },
+        })),
+      });
+    }
+    // A filter even makes it read every tile again: only when a mark has moved
+    // by a few pixels.
     // CRS: five pixels of longitude in degrees, a little more than five of latitude.
     const step = (5 * 360) / (512 * 2 ** zoom);
     const key = JSON.stringify([
