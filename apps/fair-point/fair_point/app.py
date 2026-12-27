@@ -1,0 +1,115 @@
+"""The HTTP service, as a WSGI application.
+
+A search holds Python's interpreter lock while OSRM computes, so a process answers one
+request at a time and capacity comes from worker processes, not threads.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import os
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .contract import MAX_BODY_BYTES, BadRequest, read_request, write_answer
+from .data import open_data
+from .engine import TravelTimes
+from .geo import Points
+from .search import NoFairPoint, OutsideArea, find_fair_point
+
+if TYPE_CHECKING:
+    from _typeshed.wsgi import StartResponse, WSGIApplication, WSGIEnvironment
+
+LOG = logging.getLogger(__name__)
+MIN_TOKEN_LENGTH = 24
+
+_REASONS: Mapping[int, str] = {
+    200: "200 OK",
+    400: "400 Bad Request",
+    401: "401 Unauthorized",
+    404: "404 Not Found",
+    405: "405 Method Not Allowed",
+    422: "422 Unprocessable Content",
+    500: "500 Internal Server Error",
+}
+
+
+def _authorized(environ: WSGIEnvironment, token: str) -> bool:
+    given = str(environ.get("HTTP_AUTHORIZATION", ""))
+    return hmac.compare_digest(given.encode("latin-1", "replace"), f"Bearer {token}".encode())
+
+
+def _read_body(environ: WSGIEnvironment) -> bytes:
+    try:
+        length = int(environ.get("CONTENT_LENGTH") or 0)
+    except ValueError as error:
+        raise BadRequest from error
+    if not 0 < length <= MAX_BODY_BYTES:
+        raise BadRequest
+    body: bytes = environ["wsgi.input"].read(length)
+    return body
+
+
+def create_app(
+    street_points: Points, times: TravelTimes, data_date: str | None, token: str
+) -> WSGIApplication:
+    """The application over data that is already open.
+
+    :param token: the secret a caller sends as ``Authorization: Bearer``
+    """
+    if len(token) < MIN_TOKEN_LENGTH:
+        raise ValueError(f"the token must be at least {MIN_TOKEN_LENGTH} characters")
+
+    def answer(environ: WSGIEnvironment) -> tuple[int, Mapping[str, Any]]:
+        path, method = environ.get("PATH_INFO", ""), environ.get("REQUEST_METHOD", "")
+        if path == "/healthz":
+            if method != "GET":
+                return 405, {"error": "method-not-allowed"}
+            return 200, {"ok": True, "dataDate": data_date}
+        if path != "/v1/fair-point":
+            return 404, {"error": "not-found"}
+        if method != "POST":
+            return 405, {"error": "method-not-allowed"}
+        if not _authorized(environ, token):
+            return 401, {"error": "unauthorized"}
+        try:
+            request = read_request(_read_body(environ))
+            point = find_fair_point(request.people, street_points, times, current=request.current)
+        except BadRequest:
+            return 400, {"error": "bad-request"}
+        except OutsideArea as error:
+            return 422, {"error": "outside-area", "id": error.person_id}
+        except NoFairPoint:
+            return 422, {"error": "no-fair-point"}
+        return 200, write_answer(request.people, point, data_date)
+
+    def app(environ: WSGIEnvironment, start_response: StartResponse) -> Iterable[bytes]:
+        try:
+            status, payload = answer(environ)
+        except Exception:
+            # The traceback names code, never values, so no location reaches the log.
+            LOG.exception("request failed")
+            status, payload = 500, {"error": "internal"}
+        body = json.dumps(payload).encode()
+        start_response(
+            _REASONS[status],
+            [
+                ("Content-Type", "application/json"),
+                ("Content-Length", str(len(body))),
+                ("Cache-Control", "no-store"),
+            ],
+        )
+        return [body]
+
+    return app
+
+
+def app_from_env() -> WSGIApplication:
+    """What gunicorn runs: data from ``FAIR_POINT_DATA``, the secret from ``FAIR_POINT_TOKEN``."""
+    data = open_data(Path(os.environ["FAIR_POINT_DATA"]))
+    return create_app(
+        data.street_points, data.times, data.manifest.data_date, os.environ["FAIR_POINT_TOKEN"]
+    )

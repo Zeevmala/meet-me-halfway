@@ -25,6 +25,27 @@ export CI=true
   npm test
 )
 
+# The rebuild's client (docs/designs/2026-12-26-two-person-midpoint.md). Its tests run it
+# against apps/session's own reducer. The two-browser test needs a browser: it stays in meet.yml.
+(
+  cd apps/meet
+  npm run format:check
+  npm run tsc
+  npm test
+  npm run build
+)
+
+# The fair point service (docs/designs/2026-12-26-fair-point-service.md). Its tests build routing
+# data for a made-up town, so they need no download. The checks on Israel's data stay in
+# .github/workflows/fair-point.yml.
+(
+  cd apps/fair-point
+  .venv/bin/ruff format --check .
+  .venv/bin/ruff check .
+  .venv/bin/mypy
+  .venv/bin/python -m pytest -q
+)
+
 # Security rules are where the participant cap and read restrictions live, so they gate too.
 # Compatibility: firebase-tools 15 needs Java 21; GitHub's Ubuntu runners ship it beside the default JDK.
 if [ -n "${JAVA_HOME_21_X64:-}" ]; then

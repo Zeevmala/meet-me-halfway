@@ -1,0 +1,295 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { Scene, SceneContent } from "../map/scene";
+import { pathOf, readAddress, type Address } from "../session/address";
+import { createSession, OpenSession } from "../session/open";
+import type { TravelMode } from "../session/protocol";
+import { view, type View } from "../view";
+import { JoinSheet, StartSheet } from "./entry";
+import { FrameIcon } from "./icons";
+import { MeetSheet } from "./meet";
+
+const EMPTY: SceneContent = { people: [], target: null };
+
+/** The map behind everything. Its code is loaded after the sheet is on screen. */
+function MapStage({
+  content,
+  sheet,
+}: {
+  readonly content: SceneContent;
+  readonly sheet: HTMLElement | null;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const [scene, setScene] = useState<Scene | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [following, setFollowing] = useState(true);
+
+  useEffect(() => {
+    let gone = false;
+    let made: Scene | null = null;
+    import("../map/scene")
+      .then(({ Scene: Made }) => {
+        if (gone || container.current === null) return;
+        made = new Made(container.current, setFollowing);
+        setScene(made);
+      })
+      .catch(() => setFailed(true));
+    return () => {
+      gone = true;
+      made?.destroy();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (scene === null || sheet === null) return;
+    const measure = () => {
+      const box = sheet.getBoundingClientRect();
+      const wide = box.width < window.innerWidth * 0.6;
+      scene.setPadding({
+        top: 0,
+        right: 0,
+        bottom: wide ? 0 : Math.max(0, window.innerHeight - box.top),
+        left: wide ? box.right : 0,
+      });
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(sheet);
+    window.addEventListener("resize", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [scene, sheet]);
+
+  useEffect(() => scene?.show(content), [scene, content]);
+
+  return (
+    <>
+      <div className="map" ref={container} />
+      {failed && (
+        <p className="pill" role="status">
+          This browser can't draw the map. Everything else works.
+        </p>
+      )}
+      {!following && (
+        <button
+          type="button"
+          className="reframe"
+          aria-label="Show everyone"
+          onClick={() => scene?.follow(true)}
+        >
+          <FrameIcon />
+        </button>
+      )}
+    </>
+  );
+}
+
+function Over({
+  reason,
+  onRestart,
+  onRejoin,
+}: {
+  readonly reason: "left" | "ended" | "not-found" | "broken";
+  readonly onRestart: () => void;
+  readonly onRejoin: (() => void) | null;
+}) {
+  const text = {
+    left: ["You left", "The others no longer see your location."],
+    ended: ["This session has ended", "Sessions last 24 hours."],
+    "not-found": [
+      "This link doesn't open a session",
+      "It may have ended. Sessions last 24 hours.",
+    ],
+    broken: [
+      "This link is incomplete",
+      "Ask your friend to send it again, and open it from their message.",
+    ],
+  }[reason];
+  return (
+    <>
+      <header>
+        <h1>{text[0]}</h1>
+        <p className="lead">{text[1]}</p>
+      </header>
+      <div className="actions">
+        <button type="button" className="primary" onClick={onRestart}>
+          Start a new one
+        </button>
+        {onRejoin !== null && (
+          <button type="button" className="secondary" onClick={onRejoin}>
+            Join again
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function useView(session: OpenSession): View {
+  const link = useSyncExternalStore(
+    session.link.subscribe,
+    session.link.getState,
+  );
+  const location = useSyncExternalStore(
+    session.locator.subscribe,
+    session.locator.getState,
+  );
+  return useMemo(() => view(link, location), [link, location]);
+}
+
+function SessionSheet({
+  session,
+  onContent,
+  onRestart,
+  onRejoin,
+}: {
+  readonly session: OpenSession;
+  readonly onContent: (content: SceneContent) => void;
+  readonly onRestart: () => void;
+  readonly onRejoin: () => void;
+}) {
+  const shown = useView(session);
+  const location = session.locator.getState();
+  const isIn = shown.screen === "meet";
+
+  useEffect(() => {
+    onContent(
+      shown.screen === "meet"
+        ? { people: shown.people, target: shown.target }
+        : EMPTY,
+    );
+  }, [shown, onContent]);
+
+  // Someone who is already in was asked before: a reload picks it up again.
+  useEffect(() => {
+    if (isIn) session.locator.start();
+    else session.locator.stop();
+  }, [isIn, session]);
+
+  switch (shown.screen) {
+    case "connecting":
+      return <h1 className="waiting">Opening…</h1>;
+    case "join":
+      return (
+        <JoinSheet
+          roster={shown.roster}
+          full={shown.full}
+          refusal={shown.refusal}
+          onJoin={({ name, mode }) => session.link.join(name, mode)}
+          onRejoin={(memberId) => session.link.rejoin(memberId)}
+        />
+      );
+    case "over":
+      return (
+        <Over
+          reason={shown.reason}
+          onRestart={onRestart}
+          onRejoin={shown.reason === "left" ? onRejoin : null}
+        />
+      );
+    case "meet":
+      return (
+        <>
+          {!shown.online && (
+            <p className="pill" role="status">
+              Reconnecting…
+            </p>
+          )}
+          <MeetSheet
+            view={shown}
+            url={session.url}
+            location={location}
+            onSend={(message) => session.link.send(message)}
+            onLocate={() => session.locator.start()}
+          />
+        </>
+      );
+  }
+}
+
+export function App() {
+  const [address, setAddress] = useState<Address | "broken" | null>(() =>
+    readAddress(window.location),
+  );
+  const [attempt, setAttempt] = useState(0);
+  const [session, setSession] = useState<OpenSession | null>(null);
+  const [content, setContent] = useState<SceneContent>(EMPTY);
+  const [sheet, setSheet] = useState<HTMLElement | null>(null);
+  const [starting, setStarting] = useState<"no" | "busy" | "failed">("no");
+
+  useEffect(() => {
+    const read = () => setAddress(readAddress(window.location));
+    window.addEventListener("popstate", read);
+    window.addEventListener("hashchange", read);
+    return () => {
+      window.removeEventListener("popstate", read);
+      window.removeEventListener("hashchange", read);
+    };
+  }, []);
+
+  const code = address === null || address === "broken" ? null : address.code;
+  const key = address === null || address === "broken" ? null : address.key;
+  useEffect(() => {
+    if (code === null || key === null) return;
+    const opened = new OpenSession({ code, key });
+    setSession(opened);
+    opened.start();
+    return () => {
+      opened.stop();
+      setSession(null);
+      setContent(EMPTY);
+    };
+  }, [code, key, attempt]);
+
+  const start = async (name: string, mode: TravelMode) => {
+    setStarting("busy");
+    const created = await createSession(name, mode);
+    if (created === null) {
+      setStarting("failed");
+      return;
+    }
+    setStarting("no");
+    window.history.pushState(null, "", pathOf(created));
+    setAddress(created);
+  };
+  const restart = useCallback(() => {
+    window.history.pushState(null, "", "/");
+    setAddress(null);
+  }, []);
+  const rejoin = useCallback(() => setAttempt((n) => n + 1), []);
+
+  return (
+    <>
+      <MapStage content={content} sheet={sheet} />
+      <main className="sheet" ref={setSheet}>
+        {address === null ? (
+          <StartSheet
+            busy={starting === "busy"}
+            failed={starting === "failed"}
+            onStart={({ name, mode }) => void start(name, mode)}
+          />
+        ) : address === "broken" ? (
+          <Over reason="broken" onRestart={restart} onRejoin={null} />
+        ) : session === null ? (
+          <h1 className="waiting">Opening…</h1>
+        ) : (
+          <SessionSheet
+            key={attempt}
+            session={session}
+            onContent={setContent}
+            onRestart={restart}
+            onRejoin={rejoin}
+          />
+        )}
+      </main>
+    </>
+  );
+}

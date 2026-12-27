@@ -2,9 +2,11 @@
 
 The server side of the rebuild: one object per session that owns who is in it, where each person last was, how they travel and where the group agreed to meet. Phones send it messages and show the snapshot it sends back.
 
-Design, protocol and the reasons: [`docs/designs/2026-12-23-rebuild-session-object.md`](../../docs/designs/2026-12-23-rebuild-session-object.md).
+It also finds the meeting point: it asks the fair point service when someone new is placed, moves or changes how they travel, and puts the answer in the snapshot. Its Worker serves the client in `apps/meet`.
 
-Nothing here is deployed, and running it needs no Cloudflare account. The live app is `apps/web` and does not use this yet.
+Design, protocol and the reasons: [`docs/designs/2026-12-23-rebuild-session-object.md`](../../docs/designs/2026-12-23-rebuild-session-object.md), then [`docs/designs/2026-12-26-two-person-midpoint.md`](../../docs/designs/2026-12-26-two-person-midpoint.md).
+
+Nothing here is deployed, and running it needs no Cloudflare account. The live app is `apps/web` and does not use this.
 
 ## The rule
 
@@ -16,12 +18,15 @@ From `apps/session`, with Node 22.19 or later (CI runs Node 24):
 
 ```bash
 npm ci
+npm run dev            # the whole app at http://localhost:8787, once apps/meet is built
 npm run tsc            # strict TypeScript over src/ and test/
 npm run test:core      # the reducer, in Node: examples, protocol table, model-based test
 npm run test:workers   # reconnect scenarios against the real Durable Object, inside workerd
 npm test               # both
 npm run format:check   # prettier
 ```
+
+To use a fair point service locally, put `FAIR_POINT_URL` and `FAIR_POINT_TOKEN` in `.dev.vars` (ignored by git). Without them the session shows the middle by distance, labelled as that.
 
 Compatibility: to add or upgrade a dependency use npm 11 (`npx npm@11 install`). npm 10 fails while resolving this tree (`Cannot read properties of null (reading 'edgesOut')`); `npm ci` works with either.
 
@@ -32,10 +37,13 @@ src/core/            no I/O, no clock, nothing from Cloudflare
   types.ts           state and wire protocol, version 1; limits and close codes
   protocol.ts        reads a client message; names
   session.ts         the reducer: step(runtime, input, { now }) -> what to store, send and close
-  session-code.ts    six-character codes, ported from apps/web
+  meeting.ts         when a fair point has to be looked for
+  geo.ts             distance and the middle of some places on the sphere
+  session-code.ts    six-character codes, ported from apps/web, and the link's key
   result.ts          Result<T, E>
 src/session-object.ts  the Durable Object: runs the reducer, stores its record, holds the sockets
-src/worker.ts          POST /api/sessions, GET /api/sessions/{code}/ws
+src/fair-point.ts      asks the fair point service, by its contract, version 1
+src/worker.ts          POST /api/sessions, GET /api/sessions/{code}, GET /api/sessions/{code}/ws
 test/core/           sim.ts drives the reducer as the object does, with a clock stepped by hand
 test/workers/        client.ts is a phone: one WebSocket through the Worker
 ```
@@ -43,6 +51,8 @@ test/workers/        client.ts is a phone: one WebSocket through the Worker
 ## How it is checked
 
 - `test/core/session.model.test.ts` generates sequences of real inputs (500 runs of up to 60, fixed seed) and holds the reducer to a small model after every one. It includes the bad orders: a handshake whose reply is lost and sent again, a message delivered twice, a connection that never reports closing, an eviction, a crash. It fails if the runs never reached the situations it is for.
+  A second set of 500 runs starts with two people on the map and is about the point: a search that ends after the session changed, a failed one, a proposal, an agreement.
+- `test/workers/meeting.test.ts` runs the point and the link's key through the real Worker and object, with the fair point service faked at `fetch`.
 - `test/workers/reconnect.test.ts` runs the same promises through the Worker and the Durable Object in Cloudflare's local runtime, with real WebSockets, a real eviction, real storage and the real alarm.
 
 What neither can show: real phones (a backgrounded page, WhatsApp's in-app browser, airplane mode) and Cloudflare's production network.

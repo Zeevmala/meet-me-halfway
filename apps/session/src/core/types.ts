@@ -1,6 +1,7 @@
 /**
  * Session state and wire protocol, version 1.
- * Design: docs/designs/2026-12-23-rebuild-session-object.md
+ * Design: docs/designs/2026-12-23-rebuild-session-object.md, extended by
+ * docs/designs/2026-12-26-two-person-midpoint.md
  *
  * CRS: every `lat`/`lng` pair is WGS84 (EPSG:4326) decimal degrees.
  * Every time is milliseconds since the epoch on the session object's clock.
@@ -16,6 +17,12 @@ export const LIMITS = {
   messageBytes: 2048,
   connections: 16,
   lifetimeMs: 24 * 60 * 60 * 1000,
+  /** Wait this long after a failed search before asking again. */
+  searchRetryMs: 30 * 1000,
+  /** Someone has to move this far before the point is looked for again: a share of the distance apart, within two bounds in metres. */
+  moveShare: 0.1,
+  moveMinM: 50,
+  moveMaxM: 300,
 } as const;
 
 /** WebSocket close codes the session object uses. */
@@ -43,16 +50,70 @@ export interface Place {
   readonly label: string | null;
 }
 
+/** One person's travel time to a point, in the mode it was worked out for. */
+export interface TravelTime {
+  readonly memberId: string;
+  readonly mode: TravelMode;
+  readonly seconds: number;
+}
+
+/**
+ * How a point was found. `free-flow`: fair by travel time, without traffic.
+ * `straight-line`: the stand-in, the middle by distance, which is not
+ * travel-time fair and carries no times.
+ */
+export type Basis = "free-flow" | "straight-line";
+
+export interface Estimate {
+  readonly basis: Basis;
+  readonly times: readonly TravelTime[];
+}
+
+export interface MeetingPoint extends Estimate {
+  readonly kind: "point";
+  readonly lat: number;
+  readonly lng: number;
+  readonly at: number;
+}
+
+export interface NoMeeting {
+  readonly kind: "none";
+  readonly reason: "outside-area" | "no-fair-point";
+  /** Whose location is outside the covered area. */
+  readonly memberId: string | null;
+  readonly at: number;
+}
+
+export type Meeting = MeetingPoint | NoMeeting;
+
+/** Where one person is and how they travel, as asked about. */
+export interface Origin {
+  readonly id: string;
+  readonly lat: number;
+  readonly lng: number;
+  readonly mode: TravelMode;
+}
+
+/** The last question put to the fair point service that got an answer or failed. */
+export interface Asked {
+  readonly origins: readonly Origin[];
+  readonly at: number;
+  readonly failed: boolean;
+}
+
 export interface Proposal extends Place {
   readonly id: string;
   readonly by: string;
   readonly at: number;
+  /** What was known about this place when it was proposed. Null when it was not the current point. */
+  readonly estimate: Estimate | null;
 }
 
 export interface Destination extends Place {
   readonly proposedBy: string;
   readonly acceptedBy: string;
   readonly at: number;
+  readonly estimate: Estimate | null;
 }
 
 export interface Member {
@@ -71,11 +132,16 @@ export interface Member {
 export interface SessionState {
   readonly v: 1;
   readonly code: string;
+  /** The link's secret. Never sent to a phone after the session is created. */
+  readonly key: string;
   readonly createdAt: number;
   readonly expiresAt: number;
   readonly seq: number;
   readonly nextMemberNo: number;
   readonly members: readonly Member[];
+  readonly meeting: Meeting | null;
+  /** Never sent to anyone. */
+  readonly asked: Asked | null;
   readonly proposal: Proposal | null;
   readonly destination: Destination | null;
 }
@@ -117,6 +183,7 @@ export type ClientMessage =
       readonly label?: string;
     }
   | { readonly t: "accept"; readonly proposalId: string }
+  | { readonly t: "withdraw"; readonly proposalId: string }
   | { readonly t: "unlock" }
   | { readonly t: "leave" };
 
@@ -137,6 +204,7 @@ export interface Snapshot {
   readonly code: string;
   readonly expiresAt: number;
   readonly members: readonly SnapshotMember[];
+  readonly meeting: Meeting | null;
   readonly proposal: Proposal | null;
   readonly destination: Destination | null;
 }

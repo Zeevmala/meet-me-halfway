@@ -1,0 +1,27 @@
+[project]
+name = "fair-point"
+version = "1.0.0"
+description = "A place on a street that is fair by travel time for everyone"
+requires-python = ">=3.13"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "ANN", "D1", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D1"]
+
+[tool.mypy]
+strict = true
+files = ["fair_point", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["osrm", "osmium", "osmium.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

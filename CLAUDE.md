@@ -6,9 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Meet Me Halfway** — a client-side PWA that computes a live midpoint between up to 5 participants and shows driving routes to the meeting point. Zero backend. Fully static, deployable to Firebase Hosting / Vercel / Netlify.
 
-## The rebuild (`apps/session`)
+## The rebuild (`apps/session`, `apps/meet` and `apps/fair-point`)
 
-The app is being rebuilt around a server that owns each session (`docs/brain/DECISIONS.md`, 2026-12-22). `apps/web` below is the live app and stays as it is until cutover. The rebuild's first slice is `apps/session`: the session reducer, its wire protocol and the Cloudflare Durable Object that runs it. Its design is `docs/designs/2026-12-23-rebuild-session-object.md`, its commands and layout are in `apps/session/README.md`, and nothing in it is deployed. Everything from "Dev Commands" to "Environment Variables" in this file describes `apps/web` only.
+The app is being rebuilt around a server that owns each session (`docs/brain/DECISIONS.md`, 2026-12-22). `apps/web` below is the live app and stays as it is until cutover. The rebuild's first slice is `apps/session`: the session reducer, its wire protocol and the Cloudflare Durable Object that runs it. Its design is `docs/designs/2026-12-23-rebuild-session-object.md`, its commands and layout are in `apps/session/README.md`, and nothing in it is deployed. The second slice is the client, `apps/meet` (`docs/designs/2026-12-26-two-person-midpoint.md`, `apps/meet/README.md`): it draws the snapshot the session sends and decides no shared state, and it reads the wire protocol from `apps/session/src/core`. The slice's midpoint search is `apps/fair-point`: a stateless Python service that finds the travel-time-fair point with OSRM, and the build of its Israel routing data. Its design is `docs/designs/2026-12-26-fair-point-service.md`, its commands and HTTP format are in `apps/fair-point/README.md`, and nothing in it is deployed either. Everything from "Dev Commands" to "Environment Variables" in this file describes `apps/web` only.
 
 ## Dev Commands
 

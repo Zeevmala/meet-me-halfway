@@ -1,6 +1,7 @@
 /**
  * The session reducer: one session's whole behaviour as a pure function.
- * Design: docs/designs/2026-12-23-rebuild-session-object.md
+ * Design: docs/designs/2026-12-23-rebuild-session-object.md, extended by
+ * docs/designs/2026-12-26-two-person-midpoint.md
  *
  * `step` takes the session as it is, one input and the time, and returns the
  * session as it becomes, what to send, which connections to close and whether
@@ -10,6 +11,8 @@
  * The rule it exists to keep: a member is removed only by a `leave` sent on a
  * connection bound to that member, or by the session's expiry.
  */
+import { sphericalMiddle } from "./geo";
+import { heldPoint, originsOf, samePeople } from "./meeting";
 import { nameKey, parseClientMessage } from "./protocol";
 import {
   CLOSE,
@@ -17,7 +20,10 @@ import {
   PROTOCOL_VERSION,
   type ClientMessage,
   type ErrorCode,
+  type Estimate,
+  type Meeting,
   type Member,
+  type Origin,
   type ServerMessage,
   type SessionState,
   type Snapshot,
@@ -36,7 +42,7 @@ export interface StepEnv {
 }
 
 export type Input =
-  | { readonly kind: "create"; readonly code: string }
+  | { readonly kind: "create"; readonly code: string; readonly key: string }
   | { readonly kind: "open"; readonly conn: string }
   /** `data` is the text frame as received; null stands for a binary frame. */
   | {
@@ -45,6 +51,12 @@ export type Input =
       readonly data: string | null;
     }
   | { readonly kind: "close"; readonly conn: string }
+  /** What came of asking for a fair point for these people. Null when the service could not say. */
+  | {
+      readonly kind: "answer";
+      readonly origins: readonly Origin[];
+      readonly meeting: Meeting | null;
+    }
   | { readonly kind: "expire" };
 
 export interface Outgoing {
@@ -121,6 +133,7 @@ export function snapshotOf(runtime: Runtime, now: number): Snapshot | null {
       rejoinCount: member.rejoinCount,
       position: member.position,
     })),
+    meeting: state.meeting,
     proposal: state.proposal,
     destination: state.destination,
   };
@@ -129,7 +142,8 @@ export function snapshotOf(runtime: Runtime, now: number): Snapshot | null {
 /** Apply one input. */
 export function step(runtime: Runtime, input: Input, env: StepEnv): Output {
   const { state } = runtime;
-  if (input.kind === "create") return create(runtime, input.code, env.now);
+  if (input.kind === "create")
+    return create(runtime, input.code, input.key, env.now);
   if (state === null) return withoutSession(runtime, input);
   if (input.kind === "expire" || env.now >= state.expiresAt)
     return expire(runtime);
@@ -141,6 +155,8 @@ export function step(runtime: Runtime, input: Input, env: StepEnv): Output {
       return message(live, input.conn, input.data, env.now);
     case "close":
       return close(live, input.conn, env.now);
+    case "answer":
+      return answer(live, input, env.now);
   }
 }
 
@@ -157,7 +173,12 @@ function refuse(runtime: Runtime, conn: string, code: ErrorCode): Output {
   return unchanged(runtime, [{ conn, message: { t: "error", code } }]);
 }
 
-function create(runtime: Runtime, code: string, now: number): Output {
+function create(
+  runtime: Runtime,
+  code: string,
+  key: string,
+  now: number,
+): Output {
   const ended =
     runtime.state !== null && now >= runtime.state.expiresAt
       ? expire(runtime)
@@ -168,11 +189,14 @@ function create(runtime: Runtime, code: string, now: number): Output {
   const state: SessionState = {
     v: 1,
     code,
+    key,
     createdAt: now,
     expiresAt: now + LIMITS.lifetimeMs,
     seq: 0,
     nextMemberNo: 1,
     members: [],
+    meeting: null,
+    asked: null,
     proposal: null,
     destination: null,
   };
@@ -252,8 +276,14 @@ function changed(
   closing: readonly Closing[] = [],
   farewell: readonly Outgoing[] = [],
 ): Output {
+  // A point is for the people who are placed. With fewer than two it is gone.
+  const placed = originsOf(state).length >= 2;
   const runtime: Runtime = {
-    state: { ...state, seq: state.seq + 1 },
+    state: {
+      ...state,
+      ...(placed ? {} : { meeting: null, asked: null }),
+      seq: state.seq + 1,
+    },
     bindings,
   };
   const snapshot = snapshotOf(runtime, now);
@@ -309,6 +339,67 @@ function message(
     return refuse(live, conn, "not-joined");
   }
   return act(live, conn, member, msg, now);
+}
+
+/** What is known about a place: the current point's basis and times, if the place is that point. */
+function estimateFor(
+  state: SessionState,
+  lat: number,
+  lng: number,
+): Estimate | null {
+  const { meeting } = state;
+  if (meeting === null || meeting.kind !== "point") return null;
+  if (meeting.lat !== lat || meeting.lng !== lng) return null;
+  return { basis: meeting.basis, times: meeting.times };
+}
+
+function answer(
+  live: Live,
+  input: Extract<Input, { kind: "answer" }>,
+  now: number,
+): Output {
+  const { state } = live;
+  if (
+    state.destination !== null ||
+    !samePeople(originsOf(state), input.origins)
+  ) {
+    return unchanged(live);
+  }
+  const asked = {
+    origins: input.origins,
+    at: now,
+    failed: input.meeting === null,
+  };
+  if (input.meeting !== null) {
+    return changed(
+      { ...state, asked, meeting: input.meeting },
+      live.bindings,
+      now,
+    );
+  }
+  // A travel-time point for the same people outlives a failed question.
+  if (heldPoint(state.meeting, input.origins) !== null) {
+    return changed({ ...state, asked }, live.bindings, now);
+  }
+  const middle = sphericalMiddle(input.origins);
+  return changed(
+    {
+      ...state,
+      asked,
+      meeting:
+        middle === null
+          ? { kind: "none", reason: "no-fair-point", memberId: null, at: now }
+          : {
+              kind: "point",
+              ...middle,
+              basis: "straight-line",
+              times: [],
+              at: now,
+            },
+    },
+    live.bindings,
+    now,
+  );
 }
 
 type Handshake = Extract<ClientMessage, { t: "join" | "resume" | "rejoin" }>;
@@ -425,8 +516,12 @@ function act(
       );
     case "mode":
       if (member.mode === msg.mode) return unchanged(live);
+      // The proposed place was fair for the old mode, so the question goes too.
       return changed(
-        replaceMember(state, { ...member, mode: msg.mode }),
+        {
+          ...replaceMember(state, { ...member, mode: msg.mode }),
+          proposal: null,
+        },
         bindings,
         now,
       );
@@ -441,6 +536,7 @@ function act(
             lat: msg.lat,
             lng: msg.lng,
             label: msg.label ?? null,
+            estimate: estimateFor(state, msg.lat, msg.lng),
           },
         },
         bindings,
@@ -465,12 +561,18 @@ function act(
             proposedBy: proposal.by,
             acceptedBy: member.id,
             at: now,
+            estimate: proposal.estimate,
           },
         },
         bindings,
         now,
       );
     }
+    case "withdraw":
+      if (state.proposal === null || state.proposal.id !== msg.proposalId) {
+        return refuse(live, conn, "stale-proposal");
+      }
+      return changed({ ...state, proposal: null }, bindings, now);
     case "unlock":
       if (state.destination === null) return unchanged(live);
       return changed({ ...state, destination: null }, bindings, now);
@@ -484,6 +586,7 @@ function act(
         {
           ...state,
           members: state.members.filter((m) => m.id !== member.id),
+          proposal: state.proposal?.by === member.id ? null : state.proposal,
         },
         rest,
         now,
