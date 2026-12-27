@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import areas from "../../../fair-point/fair_point/keep_out.json";
+import file from "../../../fair-point/fair_point/keep_out.geojson?raw";
 import { isKeptOut, readKeepOut } from "../../src/core/keep-out";
 
 type Ring = readonly (readonly [number, number])[];
@@ -95,6 +95,9 @@ describe("readKeepOut", () => {
 /** The places come with the file, by its name, so another line brings its own. */
 describe("the areas in force", () => {
   it("hold the places on their line, and none just beyond it", async () => {
+    const areas = JSON.parse(file) as {
+      features: { properties: { name: string } }[];
+    };
     const keepOut = readKeepOut(areas);
     const names = areas.features.map(({ properties }) => properties.name);
     const { default: places } = (await import(

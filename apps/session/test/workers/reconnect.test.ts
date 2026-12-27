@@ -59,7 +59,7 @@ describe("the Worker's routes", () => {
   });
 
   it("refuses what is not a route", async () => {
-    expect((await request("/")).status).toBe(404);
+    expect((await request("/api/nothing")).status).toBe(404);
     expect((await request("/api/sessions")).status).toBe(405);
     expect((await request("/api/sessions/abc/ws")).status).toBe(400);
     const link = await createSession();
