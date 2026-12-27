@@ -77,7 +77,7 @@ Lines, fixed before the first run, for two people:
 | Measurement | Go when |
 | --- | --- |
 | Longest trip, against trying every point that could be better | at most 30 s worse at p95, in every mode group |
-| Time to answer, measured by the caller, container held to 0.5 CPU and 4 GB | p95 at most 1.0 s |
+| Time to answer, measured by the caller, container held to 0.5 CPU and 4 GB | p95 at most 1.0 s over all pairs. Since 2026-12-27 also for each kind of pair, with 2.0 s for two cities |
 | Reported time against OSRM's own route to the returned point | within 2 s for every person |
 | How far OSRM moved the returned point, in each person's mode | at most 100 m |
 | Errors | none |
@@ -106,7 +106,32 @@ The longest trip was shorter than at the straight-line middle in all 92 pairs. R
 
 Looking only at the middle, as the first version did, would have been 82 s worse at p95 and an hour and a half at most.
 
-**Open finding: walking.** One walking pair in 16, 1.9 km apart in Haifa, got a two-hour walk to its fair point, and trying every point finds nothing better. The answer is right for the map data and useless for people: something in the walking data nearly cuts one of them off. Both places are in the port and industrial area of Haifa Bay (read from the coordinates, not checked on the ground), where a river, railways and fenced yards lie between them, so it may be a real barrier or a missing crossing in the map. `spikes/phase-0` left a similar walking disagreement between two engines unexplained.
+Pairs in two cities are judged against a thinned reference: their zones hold more than 100,000 street points, so the best of 100,000 spread evenly stands in for the best of all. For them "worse than the best possible" can be understated by what a point between two of those would have saved. Every other group is judged against every point.
+
+One walking pair in 16, 1.9 km apart in Haifa Bay, got a two-hour walk to its fair point. The section on walking below has the cause.
+
+## Walking (added 2026-12-27)
+
+**Cause.** The pair is 218 minutes apart by OSRM's stock foot profile, 18 km around for 1.9 km. That profile walks on no way tagged `highway=cycleway` or `highway=trunk` unless a mapper added `foot=yes`. The shortest real way crosses the Kishon on shared paths that are mapped as cycleways, or along a main street mapped as a trunk road. With both allowed it is 6.5 km. The rest is a real river.
+
+**Elsewhere.** Measured on Overture's copy of the OpenStreetMap roads, with a model of the profile that gives the Haifa pair OSRM's own answer. Pairs 0.4 to 3 km apart, share whose walk gets more than five minutes shorter with both kinds of way:
+
+| Haifa | Be'er Sheva | Jerusalem | Gush Dan |
+| --- | --- | --- | --- |
+| 2 to 5% | 7 to 8% | 3 to 5% | 1% |
+
+So it is not one odd pair. It probably explains part of the walks on which OSRM and Valhalla disagreed in `spikes/phase-0`; that was not checked.
+
+**Fix.** `fair_point/walk.lua` is the stock profile with two changes.
+
+- A cycleway may be walked, unless it is tagged `foot=no`.
+- A trunk road may be walked where it is a street: it has a pavement, or nothing says it has none and its limit is at most 70 km/h. Roads between towns have 80 or more.
+
+A fast trunk road, or one of unknown limit, stays closed to walkers. The choice of 70 over 60 matters in Be'er Sheva alone, where no pair gains at 60 and 3% do at 70. A limit is a stand-in for a pavement, because few pavements are mapped, so a walk can still be led along a road that is unpleasant to walk on. The stock profile does that already on primary roads of any speed.
+
+**Held by.** A small map with one way of each kind, routed by OSRM itself. On the real data: the Haifa pair at most 100 minutes, and a table of walks against the straight line in every region, so that the next gap shows.
+
+Cycling keeps the stock profile. It leaves trunk roads out too, but has the cycleways. Whether that leaves gaps was not measured.
 
 ## Defaults
 

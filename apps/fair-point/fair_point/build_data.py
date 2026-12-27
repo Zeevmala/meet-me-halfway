@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -21,7 +22,7 @@ import osmium
 import osrm
 
 from .build_places import build_places
-from .data import PLACE_RULES, STREET_POINTS, Manifest, open_data, write_manifest
+from .data import BUILD_RULES, STREET_POINTS, Manifest, open_data, write_manifest
 from .engine import PROFILES, engine_version
 from .keep_out import IN_FORCE, KeepOut
 from .place_sources import OverturePlaces, fetch_overture
@@ -38,9 +39,17 @@ _INTERMEDIATE: tuple[str, ...] = (
 )
 
 
+_STOCK_PROFILES = Path(osrm.__file__).parent / "share" / "profiles"
+_OWN_PROFILES = {"foot": Path(__file__).with_name("walk.lua")}
+
+
 def _run(arguments: Sequence[str]) -> None:
     result = subprocess.run(
-        [sys.executable, "-m", "osrm", *arguments], capture_output=True, text=True, check=False
+        [sys.executable, "-m", "osrm", *arguments],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=os.environ | {"OSRM_PROFILES": str(_STOCK_PROFILES)},
     )
     if result.returncode != 0:
         raise RuntimeError(f"osrm {arguments[0]} failed: {(result.stdout + result.stderr)[-800:]}")
@@ -48,7 +57,7 @@ def _run(arguments: Sequence[str]) -> None:
 
 def build_profile(pbf: Path, out: Path, profile: str) -> None:
     """Prepare one OSRM dataset, as ``out/{profile}/map.osrm*``."""
-    lua = Path(osrm.__file__).parent / "share" / "profiles" / f"{profile}.lua"
+    lua = _OWN_PROFILES.get(profile, _STOCK_PROFILES / f"{profile}.lua")
     folder = out / profile
     folder.mkdir(parents=True)
     # OSRM writes its files beside its input and names them after it.
@@ -100,7 +109,7 @@ def build(pbf: Path, out: Path, overture: OverturePlaces | None = None) -> Manif
         street_points=len(street_points),
         extract_md5=md5,
         places=said["places"],
-        place_rules=PLACE_RULES,
+        build_rules=BUILD_RULES,
         overture_release=None if overture is None else overture.release,
     )
     write_manifest(out, manifest)

@@ -6,9 +6,12 @@ image="$1"
 shift
 docker rm -f fair-point >/dev/null 2>&1 || true
 # Without this, the data files would still be in the runner's memory from the build, and a
-# container would be charged for almost none of them.
-sync
-echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
+# container would be charged for almost none of them. It needs sudo and empties the whole machine's
+# file cache, so it happens on a CI runner only.
+if [[ "${CI:-}" == "true" ]]; then
+  sync
+  echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
+fi
 docker run -d --name fair-point -p 127.0.0.1:8080:8080 -e FAIR_POINT_TOKEN "$@" "$image" >/dev/null
 started=$(date +%s%N)
 for _ in $(seq 1 600); do

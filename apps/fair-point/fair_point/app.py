@@ -10,6 +10,8 @@ import hmac
 import json
 import logging
 import os
+import re
+import traceback
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -33,6 +35,15 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 MIN_TOKEN_LENGTH = 24
+
+_COORDINATE = re.compile(r"\d+\.\d+|\d{6,}")
+"""Degrees, or the whole microdegrees OSRM counts in."""
+
+
+def _without_locations(text: str) -> str:
+    """A traceback names code, but the message in it can come from a library and quote a value."""
+    return _COORDINATE.sub("#", text)
+
 
 _REASONS: Mapping[int, str] = {
     200: "200 OK",
@@ -102,8 +113,7 @@ def create_app(
         try:
             status, payload = answer(environ)
         except Exception:
-            # The traceback names code, never values, so no location reaches the log.
-            LOG.exception("request failed")
+            LOG.error("request failed\n%s", _without_locations(traceback.format_exc()))
             status, payload = 500, {"error": "internal"}
         body = json.dumps(payload).encode()
         start_response(

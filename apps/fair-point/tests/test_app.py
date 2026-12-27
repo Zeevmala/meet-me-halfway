@@ -158,14 +158,16 @@ def test_a_failure_is_logged_without_anyones_location(
 ) -> None:
     class Broken:
         def table(self, mode: str, origins: Points, targets: Points) -> Table:
-            raise RuntimeError("engine stopped")
+            whole = round(float(origins[0, 0]) * 1e6)
+            raise RuntimeError(f"engine stopped at {origins.tolist()}, {whole}")
 
     client = Client(town)
     client.app = create_app(town.ground, Broken(), town.places, None, TOKEN)
     with caplog.at_level(logging.DEBUG):
         assert client.ask({"people": [A, B]}) == (500, {"error": "internal"})
     assert "engine stopped" in caplog.text
-    for secret in (str(A["lat"]), str(A["lng"]), str(B["lat"]), TOKEN):
+    whole = str(round(float(str(A["lng"])) * 1e6))
+    for secret in (str(A["lat"]), str(A["lng"]), str(B["lat"]), whole, TOKEN):
         assert secret not in caplog.text
 
 

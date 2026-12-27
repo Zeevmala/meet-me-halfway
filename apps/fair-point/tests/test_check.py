@@ -64,6 +64,7 @@ def test_a_healthy_service_passes_its_lines(
     # The town has five places. What a city should have is the next test's business.
     monkeypatch.setattr(check_places, "SHARE_WITH_NAMED", {})
     monkeypatch.setattr(check_places, "SHARE_TWO_CITIES", 0.0)
+    monkeypatch.setattr(check, "KNOWN_WALKS", ())
     monkeypatch.setenv("FAIR_POINT_TOKEN", TOKEN)
     out = tmp_path / what
     command = [what, "--url", url, "--data", str(town_folder), "--out", str(out)]

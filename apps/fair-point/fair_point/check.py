@@ -29,6 +29,7 @@ from .check_places import (
     MAX_ANSWER_P95_S as MAX_PLACES_P95_S,
 )
 from .check_places import places_markdown, places_row, places_summary
+from .check_walks import KNOWN_WALKS, walks_markdown, walks_report
 from .data import RoutingData, open_data
 from .fairness import Seconds, longest_trips, pick_fairest
 from .geo import METRES_PER_DEGREE_LAT, LonLat, Points, centre_of, distances_m
@@ -44,6 +45,8 @@ from .search import (
 
 MAX_BEHIND_P95_S = 30.0
 MAX_ANSWER_P95_S = 1.0
+MAX_INTERCITY_ANSWER_P95_S = 2.0
+"""Two cities apart, a search looks through many times more points."""
 MAX_ROUTE_DIFFERENCE_S = 2.0
 MAX_POINT_MOVED_M = 100.0
 
@@ -487,9 +490,10 @@ def speed_summary(replies: Sequence[tuple[Pair, Reply]], first_s: float) -> dict
         waits.setdefault(pair.group, []).append(reply.waited_s)
     everything = [reply.waited_s for _, reply in replies]
     errors = sum(reply.status != 200 for _, reply in replies)
+    slowest = {group: percentile(values, 95) for group, values in waits.items()}
     return {
         "groups": {
-            group: {"p50_s": statistics.median(values), "p95_s": percentile(values, 95)}
+            group: {"p50_s": statistics.median(values), "p95_s": slowest[group]}
             for group, values in waits.items()
         },
         "requests": len(replies),
@@ -499,6 +503,11 @@ def speed_summary(replies: Sequence[tuple[Pair, Reply]], first_s: float) -> dict
         "first_s": first_s,
         "checks": {
             "fast enough": percentile(everything, 95) <= MAX_ANSWER_P95_S,
+            "fast enough for every kind of pair": all(
+                waited
+                <= (MAX_INTERCITY_ANSWER_P95_S if group == INTERCITY_GROUP else MAX_ANSWER_P95_S)
+                for group, waited in slowest.items()
+            ),
             "no errors": errors == 0,
         },
     }
@@ -620,8 +629,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         place_rows, near = ask_places(arguments.url, token, replies)
         if place_rows:
             text += "\n" + places_markdown(near, place_rows[::9])
-        report["checks"] |= line["checks"] | near["checks"]
+        regions = {name: _inside(data.street_points, box) for name, box in REGIONS.items()}
+        walks = walks_report(data, regions, KNOWN_WALKS, SEED)
+        text += "\n" + walks_markdown(walks)
+        report["checks"] |= line["checks"] | near["checks"] | walks["checks"]
         report |= {
+            "walks": walks,
             "line": line["groups"],
             "places": near["groups"],
             "variants": variants,

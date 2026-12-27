@@ -218,3 +218,20 @@ def test_a_point_on_screen_that_may_no_longer_be_there_is_replaced(
     assert SQUARE.holds(shown)
     found = find_fair_point(people, ground_with_a_square, StraightLines(), current=shown)
     assert not found.kept and not SQUARE.holds((found.lon, found.lat))
+
+
+def test_no_point_is_asked_about_twice(open_ground: Ground) -> None:
+    class Remembering(StraightLines):
+        def __init__(self) -> None:
+            super().__init__()
+            self.asked: list[tuple[float, float]] = []
+
+        def table(self, mode: str, origins: Points, targets: Points) -> Table:
+            self.asked += [(float(lon), float(lat)) for lon, lat in targets]
+            return super().table(mode, origins, targets)
+
+    times = Remembering()
+    people = pair((34.76, 32.0), (34.85, 32.08), "driving", "driving")
+    found = find_fair_point(people, open_ground, times, Settings(candidates_per_pass=60))
+    assert found.passes > 2
+    assert len(times.asked) == len(set(times.asked)) == found.candidates
