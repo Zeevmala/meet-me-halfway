@@ -28,6 +28,7 @@ env:
   PLANETILER: v0.10.2
   PLANETILER_SHA256: f310bd0413e2e4512b27f4046d418664e8e1d3bf31603c2a70e23de06c167e4d
   # CRS: WGS84. Wider than the extract, so that the sea and the neighbours' land go on past it.
+  # Change the end of the cache key below with it.
   TILE_BOUNDS: 31.5,28.5,38,35
 
 jobs:
@@ -88,7 +89,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/tiles
-          key: map-tiles-${{ env.EXTRACT_MD5 }}-${{ env.PLANETILER }}-${{ env.TILE_BOUNDS }}
+          key: map-tiles-${{ env.EXTRACT_MD5 }}-${{ env.PLANETILER }}-wide
       - name: Build the map tiles
         if: steps.tiles.outputs.cache-hit != 'true'
         run: |
