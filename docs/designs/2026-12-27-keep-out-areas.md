@@ -1,0 +1,52 @@
+# Where a meeting point may never be
+
+Status: **proposed, 2026-12-27.** The rule is the owner's (2026-12-27): "the midpoint must never land on the West Bank, Gaza." The owner approves how it is kept by merging the pull request that carries this. **Which line is meant is not settled**, and the file in this change is a placeholder.
+
+## The rule, exactly
+
+Let K be the areas. No point the service returns lies in K: not a new one, and not the one on the screen when it is sent back as `current`. Suggested places, when they come, keep to it with both their door and their stop on the street. The session's fallback, the middle by distance, needs the same check in `apps/session`.
+
+It is about where the point lies. Someone who stands in K still gets a point, outside it, and a route may pass through K. How often that happens is measured below and is a question for the owner.
+
+## How it is kept
+
+- `fair_point/keep_out.geojson` holds K. The service reads it when it starts, and does not start when the file is missing, empty or not clearly areas in degrees.
+- Every street point in K is taken out before anything is searched, so no search can return one. The search takes a `Ground`, which can only be had with the areas applied, and not a bare list of points.
+- A `current` in K is dropped, and the search answers afresh.
+- When every street in the middle is in K, the first look widens, doubling up to six times, until it finds an allowed street. The best trip found then bounds the second look, as always, so the answer is the best allowed point and not merely the first one.
+- The areas are applied at start and not when the data is built. A new line needs a new file and a restart, and the kept routing data stays good.
+- `/healthz` names the areas in force, so what a running service keeps out of can be checked from outside.
+
+The test is even-odd ray casting over all street points at once (358,000 points in 0.07 s). It agreed with Shapely on every one of 360,000 random points.
+
+## The file
+
+| | |
+| --- | --- |
+| Source | OpenStreetMap relations 12331025 (West Bank), 13950791 (no man's land around Latrun) and 1473938 (Gaza), by way of Overture Maps divisions, release 2026-12-16.0 |
+| Date | West Bank as of 2026-11-02, no man's land 2026-10-22, Gaza 2026-10-10 |
+| Licence | ODbL 1.0, © OpenStreetMap contributors, Overture Maps Foundation |
+| CRS | WGS84 (EPSG:4326), longitude first. Merged, widened and simplified in Israeli TM (EPSG:2039), where a metre is a metre |
+| Margin | Widened by 50 m, then simplified by at most 10 m. The result contains the source everywhere, with 40 m to spare at the least |
+| Size | 2,400 positions, 54 kB, small enough for the session's Worker to carry too |
+
+The margin has two jobs. It makes simplifying safe, because the simplified line can only err outwards. And it covers a line whose own position on the ground is not certain to the metre. The tests hold it: 120 places on the source's own line are inside, and 120 places 5 m beyond the file's line (43 to 62 m beyond the source's) are outside.
+
+## The placeholder, and what is open
+
+The file in this change is `green-line`: the West Bank with East Jerusalem, the no man's land around Latrun, and Gaza. It is the strictest reading, so nothing it allows could break the rule under another. It is not the owner's choice.
+
+1. **East Jerusalem** (70 km²). Green Line: out. Jerusalem's municipal line: in, and people there get points near home. A file for each is ready.
+2. **The no man's land around Latrun** (50 km²). It belongs to neither side of the 1949 line, and Shilat, Lapid, Neve Shalom and part of Maccabim-Re'ut stand in it.
+3. **When no allowed point is good**, for example when both people are inside. The service gives the best allowed point, however far. Whether to show it is open; the numbers below are for that.
+4. **Routes through the areas.** Unchanged here.
+
+## What it costs, measured
+
+To be filled from the first run on Israel's data.
+
+## Checks
+
+- Unit tests on the file, a hole, a shared corner, overlaps, and files that must be refused.
+- A property test: with a square kept out of the middle, for any two people, any modes and any `current`, the point is never in the square and is as good as trying every allowed street point.
+- On Israel's data, in the workflow: no answer lies in K, for the 92 seeded pairs and for 36 more beside and inside the line. The workflow file is unchanged.

@@ -1,0 +1,122 @@
+"""Where a meeting point must never be: areas read from a file, and the ground left without them.
+
+The owner's rule of 2026-12-27: the midpoint must never land on the West Bank or Gaza. Which
+line that means is the file's business and not this module's. ``keep_out.geojson`` beside it is
+the file in force; replacing it is the whole change. Without a valid file nothing starts.
+
+CRS: the file is WGS84 (EPSG:4326), longitude first, as GeoJSON always is. A point is tested
+against straight edges in degrees, which between two vertices of this file differ from the
+ground by far less than its margin.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+
+from .geo import LonLat, Points
+
+IN_FORCE = Path(__file__).with_name("keep_out.geojson")
+
+Mask = npt.NDArray[np.bool_]
+
+
+class BadKeepOutFile(ValueError):
+    """The file does not say clearly which areas to keep out of."""
+
+
+def _ring(value: object) -> Points:
+    try:
+        ring: Points = np.array(value, dtype=np.float64)
+    except (TypeError, ValueError) as error:
+        raise BadKeepOutFile("a ring is not a list of positions") from error
+    if ring.ndim != 2 or ring.shape[1] != 2 or len(ring) < 4:
+        raise BadKeepOutFile("a ring needs at least four positions of longitude and latitude")
+    if not np.array_equal(ring[0], ring[-1]):
+        raise BadKeepOutFile("a ring is not closed")
+    if not (np.abs(ring) <= (180.0, 90.0)).all():
+        raise BadKeepOutFile("a position is not in degrees, longitude first")
+    return ring
+
+
+def _polygons(geometry: Mapping[str, Any]) -> list[list[Points]]:
+    kind, coordinates = geometry.get("type"), geometry.get("coordinates")
+    if kind == "Polygon":
+        coordinates = [coordinates]
+    elif kind != "MultiPolygon":
+        raise BadKeepOutFile(f"cannot keep out of a {kind}")
+    if not isinstance(coordinates, list) or not all(isinstance(p, list) and p for p in coordinates):
+        raise BadKeepOutFile("a polygon without rings")
+    return [[_ring(ring) for ring in polygon] for polygon in coordinates]
+
+
+@dataclass(frozen=True)
+class KeepOut:
+    """Areas that no meeting point may lie in."""
+
+    name: str
+    polygons: tuple[tuple[Points, ...], ...]
+
+    @classmethod
+    def read(cls, path: Path) -> KeepOut:
+        """Read a GeoJSON file of areas.
+
+        :raises BadKeepOutFile: when it holds no area, or anything that is not one
+        """
+        value = json.loads(path.read_text(encoding="utf-8"))
+        features = value.get("features") if isinstance(value, dict) else None
+        if not isinstance(features, list) or not features:
+            raise BadKeepOutFile("not a collection of areas")
+        polygons: list[tuple[Points, ...]] = []
+        names = []
+        for feature in features:
+            polygons += [tuple(rings) for rings in _polygons(feature.get("geometry") or {})]
+            names.append(str((feature.get("properties") or {}).get("name", "unnamed")))
+        return cls("+".join(names), tuple(polygons))
+
+    def contains(self, points: Points) -> Mask:
+        """Which points lie inside an area. A hole in an area is outside it."""
+        inside = np.zeros(len(points), dtype=bool)
+        if len(points) == 0:
+            return inside
+        order = np.argsort(points[:, 1], kind="stable")
+        lon, lat = points[order, 0], points[order, 1]
+        for rings in self.polygons:
+            odd = np.zeros(len(points), dtype=bool)
+            for ring in rings:
+                # Each edge concerns only the points between its two latitudes, which are
+                # neighbours once sorted. Half-open, so that a shared vertex counts once.
+                south = np.minimum(ring[:-1, 1], ring[1:, 1])
+                north = np.maximum(ring[:-1, 1], ring[1:, 1])
+                first = np.searchsorted(lat, south, side="left")
+                last = np.searchsorted(lat, north, side="left")
+                for edge in np.flatnonzero(first < last):
+                    (x1, y1), (x2, y2) = ring[edge], ring[edge + 1]
+                    span = slice(int(first[edge]), int(last[edge]))
+                    odd[span] ^= lon[span] < x1 + (lat[span] - y1) * (x2 - x1) / (y2 - y1)
+            inside[order] |= odd
+        return inside
+
+    def holds(self, place: LonLat) -> bool:
+        """Whether one place lies inside an area."""
+        return bool(self.contains(np.array([place], dtype=np.float64))[0])
+
+
+@dataclass(frozen=True)
+class Ground:
+    """Where people may be sent. Made by :func:`allowed_ground` only."""
+
+    street_points: Points
+    keep_out: KeepOut
+
+
+def allowed_ground(street_points: Points, keep_out: KeepOut) -> Ground:
+    """The street points outside every area to keep out of."""
+    allowed: Points = np.asarray(street_points)[~keep_out.contains(street_points)]
+    return Ground(allowed, keep_out)
