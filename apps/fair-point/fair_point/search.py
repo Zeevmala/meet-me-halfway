@@ -6,7 +6,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
-import numpy.typing as npt
 
 from .candidates import CELL_M, Mask, near_any, thin_to_count, within_each
 from .engine import TOP_SPEED_M_S, TravelTimes
@@ -122,12 +121,6 @@ def everyones_seconds(
     return seconds
 
 
-def _as_one(points: Points) -> npt.NDArray[np.complex128]:
-    """Each point as one number, so that points can be looked up in one another."""
-    one: npt.NDArray[np.complex128] = points[:, 0] + 1j * points[:, 1]
-    return one
-
-
 def _keeps(current_longest: float, best_longest: float, settings: Settings) -> bool:
     if not np.isfinite(current_longest):
         return False
@@ -220,8 +213,7 @@ def find_fair_point(
         leaders = leaders[np.isfinite(longest[leaders]) & (looked_at[leaders] > CELL_M)]
         if len(leaders) == 0 or passes >= settings.max_passes:
             break
-        near = near_any(zone, points[leaders], 1.5 * looked_at[leaders])
-        pool = near[~np.isin(_as_one(near), _as_one(points))]
+        pool = near_any(zone, points[leaders], 1.5 * looked_at[leaders])
         looked_at[leaders] = CELL_M
 
     if current is not None:

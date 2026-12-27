@@ -134,7 +134,20 @@ So it is not one odd pair. It probably explains part of the walks on which OSRM 
 
 A fast trunk road, or one of unknown limit, stays closed to both. For Be'er Sheva that has a price: many of its rides would be shorter on trunk roads with a limit of 80 or 90. Suggesting those to people who are only going to meet is a safety choice, and this is the careful side of it. A limit is a stand-in for how a road feels, so a trip can still lead along an unpleasant one. The stock profiles do that already on primary roads of any speed.
 
-**Held by.** A small map with one way of each kind, routed by OSRM itself in both modes. On the real data: the Haifa walk at most 100 minutes, the Haifa ride at most 14, and a table of trips against the straight line for both modes in every region, so that the next gap shows.
+**Result on Israel's data.** The Haifa pair is 74 minutes apart instead of 218, and each of the two now walks 38 instead of 87 and 128. The Haifa ride takes 9 minutes. Of the 92 pairs, seven have a longest trip at least a minute shorter, five of them in Haifa.
+
+2,000 trips for each mode and region, as a multiple of what the straight line would take:
+
+| | Walking, median | over 3 times | Cycling, median | over 3 times |
+| --- | --- | --- | --- | --- |
+| Gush Dan | 1.3 | 2.2% | 1.5 | 1.4% |
+| Jerusalem | 1.4 | 1.9% | 1.6 | 1.2% |
+| Haifa | 1.4 | 1.8% | 1.9 | 5.2% |
+| Be'er Sheva | 1.3 | 2.2% | 1.5 | 2.9% |
+
+What is left over 3 times was not looked into one by one. Motorways, railways and streams with few crossings do that for real.
+
+**Held by.** A small map with one way of each kind, routed by OSRM itself in both modes. On the real data: the Haifa walk at most 100 minutes, the Haifa ride at most 14, and the table above in every run, so that the next gap shows.
 
 ## Defaults
 
@@ -144,6 +157,7 @@ Each is mine, not the owner's, and each is one constant.
 - Candidate cell **100 m**, moved at most **100 m**; a person moved at most **500 m**. Zone reach **1.6** and **2.0**, at least 300 m wide for people who stand close together.
 - Up to **400** candidates a pass, following the best **4**. The workflow reports other numbers beside it.
 - Top speeds for the bound: 110, 21 and 5 km/h, above anything the three OSRM profiles use, and the search uses **60%** of them. The full speeds are a proof, and the reference in the workflow uses them. Nobody averages them in a straight line, and at 60% the search took two thirds of the time and lost nothing on the measured pairs.
+- A later pass may ask about a point again. Leaving out those already asked was tried on 2026-12-27: it saved 8 ms at the median and put one pair of 92 half a minute further from the best, because the thinning then falls on other points.
 - Two worker processes.
 - Two to five people accepted, because a session holds five.
 - The image is published only when someone runs the workflow by hand on `main` and ticks "publish". A schedule comes with the first deployment; until then nothing would use it.
