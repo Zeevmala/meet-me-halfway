@@ -27,7 +27,8 @@ import numpy as np
 from .candidates import CELL_M, thin_to_count, within_each
 from .data import RoutingData, open_data
 from .fairness import Seconds, longest_trips, pick_fairest
-from .geo import LonLat, Points, centre_of, distances_m
+from .geo import METRES_PER_DEGREE_LAT, LonLat, Points, centre_of, distances_m
+from .keep_out import IN_FORCE, KeepOut
 from .search import (
     Person,
     Settings,
@@ -76,6 +77,10 @@ PLANS: tuple[Plan, ...] = (
 )
 INTERCITY_GROUP = "driving, two cities"
 INTERCITY_EACH = 2
+
+BESIDE_THE_LINE_M = 3_000.0
+LINE_PAIRS = 12
+"""Pairs of each kind near the areas no meeting point may lie in."""
 
 
 @dataclass(frozen=True)
@@ -130,6 +135,53 @@ def draw_pairs(
     return pairs
 
 
+def _metres_to(line: Points, points: Points) -> Seconds:
+    """How far each point is from the nearest of a line's points."""
+    nearest = np.full(len(points), np.inf)
+    # CRS: a local flat approximation of WGS84 at the points' own latitude, good to a
+    # percent over the few kilometres that matter here.
+    east = METRES_PER_DEGREE_LAT * math.cos(math.radians(31.9))
+    x, y = points[:, 0] * east, points[:, 1] * METRES_PER_DEGREE_LAT
+    for lon, lat in line:
+        nearest = np.minimum(nearest, np.hypot(x - lon * east, y - lat * METRES_PER_DEGREE_LAT))
+    return nearest
+
+
+def draw_line_pairs(data: RoutingData, seed: int) -> list[Pair]:
+    """Seeded pairs of drivers beside and inside the areas, 2 to 20 km apart.
+
+    They show what the rule costs, and what it leaves people with where little is allowed.
+    """
+    chance = random.Random(seed)
+    streets = np.asarray(data.street_points)
+    vertices = [ring for rings in data.ground.keep_out.polygons for ring in rings]
+    if not vertices:
+        return []
+    inside = data.ground.keep_out.contains(streets)
+    beside = ~inside & (_metres_to(np.concatenate(vertices), streets) <= BESIDE_THE_LINE_M)
+    kinds = (
+        ("both beside the line", beside, beside),
+        ("one inside", beside, inside),
+        ("both inside", inside, inside),
+    )
+    pairs: list[Pair] = []
+    for group, one, other in kinds:
+        firsts, seconds = streets[one], streets[other]
+        while len(firsts) > 0 and sum(pair.group == group for pair in pairs) < LINE_PAIRS:
+            first = firsts[chance.randrange(len(firsts))]
+            apart = distances_m(seconds, float(first[0]), float(first[1]))
+            choices = np.flatnonzero((apart >= 2_000) & (apart <= 20_000))
+            if len(choices) == 0:
+                continue
+            second = seconds[choices[chance.randrange(len(choices))]]
+            people = (
+                Person("a", float(first[0]), float(first[1]), "driving"),
+                Person("b", float(second[0]), float(second[1]), "driving"),
+            )
+            pairs.append(Pair(group, "the line", people))
+    return pairs
+
+
 @dataclass(frozen=True)
 class Reply:
     """What the service answered, and how long the caller waited."""
@@ -157,7 +209,7 @@ def ask(url: str, token: str, people: Sequence[Person]) -> Reply:
 
 
 def reference(
-    data: RoutingData, people: Sequence[Person], longest_s: float
+    data: RoutingData, people: Sequence[Person], longest_s: float, street_points: Points
 ) -> tuple[Seconds, float]:
     """Everyone's times to every street point that could beat a longest trip of ``longest_s``.
 
@@ -168,9 +220,9 @@ def reference(
     locations = np.array([(person.lon, person.lat) for person in people])
     settings = Settings(top_speed_share=1.0)
     zone = within_each(
-        data.street_points, locations, reachable_radii_m(people, longest_s, settings)
-    ) | within_each(data.street_points, locations, middle_radii_m(people, settings))
-    points, spacing = thin_to_count(data.street_points[zone], REFERENCE_POINTS, CELL_M)
+        street_points, locations, reachable_radii_m(people, longest_s, settings)
+    ) | within_each(street_points, locations, middle_radii_m(people, settings))
+    points, spacing = thin_to_count(street_points[zone], REFERENCE_POINTS, CELL_M)
     seconds = [
         everyones_seconds(data.times, people, points[start : start + REFERENCE_CHUNK], settings)
         for start in range(0, len(points), REFERENCE_CHUNK)
@@ -182,6 +234,99 @@ def _place(lonlat: LonLat) -> Points:
     return np.array([lonlat], dtype=np.float64)
 
 
+def _share_inside(line: Points, keep_out: KeepOut) -> float:
+    """The share of a way's length that lies in the areas, judged at each piece's middle."""
+    if len(line) < 2:
+        return 0.0
+    middles = (line[1:] + line[:-1]) / 2
+    steps = line[1:] - line[:-1]
+    steps[:, 0] *= np.cos(np.radians(middles[:, 1]))
+    lengths = np.hypot(steps[:, 0], steps[:, 1])
+    total = float(lengths.sum())
+    return float(lengths[keep_out.contains(middles)].sum()) / total if total > 0 else 0.0
+
+
+def line_row(data: RoutingData, pair: Pair, reply: Reply) -> dict[str, Any]:
+    """What the rule on where a point may be means for one answer.
+
+    ``without_rule_s`` is the longest trip to the best street point if every one were allowed.
+    ``route_inside`` is the share of each person's own way that lies in the areas. The rule
+    says where a point may be and nothing about the way there.
+    """
+    row: dict[str, Any] = {"group": pair.group, "where": pair.where, "status": reply.status}
+    if reply.status != 200:
+        return row | {"error": reply.body.get("error")}
+    point = (float(reply.body["point"]["lng"]), float(reply.body["point"]["lat"]))
+    told = [float(entry["seconds"]) for entry in reply.body["people"]]
+    every, _ = reference(data, pair.people, max(told), np.asarray(data.street_points))
+    keep_out = data.ground.keep_out
+    lines = [
+        data.times.route_line(p.mode, _place((p.lon, p.lat))[0], _place(point)[0])
+        for p in pair.people
+    ]
+    return row | {
+        "places_lon_lat": [[round(p.lon, 5), round(p.lat, 5)] for p in pair.people],
+        "point_lon_lat": list(point),
+        "seconds": told,
+        "without_rule_s": float(longest_trips(every).min()),
+        "point_inside": keep_out.holds(point),
+        "people_inside": [keep_out.holds((p.lon, p.lat)) for p in pair.people],
+        "route_inside": [round(_share_inside(line, keep_out), 3) for line in lines],
+    }
+
+
+def line_summary(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """What the rule costs by kind of pair, and that no point lies where none may."""
+    groups: dict[str, Any] = {}
+    for group, members in _by_group(rows).items():
+        good = [row for row in members if row["status"] == 200]
+        costs = [max(row["seconds"]) - row["without_rule_s"] for row in good]
+        # Someone who stands inside has to drive out; only a way that goes in counts here.
+        through = [
+            any(
+                share > 0 and not inside
+                for share, inside in zip(row["route_inside"], row["people_inside"], strict=True)
+            )
+            for row in good
+        ]
+        groups[group] = {
+            "pairs": len(members),
+            "errors": len(members) - len(good),
+            "points_inside": sum(row["point_inside"] for row in good),
+            "cost_p50_s": percentile(costs, 50) if costs else None,
+            "cost_max_s": max(costs) if costs else None,
+            "longest_p50_s": percentile([max(row["seconds"]) for row in good], 50)
+            if good
+            else None,
+            "through_share": sum(through) / len(good) if good else None,
+        }
+    checks = {"no point inside": all(block["points_inside"] == 0 for block in groups.values())}
+    return {"groups": groups, "checks": checks}
+
+
+def line_markdown(summary: Mapping[str, Any], name: str) -> str:
+    """The rule's report as a job summary."""
+    out = [
+        f"## Where no point may be ({name})",
+        "",
+        _verdict(summary["checks"]),
+        "",
+        "| Pairs | n | Errors | Points inside | Longest trip, p50 | The rule adds, p50 | max "
+        "| Someone outside is routed through |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for group, block in summary["groups"].items():
+        if block["cost_p50_s"] is None:
+            out.append(f"| {group} | {block['pairs']} | {block['errors']} | | | | | |")
+            continue
+        out.append(
+            f"| {group} | {block['pairs']} | {block['errors']} | {block['points_inside']} "
+            f"| {block['longest_p50_s'] / 60:.1f} min | {block['cost_p50_s'] / 60:.1f} min "
+            f"| {block['cost_max_s'] / 60:.1f} min | {block['through_share'] * 100:.0f}% |"
+        )
+    return "\n".join(out) + "\n"
+
+
 def accuracy_row(data: RoutingData, pair: Pair, reply: Reply) -> dict[str, Any]:
     """Everything measured about one answer."""
     row: dict[str, Any] = {"group": pair.group, "where": pair.where, "status": reply.status}
@@ -190,7 +335,7 @@ def accuracy_row(data: RoutingData, pair: Pair, reply: Reply) -> dict[str, Any]:
     people = pair.people
     point = (float(reply.body["point"]["lng"]), float(reply.body["point"]["lat"]))
     told = [float(entry["seconds"]) for entry in reply.body["people"]]
-    every, spacing = reference(data, people, max(told))
+    every, spacing = reference(data, people, max(told), data.ground.street_points)
     best = float(longest_trips(every).min())
     routed, moved = [], []
     for person in people:
@@ -308,7 +453,7 @@ def variants_table(
         behind, spent, passes = [], [], []
         for pair, best in zip(pairs, best_s, strict=True):
             started = time.perf_counter()
-            found = find_fair_point(pair.people, data.street_points, data.times, settings)
+            found = find_fair_point(pair.people, data.ground, data.times, settings)
             spent.append(time.perf_counter() - started)
             behind.append(max(found.seconds) - best)
             passes.append(found.passes)
@@ -427,12 +572,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--report-only", action="store_true")
     arguments = parser.parse_args(argv)
     token = os.environ["FAIR_POINT_TOKEN"]
-    data = open_data(arguments.data)
+    data = open_data(arguments.data, KeepOut.read(IN_FORCE))
     pairs = draw_pairs(data.street_points, REGIONS, SEED)
     first = ask(arguments.url, token, pairs[0].people)
     if arguments.what == "accuracy":
-        rows = [accuracy_row(data, pair, ask(arguments.url, token, pair.people)) for pair in pairs]
+        replies = [(pair, ask(arguments.url, token, pair.people)) for pair in pairs]
+        rows = [accuracy_row(data, pair, reply) for pair, reply in replies]
         report = accuracy_summary(rows)
+        beside = [
+            (pair, ask(arguments.url, token, pair.people)) for pair in draw_line_pairs(data, SEED)
+        ]
+        line_rows = [line_row(data, pair, reply) for pair, reply in [*replies, *beside]]
+        line = line_summary(line_rows)
         answered = [(pair, row) for pair, row in zip(pairs, rows, strict=True) if "best_s" in row]
         variants = (
             variants_table(data, [p for p, _ in answered], [row["best_s"] for _, row in answered])
@@ -440,7 +591,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             else []
         )
         text = accuracy_markdown(report, variants)
-        report |= {"variants": variants, "rows": rows}
+        text += "\n" + line_markdown(line, data.ground.keep_out.name)
+        report["checks"] |= line["checks"]
+        report |= {"line": line["groups"], "variants": variants, "rows": rows}
+        for row in line_rows:
+            print("KEEP_OUT_ROW", json.dumps(row))
     else:
         report = speed_summary(
             [(pair, ask(arguments.url, token, pair.people)) for pair in pairs], first.waited_s

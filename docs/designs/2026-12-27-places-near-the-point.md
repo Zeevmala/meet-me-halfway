@@ -71,7 +71,7 @@ The fingerprint is a digest of the modules that decide what a place is, committe
 
 **This departs from the plan's "static files per H3 cell".** The plan had the session object reading venue files. It cannot say what a place costs anyone without the routing engine, and the engine already sits beside a data folder. Cells exist to avoid downloading a whole country, and here nothing is downloaded: Israel's list is a few megabytes in the image. What the plan wanted from them stays: open data, built ahead, no vendor asked per request, no database. If phones ever browse places on their own, the same list can be cut into cells then.
 
-**Leaving areas out.** `--leave-out areas.geojson` drops street points and places inside the given polygons. No list is given and none is suggested here: which areas a point must stay out of is the owner's open decision (`DECISIONS.md`, 2026-12-26). It does not keep a route out of them.
+**Areas no point may be in.** The rule for the point (`2026-12-27-keep-out-areas.md`) holds for places as well, with both the door and the stop. It is applied when the service starts, from the same file, so a change of line needs no new data.
 
 Overture keeps only its latest releases online, so the build takes the newest and records which.
 

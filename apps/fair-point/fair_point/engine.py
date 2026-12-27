@@ -102,3 +102,15 @@ class OsrmTravelTimes:
         pair = [(float(place[0]), float(place[1])) for place in (origin, target)]
         response = self._engines[mode].Route(osrm.RouteParameters(coordinates=pair))
         return float(response["routes"][0]["duration"])
+
+    def route_line(self, mode: str, origin: Points, target: Points) -> Points:
+        """The way OSRM's own route goes, as WGS84 lon, lat, to see what it passes through."""
+        pair = [(float(place[0]), float(place[1])) for place in (origin, target)]
+        response = self._engines[mode].Route(
+            osrm.RouteParameters(coordinates=pair, geometries="geojson", overview="full")
+        )
+        line: Points = np.array(
+            [tuple(place) for place in response["routes"][0]["geometry"]["coordinates"]],
+            dtype=np.float64,
+        )
+        return line
