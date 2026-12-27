@@ -41,7 +41,7 @@ A large park or beach has no one place. Its edge is cut into stretches of about 
 2. Everyone's time to each of them **and to the point itself**, in the same table, one request per travel mode. The difference is what the place costs. Taking the point's times from an earlier answer would mix in how far people moved since.
 3. A place is dropped when it makes the longest trip more than 5 minutes longer than the point does. (The first draft said 3. That is 250 m on foot, and left four walking pairs in ten with fewer than three places.)
 4. The rest are ordered by the whole minutes they add to the longest trip. A difference under a minute is not one a person sees, or one free-flow times can support. Within a minute: a place with a name first, in any script, then one that both sources know, then the nearest to the point.
-5. Six are taken: the best of each group, then down the order, with at most two of a kind, at most one bench, car park or petrol station, and at most one nameless place of a kind, so no two rows read the same. They are listed in the order of step 4.
+5. Six are taken: the best of each group, then down the order, with at most two of a kind, at most one bench, car park or petrol station, and never two of a kind that would read the same: two without a name, or two branches of one chain. They are listed in the order of step 4.
 
 **How the trade-off shows.** Each place carries, for each person, the seconds to it and the seconds more (or less) than to the point. The client says "no extra time" under half a minute, and otherwise names the person: "+3 min for Dana".
 
@@ -65,7 +65,7 @@ Of a merged pair, OpenStreetMap gives the position and Overture the address, and
 
 ## The data folder
 
-Two files beside the street points: `places.npy`, one fixed-size row per place (coordinates, stop, kind, order), and `places.jsonl`, the names. The service maps both and reads a name only when it is shown. The manifest gains the Overture release, the number of places and a fingerprint of the place rules, and the service refuses a folder built by other rules.
+Two files beside the street points: `places.npy`, one fixed-size row per place (coordinates, stop, kind, order), and `places.jsonl`, the names. The service maps both and reads the names of the places it weighs and no others. The manifest gains the Overture release, the number of places and a fingerprint of the place rules, and the service refuses a folder built by other rules.
 
 The fingerprint is a digest of the modules that decide what a place is, committed as a constant in `data.py`. A test fails until it matches them. `data.py` is one of the files the workflow keys its kept data on, so a changed rule always builds new data, and no workflow file has to change for this slice.
 
