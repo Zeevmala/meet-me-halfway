@@ -270,7 +270,9 @@ test("a refused location says what to do", async ({ browser }) => {
 test("the browser accepts every font the map asks for", async ({ browser }) => {
   const { page } = await phone(browser, TEL_AVIV);
   const stacks = MAP_STYLE.layers.flatMap((layer) =>
-    layer.type === "symbol" ? [layer.layout?.["text-font"] as string[]] : [],
+    layer.type === "symbol" && layer.layout?.["text-font"] !== undefined
+      ? [layer.layout["text-font"] as string[]]
+      : [],
   );
   expect(stacks.length).toBeGreaterThan(3);
   const sizes = await page.evaluate(
