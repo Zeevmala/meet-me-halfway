@@ -10,6 +10,8 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "ANN", "D1", "RUF"]
+# Hebrew letters, quotes and a dash that ruff takes for mistyped Latin ones. The names need them.
+allowed-confusables = ["ו", "ס", "י", "ן", "׳", "’", "‘", "–"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["D1"]

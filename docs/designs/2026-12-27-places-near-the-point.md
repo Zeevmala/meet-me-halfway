@@ -59,7 +59,7 @@ When `name` is null the client shows the kind and the sign: "Café · קפה נ�
 
 ## Merging duplicates
 
-The same café is often in both sources, or twice in Overture, once in each script. Two entries are one place when they are in the same group, within 75 m, and their names agree. Names are compared by their consonants, in one alphabet: Hebrew letters and Latin spellings both become a short consonant key ("ארומה" and "Aroma" are both `RM`), with the food words, "branch", and the town's name taken out first, because they are what neighbours share. A key under two letters is too little to agree on, so those need the same written name. Two entries within 75 m that share a phone number and a group are one place too, unless both have names in the same script that disagree: a mall's shops can share its number.
+The same café is often in both sources, or twice in Overture, once in each script. Two entries are one place when they are in the same group, within 75 m, and their names agree. Names are compared by their consonants, in one alphabet: Hebrew letters and Latin spellings both become a short consonant key ("ארומה" and "Aroma" are both `RM`), with the food words, "branch", and the town's name taken out first, because they are what neighbours share. A key under two letters is too little to agree on, so those need the same written name. Two entries that share a phone number need only one telling word in common. The phone alone is not enough: tried on Overture's own duplicates, it joined places that one owner runs side by side.
 
 Of a merged pair, OpenStreetMap gives the position and Overture the address, and each fills the other's gaps.
 
