@@ -32,7 +32,7 @@ class Quiet(WSGIRequestHandler):
 
 @pytest.fixture(scope="module")
 def url(town: RoutingData) -> Iterator[str]:
-    app = create_app(town.street_points, town.times, None, TOKEN)
+    app = create_app(town.ground, town.times, None, TOKEN)
     with make_server("127.0.0.1", 0, app, handler_class=Quiet) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

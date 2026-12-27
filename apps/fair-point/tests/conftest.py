@@ -16,6 +16,7 @@ from fair_point.candidates import thin_to_lattice
 from fair_point.data import RoutingData, open_data
 from fair_point.engine import Table
 from fair_point.geo import LonLat, Points, distances_m
+from fair_point.keep_out import IN_FORCE, Ground, KeepOut
 
 settings.register_profile("gate", derandomize=True, deadline=None, max_examples=60)
 settings.load_profile("gate")
@@ -102,7 +103,7 @@ def town_folder(town_pbf: Path, tmp_path_factory: pytest.TempPathFactory) -> Pat
 
 @pytest.fixture(scope="session")
 def town(town_folder: Path) -> RoutingData:
-    return open_data(town_folder)
+    return open_data(town_folder, KeepOut.read(IN_FORCE))
 
 
 SPEED_M_S = {"driving": 9.0, "cycling": 4.2, "walking": 1.4}
@@ -126,9 +127,10 @@ class StraightLines:
 
 
 @pytest.fixture(scope="session")
-def open_ground() -> Points:
-    """One point in nearly every 100 m cell of a 20 by 20 km square."""
+def open_ground() -> Ground:
+    """One point in nearly every 100 m cell of a 20 by 20 km square, all of it allowed."""
     chance = np.random.default_rng(7)
     lon = chance.uniform(34.70, 34.91, 120_000)
     lat = chance.uniform(31.95, 32.13, 120_000)
-    return thin_to_lattice(np.column_stack([lon, lat]), 100.0)
+    points = thin_to_lattice(np.column_stack([lon, lat]), 100.0)
+    return Ground(points, KeepOut("none", ()))

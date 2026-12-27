@@ -19,6 +19,7 @@ import osrm
 
 from .data import STREET_POINTS, Manifest, open_data, write_manifest
 from .engine import PROFILES, engine_version
+from .keep_out import IN_FORCE, KeepOut
 from .street_points import extract_street_points
 
 # Files the preparation writes for its own later steps. OSRM does not read them to answer.
@@ -82,7 +83,7 @@ def build(pbf: Path, out: Path) -> Manifest:
         md5 = hashlib.file_digest(handle, "md5").hexdigest()
     manifest = Manifest(data_date(pbf), engine_version(), len(street_points), md5)
     write_manifest(out, manifest)
-    open_data(out)
+    open_data(out, KeepOut.read(IN_FORCE))
     return manifest
 
 

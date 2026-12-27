@@ -7,10 +7,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .candidates import CELL_M, near_any, thin_to_count, within_each
+from .candidates import CELL_M, Mask, near_any, thin_to_count, within_each
 from .engine import TOP_SPEED_M_S, TravelTimes
 from .fairness import Seconds, longest_trips, pick_fairest
 from .geo import LonLat, Points, centre_of, distances_m
+from .keep_out import Ground
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class Settings:
     max_point_moved_m: float = 100.0
     keep_within_s: float = 60.0
     keep_within_share: float = 0.05
+    widenings: int = 6
 
 
 @dataclass(frozen=True)
@@ -126,9 +128,26 @@ def _keeps(current_longest: float, best_longest: float, settings: Settings) -> b
     return current_longest - best_longest < margin
 
 
+def first_look(people: Sequence[Person], ground: Ground, settings: Settings) -> Mask:
+    """The street points in the middle, or in a wider zone when the middle holds none.
+
+    A middle can be empty because every street in it lies where no meeting point may be. Each
+    step doubles the zone. How far it had to go does not matter for the answer: the best trip
+    found then bounds the second look, which covers every better point there is.
+    """
+    locations = _locations(people)
+    radii = middle_radii_m(people, settings)
+    for _ in range(settings.widenings + 1):
+        zone = within_each(ground.street_points, locations, radii)
+        if zone.any():
+            break
+        radii = radii * 2
+    return zone
+
+
 def find_fair_point(
     people: Sequence[Person],
-    street_points: Points,
+    ground: Ground,
     times: TravelTimes,
     settings: Settings | None = None,
     current: LonLat | None = None,
@@ -143,16 +162,21 @@ def find_fair_point(
     The tolerance rule is applied once, at the end, over everything evaluated: refining around
     a tolerance pick would let the search drift away from the fair point.
 
-    :param street_points: every candidate, one per ``CELL_M`` lattice cell
-    :param current: the point the group sees now; it is kept unless another is clearly better
+    :param ground: every candidate, one per ``CELL_M`` lattice cell, without those where no
+        meeting point may be
+    :param current: the point the group sees now; it is kept unless another is clearly better,
+        and never when it lies where no meeting point may be
     :raises OutsideArea: when someone is not near a road
     :raises NoFairPoint: when no candidate serves everyone
     """
     if len(people) < 2:
         raise ValueError("a fair point needs at least two people")
     settings = settings or Settings()
+    if current is not None and ground.keep_out.holds(current):
+        current = None
+    street_points = ground.street_points
     locations = _locations(people)
-    middle = within_each(street_points, locations, middle_radii_m(people, settings))
+    middle = first_look(people, ground, settings)
     if not middle.any():
         everyones_seconds(times, people, np.array([centre_of(locations)]), settings)
         raise NoFairPoint
