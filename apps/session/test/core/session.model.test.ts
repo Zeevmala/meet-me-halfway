@@ -1014,38 +1014,34 @@ function setupTwoPeople(): { model: Model; real: Real } {
   return { model, real };
 }
 
-it("agrees with the model for every order of inputs", async () => {
-  // Compatibility: fast-check 5 reports a failed property by rejecting the
-  // promise `assert` returns. Not awaited, a failure is not this test's.
-  await fc.assert(
-    // Compatibility: fast-check 4 and later keep sequences short unless the
-    // size is given, even with maxCommands set.
-    fc.property(
-      fc.commands(commands, { maxCommands: 60, size: "max" }),
-      (cmds) => {
-        fc.modelRun(setup, cmds);
-      },
-    ),
-    { seed: 42, numRuns: 500 },
-  );
-  await fc.assert(
-    fc.property(
-      fc.commands(meetingCommands, { maxCommands: 60, size: "max" }),
-      (cmds) => {
-        fc.modelRun(setupTwoPeople, cmds);
-      },
-    ),
-    { seed: 42, numRuns: 500 },
-  );
-  await fc.assert(
-    fc.property(
-      fc.commands(commands, { maxCommands: 60, size: "max" }),
-      (cmds) => {
-        fc.modelRun(setupCrowded, cmds);
-      },
-    ),
-    { seed: 42, numRuns: 200 },
-  );
+/** Long enough for a slow runner. A set takes two to three seconds. */
+const TIMEOUT_MS = 30_000;
+
+it.each([
+  ["from an empty session", setup, commands, 500],
+  ["with two people and a meeting point", setupTwoPeople, meetingCommands, 500],
+  ["with almost no room for another connection", setupCrowded, commands, 200],
+] as const)(
+  "agrees with the model for every order of inputs, %s",
+  async (_name, start, inputs, numRuns) => {
+    // Compatibility: fast-check 5 reports a failed property by rejecting the
+    // promise `assert` returns. Not awaited, a failure is not this test's.
+    await fc.assert(
+      // Compatibility: fast-check 4 and later keep sequences short unless the
+      // size is given, even with maxCommands set.
+      fc.property(
+        fc.commands([...inputs], { maxCommands: 60, size: "max" }),
+        (cmds) => {
+          fc.modelRun(start, cmds);
+        },
+      ),
+      { seed: 42, numRuns },
+    );
+  },
+  TIMEOUT_MS,
+);
+
+it("reached every situation those runs are for", () => {
   console.info("model test reached", reached);
   for (const [situation, times] of Object.entries(reached)) {
     expect(times, `the runs never reached: ${situation}`).toBeGreaterThan(0);
