@@ -137,13 +137,43 @@ Build only: `pyarrow`, to read Overture's files from its public bucket. The serv
 | Wrongly merged pairs, in a seeded sample of 50 read by hand | at most 2 |
 | The same place listed twice, in a seeded sample of 50 lists read by hand | at most 2 lists |
 
+## Results, 2026-12-27
+
+Map data of 2026-12-26 with Overture's release of 2026-12-16. 46,942 places: 47,325 read from OpenStreetMap and 29,413 from Overture, 2,305 of them known to both.
+
+| | Tel Aviv | Jerusalem | Haifa | Be'er Sheva | Elsewhere | English name |
+| --- | --- | --- | --- | --- | --- | --- |
+| Cafés | 650 | 234 | 190 | 55 | 2,504 | 64% |
+| Restaurants | 1,510 | 637 | 550 | 211 | 7,173 | 55% |
+| Bars | 450 | 118 | 121 | 68 | 842 | 69% |
+| Parks | 597 | 820 | 256 | 547 | 11,894 | 12% |
+| Benches | 563 | 177 | 317 | 48 | 3,762 | |
+
+The other seven kinds are in the workflow's log. Each stretch of a large park counts.
+
+| Line | Result | |
+| --- | --- | --- |
+| Both driving, one city: 90% with three named places | 100% of 20 | holds |
+| Driving and cycling: 90% | 92% of 12 | holds |
+| Driving and walking: 90% | **75% of 16** | missed |
+| Both cycling: 80% | 100% of 16 | holds |
+| Both walking: 60% | **56% of 16** | missed by one pair |
+| Two cities: 60% with three places | 67% of 12 | holds |
+| p95 at most 0.25 s at 0.5 CPU | 0.07 to 0.10 s | holds |
+| Wrong merges in 50 read by hand: at most 2 | none sure, one in doubt | holds, after three in the first run |
+| Lists with the same place twice: at most 2 in 50 | none in 92 | holds, after two in the first run |
+
+**Why two are missed.** The workflow writes down everything it weighed for each short list, and all eleven short lists with a walker were read. In ten, at most one café, restaurant, bar or mall can be reached within the five minutes, and it was offered. The nearest café is 440 m to 2 km away, and seven of the ten are in Be'er Sheva. The eleventh is the Haifa walk that the walking routes themselves broke. So the lists show what there is, and the lines were set too high: the simulation behind them stood people at bus stops, and the check stands them on any street. The lines are left as they were, so the check stays red until the owner has said whether short lists are fine there.
+
+One list was short for another reason. A cyclist in Haifa was sent 20 minutes around for cafés 100 m from the point, because the bicycle data left out the main street between them. That is mended with the walking routes, in the change after this one.
+
 ## Defaults
 
 Each is mine and each is one constant: the twelve kinds; confidence 0.7; unnamed car parks from 400 m² and parks from 1,000 m²; 2 km, six per kind; 5 minutes; six places, two of a kind; stop within 150 m, 400 m for a beach; merging within 75 m; stretches of 400 m.
 
 ## What this does not show
 
-- Whether a listed place exists, is open, or is any good. Overture's café count was never held against the street. The owner gets a sample to judge.
+- Whether a listed place exists, is open, is what its source calls it (a stationery shop in Haifa comes as a bar), or is any good. Overture's café count was never held against the street. The owner gets a sample to judge.
 - Whether a street-side stop is a place a car may wait.
 
 ## Challenges (design-skeptic, 2026-12-27)
