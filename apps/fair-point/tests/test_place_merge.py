@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -87,7 +89,7 @@ entries = st.lists(
 
 @given(entries, st.randoms(use_true_random=False))
 def test_the_order_of_the_input_changes_nothing(
-    rows: list[SourcePlace], chance: st.random.Random
+    rows: list[SourcePlace], chance: random.Random
 ) -> None:
     shuffled = rows.copy()
     chance.shuffle(shuffled)

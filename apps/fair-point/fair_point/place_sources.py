@@ -74,12 +74,12 @@ def read_osm_places(pbf: Path) -> list[MappedPlace]:
         tags = {tag.k: tag.v for tag in thing.tags}
         if osm_kind(tags) is None:
             continue
-        if thing.is_node():
+        if isinstance(thing, osmium.osm.Node):
             if thing.location.valid():
                 location = thing.location
                 place = _osm_place(f"osm:n{thing.id}", tags, location.lon, location.lat)
                 found.append(MappedPlace(place))
-        elif thing.is_area():
+        elif isinstance(thing, osmium.osm.Area):
             rings = [
                 np.array([(node.lon, node.lat) for node in ring], dtype=np.float64)
                 for ring in thing.outer_rings()
@@ -108,6 +108,8 @@ def read_streets(pbf: Path) -> Streets:
     streets: list[list[LonLat]] = []
     barriers: list[list[LonLat]] = []
     for way in ways:
+        if not isinstance(way, osmium.osm.Way):
+            continue
         meetable, barrier = is_meetable(way.tags), _is_barrier(way.tags)
         if meetable or barrier:
             line = [(n.location.lon, n.location.lat) for n in way.nodes if n.location.valid()]
