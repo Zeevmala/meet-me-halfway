@@ -22,7 +22,7 @@ const at = (latitude: number, longitude: number) => ({
 async function picture(page: Page, name: string): Promise<void> {
   await settled(page);
   await page.screenshot({
-    path: `${PICTURES}/${name}.jpg`,
+    path: `${PICTURES}/${test.info().project.name}-${name}.jpg`,
     type: "jpeg",
     quality: 80,
   });
@@ -61,45 +61,51 @@ async function met(browser: Browser, dana: Place, noa: Place, mode: Mode) {
   return { first, second, link };
 }
 
-test("from the first screen to the agreed place, Tel Aviv and Haifa", async ({
-  browser,
-}) => {
-  const tower = at(32.0745, 34.7922);
-  const alone = await phone(browser, tower, true, useRealMap);
-  await alone.page.goto(APP);
-  await picture(alone.page, "01-start");
-  await start(alone.page, APP, "Dana");
-  await expect(pin(alone.page, /Dana/)).toBeVisible();
-  await picture(alone.page, "02-send-the-link");
+test(
+  "from the first screen to the agreed place, Tel Aviv and Haifa",
+  { tag: "@safari" },
+  async ({ browser }) => {
+    const tower = at(32.0745, 34.7922);
+    const alone = await phone(browser, tower, true, useRealMap);
+    await alone.page.goto(APP);
+    await picture(alone.page, "01-start");
+    await start(alone.page, APP, "Dana");
+    await expect(pin(alone.page, /Dana/)).toBeVisible();
+    await picture(alone.page, "02-send-the-link");
 
-  const { first, second } = await met(
-    browser,
-    tower,
-    at(32.8, 34.985),
-    "Drive",
-  );
-  await picture(first.page, "03-midpoint");
-  await first.page.getByRole("button", { name: "Meet here" }).click();
-  await expect(
-    second.page.getByRole("heading", { name: "Dana suggests meeting here" }),
-  ).toBeVisible();
-  await picture(second.page, "04-suggested");
-  await second.page.getByRole("button", { name: "Agree" }).click();
-  await expect(
-    first.page.getByRole("heading", { name: "You're meeting here" }),
-  ).toBeVisible();
-  await picture(first.page, "05-agreed");
-  expect([...first.errors, ...second.errors, ...alone.errors]).toEqual([]);
-});
+    const { first, second } = await met(
+      browser,
+      tower,
+      at(32.8, 34.985),
+      "Drive",
+    );
+    await picture(first.page, "03-midpoint");
+    await first.page.getByRole("button", { name: "Meet here" }).click();
+    await expect(
+      second.page.getByRole("heading", { name: "Dana suggests meeting here" }),
+    ).toBeVisible();
+    await picture(second.page, "04-suggested");
+    await second.page.getByRole("button", { name: "Agree" }).click();
+    await expect(
+      first.page.getByRole("heading", { name: "You're meeting here" }),
+    ).toBeVisible();
+    await picture(first.page, "05-agreed");
+    expect([...first.errors, ...second.errors, ...alone.errors]).toEqual([]);
+  },
+);
 
-test("the screen a shared link opens", async ({ browser }) => {
-  const host = await phone(browser, at(32.0745, 34.7922), true, useRealMap);
-  const link = await start(host.page, APP, "Dana");
-  const guest = await phone(browser, at(32.8, 34.985), true, useRealMap);
-  await guest.page.goto(link);
-  await expect(guest.page.getByLabel("Your name")).toBeVisible();
-  await picture(guest.page, "06-join");
-});
+test(
+  "the screen a shared link opens",
+  { tag: "@safari" },
+  async ({ browser }) => {
+    const host = await phone(browser, at(32.0745, 34.7922), true, useRealMap);
+    const link = await start(host.page, APP, "Dana");
+    const guest = await phone(browser, at(32.8, 34.985), true, useRealMap);
+    await guest.page.goto(link);
+    await expect(guest.page.getByLabel("Your name")).toBeVisible();
+    await picture(guest.page, "06-join");
+  },
+);
 
 test("two people walking inside Tel Aviv", async ({ browser }) => {
   const { first } = await met(

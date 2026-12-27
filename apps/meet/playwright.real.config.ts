@@ -19,13 +19,24 @@ export default defineConfig({
   workers: 1,
   forbidOnly: Boolean(process.env.CI),
   reporter: "list",
-  use: {
-    ...devices["Pixel 7"],
-    deviceScaleFactor: 2,
-    launchOptions: {
-      args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+  projects: [
+    {
+      name: "chrome",
+      use: {
+        ...devices["Pixel 7"],
+        deviceScaleFactor: 2,
+        launchOptions: {
+          args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+        },
+      },
     },
-  },
+    {
+      // Safari's engine, the closest a runner gets to an iPhone.
+      name: "safari",
+      grep: /@safari/,
+      use: { ...devices["iPhone 15"], deviceScaleFactor: 2 },
+    },
+  ],
   webServer: {
     command:
       "npx wrangler dev --port 8792 --inspector-port 9332 --persist-to .wrangler/real " +

@@ -121,9 +121,9 @@ jobs:
           </fontconfig>
           XML
           fc-match system-ui
-      - name: install Chromium
+      - name: install the browsers
         working-directory: apps/meet
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium webkit
 
       - name: Start the fair point service
         working-directory: apps/fair-point
