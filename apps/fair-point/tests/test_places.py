@@ -117,6 +117,25 @@ def test_each_group_gets_its_best_before_any_gets_a_second(tmp_path: Path) -> No
     assert len(offers) == 6
 
 
+def test_two_branches_of_a_chain_are_offered_once(tmp_path: Path) -> None:
+    near, far = place(1, "cafe", north(40), "Aroma"), place(2, "cafe", north(90), "Aroma")
+    other = place(3, "cafe", north(200), "Rimon")
+    offers = book(tmp_path, [near, far, other]).offers(
+        two(POINT, POINT, "walking", "walking"), POINT, StraightLines()
+    )
+    assert [offer.id for offer in offers] == ["osm:n1", "osm:n3"]
+
+
+def test_everything_asked_about_can_be_read(tmp_path: Path) -> None:
+    people = two(POINT, POINT, "walking", "walking")
+    shelf = book(tmp_path, [place(1, "cafe", north(140), "Rimon"), place(2, "bar", north(1_500))])
+    cafe, bar = shelf.weighed(people, POINT, StraightLines())
+    assert cafe[:2] == ("cafe", "rimon") and bar[:2] == ("bar", None)
+    assert cafe[2] == pytest.approx(140, abs=1)
+    assert cafe[3] == pytest.approx([140 / SPEED_M_S["walking"] + 14.0 / WALK_M_S] * 2, abs=1)
+    assert [offer.kind for offer in shelf.offers(people, POINT, StraightLines())] == ["cafe"]
+
+
 def test_the_same_park_is_offered_once(tmp_path: Path) -> None:
     parts = [place(n, "park", north(50 * n), "Garden", whole="osm:w9") for n in range(1, 5)]
     offers = book(tmp_path, parts).offers(

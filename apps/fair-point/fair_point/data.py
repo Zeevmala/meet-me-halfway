@@ -16,11 +16,11 @@ from .places import PlaceBook
 MANIFEST = "manifest.json"
 STREET_POINTS = "street_points.npy"
 
-BUILD_RULES = "5a8099e2616e"
-"""A digest of the files that decide what a place is and how people walk.
-``tests/test_build_rules.py`` fails until it matches them. The workflow keeps built data by this
-file's content, among others, so a changed rule always builds new data, and a folder built by
-other rules does not open."""
+BUILD_RULES = "29c55093f4f7"
+"""A digest of the files that decide what a place is and how people walk and
+cycle. ``tests/test_build_rules.py`` fails until it matches them. The workflow keeps built
+data by this file's content, among others, so a changed rule always builds new data, and a folder
+built by other rules does not open."""
 
 
 @dataclass(frozen=True)

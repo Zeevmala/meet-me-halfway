@@ -40,7 +40,10 @@ _INTERMEDIATE: tuple[str, ...] = (
 
 
 _STOCK_PROFILES = Path(osrm.__file__).parent / "share" / "profiles"
-_OWN_PROFILES = {"foot": Path(__file__).with_name("walk.lua")}
+_OWN_PROFILES = {
+    "foot": Path(__file__).with_name("walk.lua"),
+    "bicycle": Path(__file__).with_name("cycle.lua"),
+}
 
 
 def _run(arguments: Sequence[str]) -> None:

@@ -120,15 +120,17 @@ fair_point/
   street_points.py  candidates out of an OpenStreetMap extract (build only)
   build_data.py     extract to data folder (build only)
   walk.lua          how people walk, on top of OSRM's own foot profile (build only)
+  cycle.lua         the same for cycling (build only)
+  town_streets.lua  which trunk roads both may use (build only)
   places.py         the places a running service can suggest, and which it offers
   build_places.py   two sources to one list of places (build only)
   place_*.py        kinds, names, merging, sources and stops of places (build only, but for kinds)
-  check.py          accuracy and speed of a running service on real data, and its places and walks
+  check.py          accuracy and speed of a running service on real data, and its places and detours
 ```
 
 ## Data
 
-`build_data` takes the extract from disk and downloads the newest release of Overture Places from its public bucket. A change to the rules for places or to `walk.lua` changes `BUILD_RULES` in `data.py`: `tests/test_build_rules.py` says to what.
+`build_data` takes the extract from disk and downloads the newest release of Overture Places from its public bucket. A change to the rules for places or to the `.lua` files changes `BUILD_RULES` in `data.py`: `tests/test_build_rules.py` says to what.
 
 Places © OpenStreetMap contributors, Overture Maps Foundation. Overture's part is under CDLA Permissive 2.0, Apache 2.0 (Foursquare) and CC0 (All The Places); merged with OpenStreetMap the list is under ODbL.
 

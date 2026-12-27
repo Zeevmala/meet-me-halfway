@@ -17,7 +17,9 @@ RULES = (
     "place_stops.py",
     "place_words.toml",
     "street_points.py",
+    "town_streets.lua",
     "walk.lua",
+    "cycle.lua",
 )
 
 

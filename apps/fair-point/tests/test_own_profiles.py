@@ -1,10 +1,9 @@
-"""Which ways people may walk on: ``fair_point/walk.lua``, in a real OSRM dataset."""
+"""Which ways people may walk and cycle on: ``walk.lua`` and ``cycle.lua``, in real datasets."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import osmium
 import osrm
 import pytest
@@ -39,6 +38,15 @@ NOT_WALKED: dict[str, dict[str, str]] = {
     "a motorway": {"highway": "motorway", "maxspeed": "50"},
 }
 CASES = list(WALKED) + list(NOT_WALKED)
+CYCLED = {
+    "a shared path",
+    "a trunk road in a town",
+    "a trunk road at the highest limit of a town",
+    "a slip road of one",
+    "a trunk road without a pavement",
+    "a trunk road whose pavement is mapped beside it",
+    "a cycleway closed to walkers",
+}
 
 
 def _place(case: int, east_m: float, north_m: float) -> tuple[float, float]:
@@ -47,7 +55,7 @@ def _place(case: int, east_m: float, north_m: float) -> tuple[float, float]:
 
 
 @pytest.fixture(scope="module")
-def walking(tmp_path_factory: pytest.TempPathFactory) -> osrm.OSRM:
+def engines(tmp_path_factory: pytest.TempPathFactory) -> dict[str, osrm.OSRM]:
     folder = tmp_path_factory.mktemp("walk")
     pbf = folder / "ways.osm.pbf"
     writer = osmium.SimpleWriter(str(pbf))
@@ -74,16 +82,34 @@ def walking(tmp_path_factory: pytest.TempPathFactory) -> osrm.OSRM:
     finally:
         writer.close()
     out: Path = folder / "data"
-    build_profile(pbf, out, "foot")
-    base = str(out / "foot" / "map.osrm")
-    return osrm.OSRM(storage_config=base, algorithm="CH", use_shared_memory=False)
+    opened = {}
+    for profile in ("foot", "bicycle"):
+        build_profile(pbf, out, profile)
+        base = str(out / profile / "map.osrm")
+        opened[profile] = osrm.OSRM(storage_config=base, algorithm="CH", use_shared_memory=False)
+    return opened
 
 
-@pytest.mark.parametrize("name", CASES)
-def test_people_walk_on_streets_and_shared_paths_only(walking: osrm.OSRM, name: str) -> None:
+def _minutes(engine: osrm.OSRM, name: str) -> float:
     case = CASES.index(name)
     # 20 m up the street from each end, so that both stand on ground everyone may use.
     ends = [_place(case, 0.0, 20.0), _place(case, SHORT_M, 20.0)]
-    response = walking.Route(osrm.RouteParameters(coordinates=ends))
-    minutes = response["routes"][0]["duration"] / 60
-    assert np.isclose(minutes, 6.5 if name in WALKED else 23.5, atol=1.0), name
+    response = engine.Route(osrm.RouteParameters(coordinates=ends))
+    return float(response["routes"][0]["duration"]) / 60
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_people_walk_on_streets_and_shared_paths_only(
+    engines: dict[str, osrm.OSRM], name: str
+) -> None:
+    expected = 6.5 if name in WALKED else 23.5
+    assert _minutes(engines["foot"], name) == pytest.approx(expected, abs=1.0)
+
+
+@pytest.mark.parametrize("name", [name for name in CASES if name != "a footway"])
+def test_people_cycle_on_trunk_roads_in_towns_only(
+    engines: dict[str, osrm.OSRM], name: str
+) -> None:
+    # 540 m or 1,960 m at 15 km/h. A bicycle can be pushed along a footway, which is neither.
+    expected = 2.2 if name in CYCLED else 7.8
+    assert _minutes(engines["bicycle"], name) == pytest.approx(expected, abs=1.0)
