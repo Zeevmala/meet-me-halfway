@@ -183,19 +183,12 @@ export class Scene {
     const { people, target } = this.content;
     const places: LatLng[] = people.flatMap(({ position }) => position ?? []);
     if (target !== null) places.push(target);
+    const zoom = Math.round(this.map.getZoom() * 10) / 10;
     const metres =
       (COVERED_PX *
         METRES_PER_PIXEL *
         Math.cos((this.map.getCenter().lat * Math.PI) / 180)) /
-      2 ** this.map.getZoom();
-    // Each change makes the map lay its labels out again, which is work for a
-    // phone. Steps of 10 m and of a tenth of a zoom are finer than anyone sees.
-    const key = JSON.stringify([
-      places.map(({ lat, lng }) => [lat.toFixed(4), lng.toFixed(4)]),
-      this.map.getZoom().toFixed(1),
-    ]);
-    if (key === this.madeWay) return;
-    this.madeWay = key;
+      2 ** zoom;
     this.map.getSource<GeoJSONSource>(MARKS)?.setData({
       type: "FeatureCollection",
       features: places.map((place) => ({
@@ -204,6 +197,19 @@ export class Scene {
         geometry: { type: "Point", coordinates: lngLat(place) },
       })),
     });
+    // A filter makes the map read every tile again, which is work for a phone,
+    // so only when a mark has moved by a few pixels.
+    // CRS: five pixels of longitude in degrees, a little more than five of latitude.
+    const step = (5 * 360) / (512 * 2 ** zoom);
+    const key = JSON.stringify([
+      places.map(({ lat, lng }) => [
+        Math.round(lat / step),
+        Math.round(lng / step),
+      ]),
+      zoom,
+    ]);
+    if (key === this.madeWay) return;
+    this.madeWay = key;
     for (const [layer, filter] of townFilters(places.map(lngLat), metres)) {
       this.map.setFilter(layer, filter);
     }

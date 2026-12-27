@@ -81,6 +81,8 @@ function words(
   }
 }
 
+const ASK_AGAIN_MS = [3000, 10_000, 30_000];
+
 /** What the target's surroundings are called, once that is known. Null until then, and where nothing is near. */
 function useNearby(target: Target | null): string | null {
   const [found, setFound] = useState<{ at: string; name: string | null }>();
@@ -89,15 +91,26 @@ function useNearby(target: Target | null): string | null {
     if (at === null) return;
     const [lat = 0, lng = 0] = at.split(",").map(Number);
     let stale = false;
-    // Loaded late, like the map: the first screen needs neither.
-    void import("../map/nearby")
-      .then(({ nearby }) => nearby({ lat, lng }))
-      .catch(() => null)
-      .then((name) => {
-        if (!stale) setFound({ at, name });
-      });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = (attempt: number): void => {
+      // Loaded late, like the map: the first screen needs neither.
+      import("../map/nearby")
+        .then(({ nearby }) => nearby({ lat, lng }))
+        .then(
+          (name) => {
+            if (!stale) setFound({ at, name });
+          },
+          () => {
+            const wait = ASK_AGAIN_MS[attempt];
+            if (stale || wait === undefined) return;
+            timer = setTimeout(() => ask(attempt + 1), wait);
+          },
+        );
+    };
+    ask(0);
     return () => {
       stale = true;
+      clearTimeout(timer);
     };
   }, [at]);
   return found !== undefined && found.at === at ? found.name : null;

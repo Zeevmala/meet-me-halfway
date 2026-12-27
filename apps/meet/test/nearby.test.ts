@@ -19,6 +19,8 @@ const PLACES = [
   english("suburb", "Lev HaIr", 34.773, 32.066),
   english("suburb", "Montefiore", 34.787, 32.068),
   english("quarter", "Bavli", 34.795, 32.095),
+  english("city", "Bat Yam", 34.75, 32.023),
+  english("suburb", "Jaffa", 34.752, 32.05),
   english("town", "Hadera", 34.92, 32.434),
   english("village", "Caesarea", 34.904, 32.502),
   place("village", 34.95, 32.6, {
@@ -62,6 +64,7 @@ describe("the name of where a place is", () => {
       34.79,
       "Bavli, Tel Aviv",
     ],
+    ["a part alone, where two cities could have it", 32.045, 34.753, "Jaffa"],
     ["a city away from the parts it has", 32.115, 34.782, "Tel Aviv"],
     ["a local name in Latin letters", 32.6, 34.985, "Kfar"],
     ["nowhere, out at sea", 32.4, 34.3, null],
@@ -83,6 +86,15 @@ describe("the tiles it reads", () => {
     expect(new Set(edge.map(({ x }) => x))).toEqual(new Set([1220, 1221]));
   });
 
+  it("are one close one, inside a town", async () => {
+    const read: number[] = [];
+    await nameOf({ lat: 32.1, lng: 34.79 }, (at) => {
+      read.push(at.z);
+      return Promise.resolve(placesIn(tile(at.z, at.x, at.y).buffer, at));
+    });
+    expect(read.filter((z) => z === 14).length).toBeLessThanOrEqual(1);
+  });
+
   it("go on across 180 degrees", () => {
     const xs = tilesAround({ lat: -17, lng: 179.99 }).map(({ x }) => x);
     expect(new Set(xs)).toEqual(new Set([2047, 0]));
@@ -92,7 +104,7 @@ describe("the tiles it reads", () => {
 describe("nearby", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("asks the map's own tile server, and says nothing when it can't", async () => {
+  it("asks the map's own tile server, and doesn't guess when it can't", async () => {
     const asked: string[] = [];
     let up = false;
     vi.stubGlobal("fetch", (url: string) => {
@@ -107,7 +119,7 @@ describe("nearby", () => {
       return Promise.resolve(new Response(tile(z, x, y)));
     });
     const at = { lat: 32.4412, lng: 34.9101 };
-    expect(await nearby(at)).toBeNull();
+    await expect(nearby(at)).rejects.toThrow("offline");
     up = true;
     expect(await nearby(at)).toBe("Hadera");
     expect(asked.every((url) => url.startsWith("https://tiles."))).toBe(true);

@@ -27,13 +27,15 @@ interface Look {
   readonly zoom: number;
   /** Places further than this are not "near", and are not looked for in the next tile. */
   readonly within: number;
+  /** Close tiles are many and large, and each says more about where people meet. */
+  readonly ownTileOnly?: boolean;
 }
 
 // By what the OpenMapTiles schema has at each zoom. Towns, villages and the
 // large parts of a city come first. Quarters are only in the closest tiles,
 // and only matter inside a town.
 const AROUND: Look = { zoom: 11, within: 6000 };
-const INSIDE: Look = { zoom: 14, within: 1500 };
+const INSIDE: Look = { zoom: 14, within: 1500, ownTileOnly: true };
 
 /**
  * How far from its middle a place of each class reaches, roughly. The one that
@@ -52,6 +54,8 @@ const REACH_M: Readonly<Record<string, number>> = {
 const PARTS = ["suburb", "quarter", "neighbourhood"];
 /** Large enough for its name alone to say little to someone who is in it. */
 const TOWN_M = 3000;
+/** A part is only said to be of a town that is this much nearer to it, for its size, than the next: Jaffa is not in Bat Yam. */
+const CLEARLY = 2;
 
 const METRES_PER_DEGREE = 111_195;
 
@@ -65,14 +69,14 @@ function distanceM(a: LatLng, b: LatLng): number {
 /** The tile a place is in, and the next one where the place is close to its edge. */
 export function tilesAround(
   { lat, lng }: LatLng,
-  { zoom, within }: Look = AROUND,
+  { zoom, within, ownTileOnly = false }: Look = AROUND,
 ): TileAt[] {
   const side = 2 ** zoom;
   const rad = (lat * Math.PI) / 180;
   const x = ((lng + 180) / 360) * side;
   const y = ((1 - Math.asinh(Math.tan(rad)) / Math.PI) / 2) * side;
   const tileM = (360 / side) * METRES_PER_DEGREE * Math.cos(rad);
-  const reach = within / tileM;
+  const reach = ownTileOnly ? 0 : within / tileM;
   const tiles: TileAt[] = [];
   for (let ty = Math.floor(y - reach); ty <= Math.floor(y + reach); ty++) {
     if (ty < 0 || ty >= side) continue;
@@ -127,6 +131,19 @@ function nearest(
     .map(({ named }) => named);
 }
 
+/** The town a part belongs to, or null where towns touch and the tiles don't say. */
+function townOf(part: Named, places: readonly Named[]): Named | null {
+  const towns = places
+    .filter(({ isPart, reach }) => !isPart && reach >= TOWN_M)
+    .map((town) => ({ town, score: distanceM(part, town) / town.reach }))
+    .sort((a, b) => a.score - b.score);
+  const [first, second] = towns;
+  if (first === undefined) return null;
+  return second === undefined || second.score >= first.score * CLEARLY
+    ? first.town
+    : null;
+}
+
 /**
  * "Hadera", or "Lev HaIr, Tel Aviv" for a part of a city. Null when nothing is
  * near. `read` gets the places in one tile.
@@ -144,7 +161,6 @@ export async function nameOf(
   const around = await look(AROUND);
   const [first] = around;
   if (first === undefined) return null;
-  const whole = around.find(({ isPart }) => !isPart);
   const isInTown =
     first.reach >= TOWN_M && distanceM(place, first) <= first.reach;
   const part = first.isPart
@@ -153,7 +169,8 @@ export async function nameOf(
       ? (await look(INSIDE)).find(({ isPart }) => isPart)
       : undefined;
   if (part === undefined) return first.name;
-  return whole === undefined ? part.name : `${part.name}, ${whole.name}`;
+  const town = townOf(part, around);
+  return town === null ? part.name : `${part.name}, ${town.name}`;
 }
 
 let template: Promise<string> | null = null;
@@ -165,10 +182,10 @@ async function address(): Promise<string> {
   return tiles[0] ?? "";
 }
 
-/** The name of where a place is, or null when it has none or it can't be found out now. */
+/** The name of where a place is, or null when it has none. Rejects when that can't be found out now. */
 export async function nearby(place: LatLng): Promise<string | null> {
+  template ??= address();
   try {
-    template ??= address();
     const pattern = await template;
     return await nameOf(place, async (tile) => {
       const url = pattern
@@ -176,12 +193,13 @@ export async function nearby(place: LatLng): Promise<string | null> {
         .replace("{x}", String(tile.x))
         .replace("{y}", String(tile.y));
       const response = await fetch(url);
-      if (!response.ok) return [];
+      // Nothing is drawn there. Any other failure would name the wrong place.
+      if (response.status === 404) return [];
+      if (!response.ok) throw new Error(`tiles: ${response.status}`);
       return placesIn(await response.arrayBuffer(), tile);
     });
-  } catch {
-    // The next point asks again.
+  } catch (error) {
     template = null;
-    return null;
+    throw error;
   }
 }
