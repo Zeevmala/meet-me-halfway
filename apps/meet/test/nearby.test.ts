@@ -3,19 +3,29 @@ import { fromGeojsonVt } from "@maplibre/vt-pbf";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nearby, nameOf, placesIn, tilesAround } from "../src/map/nearby";
 
-type Tags = Record<string, string>;
+type Tags = Record<string, string | number>;
 
 const place = (kind: string, lng: number, lat: number, names: Tags) => ({
   type: "Feature" as const,
   properties: { class: kind, ...names },
   geometry: { type: "Point" as const, coordinates: [lng, lat] },
 });
-const english = (kind: string, name: string, lng: number, lat: number) =>
-  place(kind, lng, lat, { name, "name:en": name, "name:latin": name });
+const english = (
+  kind: string,
+  name: string,
+  lng: number,
+  lat: number,
+  rank = 14,
+) => place(kind, lng, lat, { name, "name:en": name, "name:latin": name, rank });
 
 // CRS: WGS84, [lng, lat]. About where these are.
 const PLACES = [
-  english("city", "Tel Aviv", 34.7818, 32.0853),
+  english("city", "Tel Aviv", 34.7818, 32.0853, 4),
+  english("city", "Givatayim", 34.81, 32.07),
+  english("suburb", "Givat Olga", 34.882, 32.441),
+  // CRS: a tile of zoom 11 ends at 34.8047 degrees east.
+  english("city", "Edge", 34.806, 31.0),
+  english("suburb", "West of Edge", 34.795, 31.0),
   english("suburb", "Lev HaIr", 34.773, 32.066),
   english("suburb", "Montefiore", 34.787, 32.068),
   english("quarter", "Bavli", 34.795, 32.095),
@@ -65,6 +75,19 @@ describe("the name of where a place is", () => {
       "Bavli, Tel Aviv",
     ],
     ["a part alone, where two cities could have it", 32.045, 34.753, "Jaffa"],
+    [
+      "a part with its city, and not the next one",
+      32.069,
+      34.788,
+      "Montefiore, Tel Aviv",
+    ],
+    ["a part a little outside its town", 32.44, 34.879, "Givat Olga, Hadera"],
+    [
+      "a part with a city that two tiles have",
+      31.0,
+      34.794,
+      "West of Edge, Edge",
+    ],
     ["a city away from the parts it has", 32.115, 34.782, "Tel Aviv"],
     ["a local name in Latin letters", 32.6, 34.985, "Kfar"],
     ["nowhere, out at sea", 32.4, 34.3, null],

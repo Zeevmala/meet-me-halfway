@@ -54,8 +54,8 @@ const REACH_M: Readonly<Record<string, number>> = {
 const PARTS = ["suburb", "quarter", "neighbourhood"];
 /** Large enough for its name alone to say little to someone who is in it. */
 const TOWN_M = 3000;
-/** A part is only said to be of a town that is this much nearer to it, for its size, than the next: Jaffa is not in Bat Yam. */
-const CLEARLY = 2;
+/** How much further away, for its size, another town may be and still be the one a part is in. */
+const NEARLY = 1.25;
 
 const METRES_PER_DEGREE = 111_195;
 
@@ -91,6 +91,8 @@ export function tilesAround(
 interface Named extends LatLng {
   readonly name: string;
   readonly reach: number;
+  /** How well known a town is: the lower, the better. */
+  readonly rank: number;
   readonly isPart: boolean;
 }
 
@@ -114,7 +116,14 @@ export function placesIn(data: ArrayBuffer, { z, x, y }: TileAt): Named[] {
     const { geometry } = feature.toGeoJSON(x, y, z);
     if (geometry.type !== "Point") continue;
     const [lng = 0, lat = 0] = geometry.coordinates;
-    places.push({ name, lat, lng, reach, isPart: PARTS.includes(kind) });
+    places.push({
+      name,
+      lat,
+      lng,
+      reach,
+      rank: typeof properties.rank === "number" ? properties.rank : Infinity,
+      isPart: PARTS.includes(kind),
+    });
   }
   return places;
 }
@@ -131,17 +140,26 @@ function nearest(
     .map(({ named }) => named);
 }
 
-/** The town a part belongs to, or null where towns touch and the tiles don't say. */
+/**
+ * The town a part belongs to, or null where the tiles don't say. The nearest
+ * for its size, unless another could be it as well and is better known: Jaffa
+ * is nearer to the middle of Bat Yam, and is in Tel Aviv.
+ */
 function townOf(part: Named, places: readonly Named[]): Named | null {
   const towns = places
     .filter(({ isPart, reach }) => !isPart && reach >= TOWN_M)
     .map((town) => ({ town, score: distanceM(part, town) / town.reach }))
     .sort((a, b) => a.score - b.score);
-  const [first, second] = towns;
+  const [first] = towns;
   if (first === undefined) return null;
-  return second === undefined || second.score >= first.score * CLEARLY
-    ? first.town
-    : null;
+  const isDoubtful = towns.some(
+    ({ town, score }) =>
+      // Next to a tile's edge the same town is in both tiles.
+      town.name !== first.town.name &&
+      score <= Math.max(1, first.score * NEARLY) &&
+      town.rank <= first.town.rank,
+  );
+  return isDoubtful ? null : first.town;
 }
 
 /**

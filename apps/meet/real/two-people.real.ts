@@ -123,6 +123,7 @@ test("two people walking inside Tel Aviv", async ({ browser }) => {
     at(32.0888, 34.7806),
     "Walk",
   );
+  await expect(first.page.getByText(/^Near .*Tel Aviv/)).toBeVisible();
   await picture(first.page, "07-walking");
 });
 
