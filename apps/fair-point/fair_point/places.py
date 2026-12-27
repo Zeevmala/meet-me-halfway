@@ -46,8 +46,6 @@ ROW = np.dtype(
 1 has a name, 2 has none. ``whole`` is shared by the stretches of one park or beach. ``offset``
 and ``length`` say where its line is in the names file."""
 
-NAMELESS = 2
-
 
 @dataclass(frozen=True)
 class OfferRules:
@@ -129,6 +127,27 @@ class PlaceBook:
             chosen.append(int(row))
         return np.array(chosen, dtype=np.int64)
 
+    def weighed(
+        self, people: Sequence[Person], point: LonLat, times: TravelTimes
+    ) -> list[tuple[str, str | None, float, tuple[float, ...]]]:
+        """Every place that was asked about: kind, name, metres away, and each person's extra
+        seconds, NaN where there is no way. It shows a reader why a list is short."""
+        driving = any(person.mode == "driving" for person in people)
+        rows = self._worth_asking(point, driving, OfferRules())
+        targets = np.concatenate([np.array([point], dtype=np.float64), self._stops[rows]])
+        seconds = everyones_seconds(times, people, targets, Settings())
+        walk_s = self._rows["walk_m"][rows].astype(np.float64) / WALK_M_S
+        extra = seconds[:, 1:] + walk_s - seconds[:, :1]
+        return [
+            (
+                KINDS[self._rows["kind"][row]],
+                _label(self._text(int(row))),
+                float(away),
+                tuple(float(value) for value in extra[:, column]),
+            )
+            for column, (row, away) in enumerate(zip(rows, self._away(rows, point), strict=True))
+        ]
+
     def offers(
         self,
         people: Sequence[Person],
@@ -154,7 +173,9 @@ class PlaceBook:
             return []
         walk_s = self._rows["walk_m"][rows].astype(np.float64) / WALK_M_S
         to_place = seconds[:, 1:] + walk_s
-        picked = _pick(to_place, to_point, self._rows[rows], self._away(rows, point), rules)
+        labels = [_label(self._text(int(row))) for row in rows]
+        away_m = self._away(rows, point)
+        picked = _pick(to_place, to_point, self._rows[rows], away_m, labels, rules)
         return [
             self._offer(int(rows[i]), float(walk_s[i]), to_place[:, i], to_point) for i in picked
         ]
@@ -180,11 +201,18 @@ class PlaceBook:
         )
 
 
+def _label(text: Mapping[str, Any]) -> str | None:
+    """What a row says, to tell whether two would read the same."""
+    label: str | None = text["name"] or text["localName"]
+    return None if label is None else label.casefold()
+
+
 def _pick(
     to_place: Seconds,
     to_point: Seconds,
     rows: npt.NDArray[Any],
     away_m: Seconds,
+    labels: Sequence[str | None],
     rules: OfferRules,
 ) -> list[int]:
     """Which columns to offer: the best of each group, then the rest, cheapest first."""
@@ -197,18 +225,18 @@ def _pick(
 
     taken: list[int] = []
     of_kind: Counter[str] = Counter()
-    nameless: set[str] = set()
+    shown: set[tuple[str, str | None]] = set()
 
     def take(column: int) -> bool:
         kind = KINDS[rows["kind"][column]]
         limit = 1 if kind in rules.single_kinds else rules.per_kind
-        no_name = rows["standing"][column] == NAMELESS
-        if column in taken or of_kind[kind] >= limit or (no_name and kind in nameless):
+        # Two branches of a chain, and two parks without a name, would read the same.
+        said = (kind, labels[column])
+        if column in taken or of_kind[kind] >= limit or said in shown:
             return False
         taken.append(column)
         of_kind[kind] += 1
-        if no_name:
-            nameless.add(kind)
+        shown.add(said)
         return True
 
     for group in (EAT, OUTDOORS, PRACTICAL):

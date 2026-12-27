@@ -28,7 +28,7 @@ from .candidates import CELL_M, thin_to_count, within_each
 from .check_places import (
     MAX_ANSWER_P95_S as MAX_PLACES_P95_S,
 )
-from .check_places import places_markdown, places_row, places_summary
+from .check_places import MIN_PLACES, is_named, places_markdown, places_row, places_summary
 from .data import RoutingData, open_data
 from .fairness import Seconds, longest_trips, pick_fairest
 from .geo import METRES_PER_DEGREE_LAT, LonLat, Points, centre_of, distances_m
@@ -572,14 +572,29 @@ def speed_markdown(summary: Mapping[str, Any], label: str) -> str:
 
 
 def ask_places(
-    url: str, token: str, replies: Sequence[tuple[Pair, Reply]]
+    url: str,
+    token: str,
+    replies: Sequence[tuple[Pair, Reply]],
+    data: RoutingData | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """The places near every point that was found, as rows and as a summary."""
+    """The places near every point that was found, as rows and as a summary.
+
+    :param data: given, a row with few places lists everything that was weighed for it
+    """
     rows, waits = [], []
     for pair, reply in replies:
         if reply.status == 200:
             places = ask(url, token, pair.people, reply.body["point"])
-            rows.append(places_row(pair.group, pair.where, places.status, places.body))
+            row = places_row(pair.group, pair.where, places.status, places.body)
+            if data is not None and sum(map(is_named, row["places"])) < MIN_PLACES:
+                point = (reply.body["point"]["lng"], reply.body["point"]["lat"])
+                row["weighed"] = [
+                    [kind, name, round(away), *(round(s / 60, 1) for s in extra)]
+                    for kind, name, away, extra in data.places.weighed(
+                        pair.people, point, data.times
+                    )
+                ]
+            rows.append(row)
             waits.append(places.waited_s)
     if not rows:
         return [], {"groups": {}, "checks": {"places answered": False}}
@@ -617,7 +632,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         text = accuracy_markdown(report, variants)
         text += "\n" + line_markdown(line, data.ground.keep_out.name)
-        place_rows, near = ask_places(arguments.url, token, replies)
+        place_rows, near = ask_places(arguments.url, token, replies, data)
         if place_rows:
             text += "\n" + places_markdown(near, place_rows[::9])
         report["checks"] |= line["checks"] | near["checks"]
