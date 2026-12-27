@@ -42,8 +42,6 @@ export interface Saved {
 
 export interface LinkPorts {
   connect(events: SocketEvents): SocketPort;
-  /** Whether the link opens a session. Null when that can't be told now. */
-  exists(): Promise<boolean | null>;
   now(): number;
   setTimer(run: () => void, ms: number): number;
   clearTimer(id: number): void;
@@ -322,7 +320,6 @@ export class Link {
   }
 
   private lost(): void {
-    const { greeted } = this;
     this.socket = null;
     // The screen says "Reconnecting…" now, and the person can tap again.
     this.forgetTaps();
@@ -335,14 +332,6 @@ export class Link {
       () => this.connect(),
       wait * (0.75 + this.ports.random() / 2),
     );
-    if (greeted) return;
-    // Compatibility: a browser hides the status of a refused WebSocket, so
-    // whether the session exists is asked separately.
-    const { generation } = this;
-    void this.ports.exists().then((exists) => {
-      if (exists !== false || this.stopped) return;
-      if (generation === this.generation) this.gone();
-    });
   }
 
   /** There is no session here. Someone who was in it slept through its end; to anyone else the link is wrong. */

@@ -3,6 +3,7 @@ import {
   nameKey,
   normalizeName,
   parseClientMessage,
+  parseOpening,
 } from "../../src/core/protocol";
 import { token } from "./sim";
 
@@ -146,5 +147,30 @@ describe("names", () => {
     expect(nameKey("\uFF24ana")).toBe(nameKey("Dana"));
     expect(nameKey("Zoe\u0308")).toBe(nameKey("Zo\u00eb"));
     expect(nameKey("\u05D3\u05E0\u05D4")).not.toBe(nameKey("Dana"));
+  });
+});
+
+describe("parseOpening", () => {
+  const key = "Abc_-6789012345678901A";
+
+  it("reads the link's key", () => {
+    expect(parseOpening(JSON.stringify({ t: "open", key }))).toBe(key);
+  });
+
+  it.each([
+    null,
+    "",
+    "ping",
+    "null",
+    "[]",
+    key,
+    JSON.stringify({ t: "open" }),
+    JSON.stringify({ t: "open", key: 7 }),
+    JSON.stringify({ t: "open", key: `${key}A` }),
+    JSON.stringify({ t: "open", key: "" }),
+    JSON.stringify({ t: "join", key }),
+    JSON.stringify({ t: "open", key, more: "x".repeat(4096) }),
+  ])("reads nothing in %s", (data) => {
+    expect(parseOpening(data)).toBeNull();
   });
 });

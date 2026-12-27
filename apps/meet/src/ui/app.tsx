@@ -247,7 +247,9 @@ export function App() {
   const [session, setSession] = useState<OpenSession | null>(null);
   const [content, setContent] = useState<SceneContent>(EMPTY);
   const [sheet, setSheet] = useState<HTMLElement | null>(null);
-  const [starting, setStarting] = useState<"no" | "busy" | "failed">("no");
+  const [starting, setStarting] = useState<
+    "no" | "busy" | "failed" | "too-many"
+  >("no");
 
   useEffect(() => {
     const read = () => setAddress(readAddress(window.location));
@@ -276,8 +278,8 @@ export function App() {
   const start = async (name: string, mode: TravelMode) => {
     setStarting("busy");
     const created = await createSession(name, mode);
-    if (created === null) {
-      setStarting("failed");
+    if (typeof created === "string") {
+      setStarting(created);
       return;
     }
     setStarting("no");
@@ -297,7 +299,9 @@ export function App() {
         {address === null ? (
           <StartSheet
             busy={starting === "busy"}
-            failed={starting === "failed"}
+            problem={
+              starting === "failed" || starting === "too-many" ? starting : null
+            }
             onStart={({ name, mode }) => void start(name, mode)}
           />
         ) : address === "broken" ? (

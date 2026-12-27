@@ -13,9 +13,6 @@ beforeEach(() => {
   server = new FakeServer(clock);
 });
 
-/** Let promises settle: the client asks over HTTP whether the session exists. */
-const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
-
 function open(saved: { value: Saved | null } = { value: null }) {
   const link = new Link(server.phone(saved));
   link.start();
@@ -345,7 +342,7 @@ describe("ending", () => {
     expect(link.state).toMatchObject({ phase: "choosing", roster: [] });
   });
 
-  it("tells everyone when one of them ends it, and the link opens nothing", async () => {
+  it("tells everyone when one of them ends it, and the link opens nothing", () => {
     const first = dana();
     const second = open();
     second.link.join("Noa", "driving");
@@ -356,11 +353,10 @@ describe("ending", () => {
     }
     expect(server.runtime.state).toBeNull();
     const late = open().link;
-    await settle();
     expect(late.state.phase).toBe("not-found");
   });
 
-  it("tells someone who slept through the end that it ended, not that the link is wrong", async () => {
+  it("tells someone who slept through the end that it ended, not that the link is wrong", () => {
     const first = dana();
     const second = open();
     second.link.join("Noa", "driving");
@@ -370,7 +366,6 @@ describe("ending", () => {
     first.link.send({ t: "end" });
     second.link.wake();
     clock.advance(4000);
-    await settle();
     expect(second.link.state.phase).toBe("ended");
   });
 
@@ -382,22 +377,21 @@ describe("ending", () => {
     expect(server.connects).toBe(1);
   });
 
-  it("says the link opens nothing when there is no such session", async () => {
+  it("says the link opens nothing when there is no such session", () => {
     server.apply({ kind: "expire" });
     const { link } = open();
-    await settle();
     expect(link.state.phase).toBe("not-found");
     clock.advance(60_000);
     expect(server.connects).toBe(1);
   });
 
-  it("keeps trying when it cannot tell", async () => {
+  it("keeps trying while it cannot reach the session, and never takes that for a wrong link", () => {
     server.unreachable = true;
     const { link } = open();
-    await settle();
+    clock.advance(60_000);
     expect(link.state.phase).toBe("connecting");
     server.unreachable = false;
-    clock.advance(2000);
+    clock.advance(10_000);
     expect(link.state.phase).toBe("choosing");
   });
 });

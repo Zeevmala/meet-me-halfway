@@ -57,6 +57,11 @@ test("open the link, see each other, get the fair midpoint, agree on it", async 
     await expect(row(page, "Dana")).not.toContainText("min");
   }
   expect([...dana.errors, ...noa.errors]).toEqual([]);
+  // Servers write addresses to their logs, and the key opens the session.
+  const addresses = [...dana.addresses, ...noa.addresses];
+  expect(addresses.some((url) => url.endsWith("/ws"))).toBe(true);
+  const key = link.replace(/^.*#/, "");
+  expect(addresses.filter((url) => url.includes(key))).toEqual([]);
 });
 
 test("without a travel-time service the middle is labelled for what it is", async ({

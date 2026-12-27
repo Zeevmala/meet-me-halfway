@@ -20,11 +20,13 @@ import {
 import {
   connect,
   createSession,
+  NOTHING_HERE,
   join,
   request,
   resume,
   socketPath,
   token,
+  turnedAway,
   type Link,
 } from "./client";
 
@@ -64,15 +66,10 @@ describe("the Worker's routes", () => {
     expect((await request(socketPath(link))).status).toBe(426);
   });
 
-  it("answers 404 for a code nobody created, before any socket exists", async () => {
-    const response = await request(
-      `/api/sessions/ZZZZZZ/ws?k=${"A".repeat(22)}`,
-      {
-        headers: { Upgrade: "websocket" },
-      },
-    );
-    expect(response.status).toBe(404);
-    expect(response.webSocket).toBeNull();
+  it("has no route that says whether a session exists", async () => {
+    const { code } = await createSession();
+    expect((await request(`/api/sessions/${code}`)).status).toBe(404);
+    expect((await request("/api/sessions/ZZZZZZ")).status).toBe(404);
   });
 });
 
@@ -226,10 +223,7 @@ describe("a session with two people", () => {
       }),
     );
     expect(left).toEqual({ keys: 0, alarm: null });
-    const response = await request(socketPath(link), {
-      headers: { Upgrade: "websocket" },
-    });
-    expect(response.status).toBe(404);
+    expect(await turnedAway(link)).toEqual(NOTHING_HERE);
   });
 
   it("answers a binary frame and garbage with an error and carries on", async () => {
@@ -359,9 +353,6 @@ describe("eviction, crash and expiry", () => {
       alarm: await state.storage.getAlarm(),
     }));
     expect(left).toEqual({ keys: 0, alarm: null });
-    const response = await request(socketPath(link), {
-      headers: { Upgrade: "websocket" },
-    });
-    expect(response.status).toBe(404);
+    expect(await turnedAway(link)).toEqual(NOTHING_HERE);
   });
 });

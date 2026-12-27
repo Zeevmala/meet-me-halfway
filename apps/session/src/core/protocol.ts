@@ -6,6 +6,7 @@
  * within [-90, 90] and longitude within [-180, 180], both ends included.
  */
 import { err, ok, type Result } from "./result";
+import { isValidKey } from "./session-code";
 import {
   LIMITS,
   TRAVEL_MODES,
@@ -65,6 +66,20 @@ function readLabel(value: unknown): Result<string | null, ParseError> {
   const label = value.trim();
   if ([...label].length > LIMITS.labelLength) return err("bad-message");
   return ok(label === "" ? null : label);
+}
+
+/** The key in a connection's first text frame, or null if it isn't an `open` with one. */
+export function parseOpening(data: string | null): string | null {
+  if (data === null || data.length > LIMITS.messageBytes) return null;
+  try {
+    const value: unknown = JSON.parse(data);
+    if (!isRecord(value) || value.t !== "open") return null;
+    return typeof value.key === "string" && isValidKey(value.key)
+      ? value.key
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Parse one WebSocket text frame. `null` stands for a binary frame. */

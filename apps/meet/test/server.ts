@@ -115,7 +115,7 @@ export class FakeServer {
     return {
       connect: (events) => {
         const conn = `c${++this.connects}`;
-        if (this.unreachable || this.runtime.state === null) {
+        if (this.unreachable) {
           this.clock.setTimer(() => events.onClose(), 0);
           return { send: () => undefined, close: () => undefined };
         }
@@ -141,8 +141,6 @@ export class FakeServer {
           },
         };
       },
-      exists: () =>
-        Promise.resolve(this.unreachable ? null : this.runtime.state !== null),
       now: () => this.clock.now,
       setTimer: this.clock.setTimer,
       clearTimer: this.clock.clearTimer,

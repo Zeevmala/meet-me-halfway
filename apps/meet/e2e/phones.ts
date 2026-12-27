@@ -24,6 +24,8 @@ export interface Phone {
   readonly errors: string[];
   /** Everything the session sent this page. */
   readonly heard: string[];
+  /** Every address the page asked for or connected to, without the part a browser keeps to itself. */
+  readonly addresses: string[];
 }
 
 export async function phone(
@@ -43,10 +45,14 @@ export async function phone(
     if (message.type() === "error") errors.push(message.text());
   });
   const heard: string[] = [];
-  page.on("websocket", (socket) =>
-    socket.on("framereceived", ({ payload }) => heard.push(String(payload))),
-  );
-  return { page, context, errors, heard };
+  const addresses: string[] = [];
+  const asked = (url: string) => addresses.push(url.replace(/#.*$/, ""));
+  page.on("request", (request) => asked(request.url()));
+  page.on("websocket", (socket) => {
+    asked(socket.url());
+    socket.on("framereceived", ({ payload }) => heard.push(String(payload)));
+  });
+  return { page, context, errors, heard, addresses };
 }
 
 export async function start(

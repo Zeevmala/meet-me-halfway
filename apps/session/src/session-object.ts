@@ -19,9 +19,16 @@ import {
   type Output,
   type Runtime,
 } from "./core/session";
+import { Allowance } from "./core/allowance";
 import { heldPoint, searchWanted } from "./core/meeting";
-import type { SessionState } from "./core/types";
-
+import { parseOpening } from "./core/protocol";
+import {
+  CLOSE,
+  type ErrorCode,
+  LIMITS,
+  type ServerMessage,
+  type SessionState,
+} from "./core/types";
 import { fairPointConfig, findMeeting } from "./fair-point";
 
 const RECORD = "session";
@@ -30,6 +37,8 @@ const RECORD = "session";
 interface Attachment {
   readonly conn: string;
   readonly memberId: string | null;
+  /** It has not shown the link's key yet, and the reducer doesn't know of it. */
+  readonly stranger: boolean;
   /** When it opened, in milliseconds since the epoch. */
   readonly openedAt: number;
   /** This object closed it. The platform may list it until the phone's side answers. */
@@ -39,20 +48,38 @@ interface Attachment {
 function attachmentOf(ws: WebSocket): Attachment | null {
   const value: unknown = ws.deserializeAttachment();
   if (typeof value !== "object" || value === null) return null;
-  const { conn, memberId, openedAt, closed } = value as Record<string, unknown>;
+  const { conn, memberId, stranger, openedAt, closed } = value as Record<
+    string,
+    unknown
+  >;
   if (typeof conn !== "string") return null;
   return {
     conn,
     memberId: typeof memberId === "string" ? memberId : null,
+    stranger: stranger !== false,
     openedAt: typeof openedAt === "number" ? openedAt : 0,
     closed: closed === true,
   };
+}
+
+const pause = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+/** What one connection may still send. Lost with the memory, which a busy connection keeps alive. */
+interface Traffic {
+  readonly allowance: Allowance;
+  /** Messages dropped, less those let through since. */
+  dropped: number;
+  /** Whether it has been told since the last one that got through. */
+  told: boolean;
 }
 
 export class SessionObject extends DurableObject {
   private runtime: Runtime = restore(null, []);
   /** Whether a search is running. One at a time; lost with the memory, and the next input starts another. */
   private searching = false;
+  private readonly searches = new Allowance(LIMITS.searches, Date.now());
+  private readonly traffic = new Map<string, Traffic>();
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -63,11 +90,9 @@ export class SessionObject extends DurableObject {
     );
     void ctx.blockConcurrencyWhile(async () => {
       const state = (await ctx.storage.get<SessionState>(RECORD)) ?? null;
-      const live = ctx
-        .getWebSockets()
-        .map(attachmentOf)
-        .filter((attachment) => attachment !== null)
-        .filter(({ closed }) => !closed);
+      const live = this.open()
+        .map(({ attachment }) => attachment)
+        .filter(({ stranger }) => !stranger);
       this.runtime = restore(state, live);
     });
   }
@@ -81,36 +106,124 @@ export class SessionObject extends DurableObject {
     return true;
   }
 
-  /** Whether this link opens a session: it exists, has not expired, and the key is its key. */
-  exists(key: string): boolean {
+  /** Whether this key opens a session here: there is one, it has not expired, and the key is its key. */
+  private opens(key: string): boolean {
     const { state } = this.runtime;
     return state !== null && Date.now() < state.expiresAt && state.key === key;
   }
 
-  /** The WebSocket upgrade for one browser context. The link's key is `?k=`. */
-  override async fetch(request: Request): Promise<Response> {
-    if (!this.exists(new URL(request.url).searchParams.get("k") ?? "")) {
-      return new Response("No such session", { status: 404 });
-    }
-    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
-      return new Response("Expected a WebSocket upgrade", {
-        status: 426,
-        headers: { Upgrade: "websocket" },
-      });
+  /** The sockets this object has not closed, with what each carries. */
+  private open(): { ws: WebSocket; attachment: Attachment }[] {
+    return this.ctx.getWebSockets().flatMap((ws) => {
+      const attachment = attachmentOf(ws);
+      return attachment === null || attachment.closed
+        ? []
+        : [{ ws, attachment }];
+    });
+  }
+
+  /**
+   * The WebSocket upgrade for one browser context; the Worker has checked that
+   * it is one. Anyone gets it, also where there is no session, and hears
+   * nothing on it until they show the link's key.
+   */
+  override fetch(): Response {
+    const strangers = this.open()
+      .filter(({ attachment }) => attachment.stranger)
+      .sort((a, b) => a.attachment.openedAt - b.attachment.openedAt);
+    const over = strangers.length + 1 - LIMITS.strangers;
+    for (const { ws } of strangers.slice(0, Math.max(0, over))) {
+      this.turnAway(ws);
     }
     const pair = new WebSocketPair();
+    const [phone, ws] = [pair[0], pair[1]];
     const conn = crypto.randomUUID();
-    const quietest = this.quietest();
-    this.ctx.acceptWebSocket(pair[1], [conn]);
-    const attachment: Attachment = {
+    this.ctx.acceptWebSocket(ws, [conn]);
+    ws.serializeAttachment({
       conn,
       memberId: null,
+      stranger: true,
       openedAt: Date.now(),
       closed: false,
+    } satisfies Attachment);
+    setTimeout(() => {
+      const now = attachmentOf(ws);
+      if (now !== null && now.stranger && !now.closed) this.turnAway(ws);
+    }, LIMITS.strangerMs);
+    return new Response(null, { status: 101, webSocket: phone });
+  }
+
+  private refuse(ws: WebSocket, code: ErrorCode): void {
+    const message: ServerMessage = { t: "error", code };
+    try {
+      ws.send(JSON.stringify(message));
+    } catch {
+      // Gone already.
+    }
+  }
+
+  /** The same words and the same close for a wrong key, no key, and no session. */
+  private turnAway(ws: WebSocket): void {
+    this.refuse(ws, "session-not-found");
+    this.close(ws, CLOSE.notFound, "no session");
+  }
+
+  /** Close a socket and mark it: the platform may go on listing it. */
+  private close(ws: WebSocket, code: number, reason: string): void {
+    const attachment = attachmentOf(ws);
+    try {
+      if (attachment !== null) {
+        ws.serializeAttachment({
+          ...attachment,
+          closed: true,
+        } satisfies Attachment);
+      }
+      ws.close(code, reason);
+    } catch {
+      // Already closed.
+    }
+  }
+
+  /** The first message on a connection. With the right key it becomes one the session knows. */
+  private async welcome(
+    ws: WebSocket,
+    attachment: Attachment,
+    data: string | null,
+  ): Promise<void> {
+    const key = parseOpening(data);
+    if (key === null || !this.opens(key)) {
+      this.turnAway(ws);
+      return;
+    }
+    const quietest = this.quietest();
+    ws.serializeAttachment({
+      ...attachment,
+      stranger: false,
+    } satisfies Attachment);
+    await this.apply({ kind: "open", conn: attachment.conn, quietest });
+  }
+
+  /** Whether this connection may send a message now. When not, it is told so once. */
+  private mayTalk(ws: WebSocket, conn: string): boolean {
+    const now = Date.now();
+    const traffic = this.traffic.get(conn) ?? {
+      allowance: new Allowance(LIMITS.messages, now),
+      dropped: 0,
+      told: false,
     };
-    pair[1].serializeAttachment(attachment);
-    await this.apply({ kind: "open", conn, quietest });
-    return new Response(null, { status: 101, webSocket: pair[0] });
+    this.traffic.set(conn, traffic);
+    if (traffic.allowance.take(now)) {
+      traffic.dropped = Math.max(0, traffic.dropped - 1);
+      traffic.told = false;
+      return true;
+    }
+    traffic.dropped += 1;
+    if (!traffic.told) this.refuse(ws, "slow-down");
+    traffic.told = true;
+    if (traffic.dropped >= LIMITS.dropped) {
+      this.close(ws, CLOSE.tooMuch, "too many messages");
+    }
+    return false;
   }
 
   /**
@@ -120,9 +233,8 @@ export class SessionObject extends DurableObject {
    */
   private quietest(): string | null {
     let found: { conn: string; heardAt: number } | null = null;
-    for (const ws of this.ctx.getWebSockets()) {
-      const attachment = attachmentOf(ws);
-      if (attachment === null || attachment.closed) continue;
+    for (const { ws, attachment } of this.open()) {
+      if (attachment.stranger) continue;
       const { conn, openedAt } = attachment;
       const pinged =
         this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
@@ -136,13 +248,16 @@ export class SessionObject extends DurableObject {
     ws: WebSocket,
     data: string | ArrayBuffer,
   ): Promise<void> {
-    const conn = attachmentOf(ws)?.conn;
-    if (conn === undefined) return;
-    await this.apply({
-      kind: "message",
-      conn,
-      data: typeof data === "string" ? data : null,
-    });
+    const attachment = attachmentOf(ws);
+    if (attachment === null || attachment.closed) return;
+    const text = typeof data === "string" ? data : null;
+    if (attachment.stranger) {
+      await this.welcome(ws, attachment, text);
+      return;
+    }
+    const { conn } = attachment;
+    if (!this.mayTalk(ws, conn)) return;
+    await this.apply({ kind: "message", conn, data: text });
     // Not awaited: the next message must not wait for a search.
     this.ctx.waitUntil(this.findPoint());
   }
@@ -159,6 +274,13 @@ export class SessionObject extends DurableObject {
         const { state } = this.runtime;
         const origins = state && searchWanted(state, Date.now());
         if (!origins) return;
+        const wait = this.searches.wait(Date.now());
+        if (wait > 0) {
+          // Then look again at how things stand: they may have changed.
+          await pause(wait);
+          continue;
+        }
+        this.searches.take(Date.now());
         const meeting = await findMeeting(
           origins,
           heldPoint(state.meeting, origins),
@@ -205,7 +327,9 @@ export class SessionObject extends DurableObject {
 
   private async closed(ws: WebSocket): Promise<void> {
     const conn = attachmentOf(ws)?.conn;
-    if (conn !== undefined) await this.apply({ kind: "close", conn });
+    if (conn === undefined) return;
+    this.traffic.delete(conn);
+    await this.apply({ kind: "close", conn });
   }
 
   /**
@@ -247,18 +371,7 @@ export class SessionObject extends DurableObject {
     for (const { conn, code, reason } of out.close) {
       failed.delete(conn);
       for (const ws of this.ctx.getWebSockets(conn)) {
-        const attachment = attachmentOf(ws);
-        try {
-          if (attachment !== null) {
-            ws.serializeAttachment({
-              ...attachment,
-              closed: true,
-            } satisfies Attachment);
-          }
-          ws.close(code, reason);
-        } catch {
-          // Already closed.
-        }
+        this.close(ws, code, reason);
       }
     }
     // A socket that could not be written to is gone: tell the reducer, so the

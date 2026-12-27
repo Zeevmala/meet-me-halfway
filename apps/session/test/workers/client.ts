@@ -4,10 +4,12 @@
  */
 import { exports } from "cloudflare:workers";
 import { expect } from "vitest";
-import type {
-  ClientMessage,
-  ServerMessage,
-  Snapshot,
+import {
+  CLOSE,
+  type ClientMessage,
+  type Opening,
+  type ServerMessage,
+  type Snapshot,
 } from "../../src/core/types";
 
 const ORIGIN = "https://session.test";
@@ -30,8 +32,8 @@ export interface Link {
   readonly key: string;
 }
 
-export function socketPath({ code, key }: Link): string {
-  return `/api/sessions/${code}/ws?k=${key}`;
+export function socketPath({ code }: Pick<Link, "code">): string {
+  return `/api/sessions/${code}/ws`;
 }
 
 export async function createSession(): Promise<Link> {
@@ -62,7 +64,7 @@ export class Client {
     });
   }
 
-  send(message: ClientMessage): void {
+  send(message: ClientMessage | Opening): void {
     this.ws.send(JSON.stringify(message));
   }
 
@@ -80,13 +82,13 @@ export class Client {
     this.ws.close(1000, "dropped");
   }
 
-  private async arrival(): Promise<void> {
+  private async arrival(within = WAIT_MS): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await new Promise<void>((resolve, reject) => {
       this.wake = resolve;
       timer = setTimeout(
-        () => reject(new Error(`nothing arrived in ${WAIT_MS} ms`)),
-        WAIT_MS,
+        () => reject(new Error(`nothing arrived in ${within} ms`)),
+        within,
       );
     });
     clearTimeout(timer);
@@ -123,24 +125,44 @@ export class Client {
     }
   }
 
-  async closed(): Promise<number> {
-    while (this.closeCode === null) await this.arrival();
+  async closed(within = WAIT_MS): Promise<number> {
+    while (this.closeCode === null) await this.arrival(within);
     return this.closeCode;
   }
 }
 
-/** Open a connection and read its hello. */
-export async function connect(
-  link: Link,
-): Promise<{ client: Client; hello: Of<"hello"> }> {
-  const response = await request(socketPath(link), {
+/** Open a connection and say nothing on it. */
+export async function dial({ code }: Pick<Link, "code">): Promise<Client> {
+  const response = await request(socketPath({ code }), {
     headers: { Upgrade: "websocket" },
   });
   expect(response.status).toBe(101);
   const ws = response.webSocket;
   if (ws === null) throw new Error("no WebSocket on a 101 response");
-  const client = new Client(ws);
+  return new Client(ws);
+}
+
+/** Open a connection, show the link's key and read the hello. */
+export async function connect(
+  link: Link,
+): Promise<{ client: Client; hello: Of<"hello"> }> {
+  const client = await dial(link);
+  client.send({ t: "open", key: link.key });
   return { client, hello: await client.take("hello") };
+}
+
+/** What a link that opens nothing gets, whatever the reason. */
+export const NOTHING_HERE = {
+  said: [{ t: "error", code: "session-not-found" }],
+  code: CLOSE.notFound,
+};
+
+/** Show a link that must open nothing: the answer, and how it ends. */
+export async function turnedAway(link: Link) {
+  const client = await dial(link);
+  client.send({ t: "open", key: link.key });
+  const code = await client.closed();
+  return { said: client.messages, code };
 }
 
 /** Open a connection and join as a new member. */

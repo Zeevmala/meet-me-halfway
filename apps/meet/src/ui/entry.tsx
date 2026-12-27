@@ -77,13 +77,19 @@ function WhoSees() {
   );
 }
 
+const NOT_STARTED = {
+  failed: "That didn't work. Check your connection, then try again.",
+  "too-many":
+    "Too many links were started from this network. Try again in a minute.",
+} as const;
+
 export function StartSheet({
   busy,
-  failed,
+  problem,
   onStart,
 }: {
   readonly busy: boolean;
-  readonly failed: boolean;
+  readonly problem: keyof typeof NOT_STARTED | null;
   readonly onStart: (entry: Entry) => void;
 }) {
   return (
@@ -96,11 +102,7 @@ export function StartSheet({
       </header>
       <EntryForm
         action={() => (busy ? "Starting…" : "Start")}
-        problem={
-          failed
-            ? "That didn't work. Check your connection, then try again."
-            : null
-        }
+        problem={problem && NOT_STARTED[problem]}
         busy={busy}
         onSubmit={onStart}
       />
