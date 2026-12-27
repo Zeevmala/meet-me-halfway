@@ -376,6 +376,47 @@ describe("where no meeting point may be", () => {
     ask(other, elsewhere());
     expect(stateOf(other).meeting).toEqual(elsewhere());
   });
+
+  it("forgets a stored point there once the areas cover it, and asks again", () => {
+    const sim = placed();
+    ask(sim, found());
+    const point = found();
+    if (point.kind !== "point") throw new Error("not a point");
+    const { lat, lng } = point;
+    sim.send("a", { t: "propose", lat, lng });
+    const { seq, proposal } = stateOf(sim);
+    expect(proposal?.estimate).not.toBeNull();
+    sim.keepOut = between(lat - 0.01, lat + 0.01);
+    sim.evict();
+    expect(stateOf(sim)).toMatchObject({
+      seq: seq + 1,
+      meeting: null,
+      proposal: null,
+      destination: null,
+    });
+    ask(sim, null);
+    expect(stateOf(sim).meeting?.kind).not.toBe("point");
+  });
+
+  it("forgets one that was agreed, and leaves a place of someone's own", () => {
+    const point = found();
+    if (point.kind !== "point") throw new Error("not a point");
+    const { lat, lng } = point;
+    for (const [own, place] of [
+      [false, { lat, lng }],
+      [true, { lat: lat + 0.001, lng }],
+    ] as const) {
+      const sim = placed();
+      ask(sim, found());
+      sim.send("a", { t: "propose", ...place });
+      const proposalId = stateOf(sim).proposal?.id ?? "";
+      sim.send("b", { t: "accept", proposalId });
+      expect(stateOf(sim).destination).not.toBeNull();
+      sim.keepOut = between(lat - 0.01, lat + 0.01);
+      sim.crash();
+      expect(stateOf(sim).destination === null).toBe(!own);
+    }
+  });
 });
 
 describe("the point stays, or goes, with the people", () => {

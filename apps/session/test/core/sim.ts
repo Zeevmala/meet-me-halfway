@@ -34,7 +34,7 @@ function roundTrip<T>(value: T): T {
 }
 
 export class Sim {
-  runtime: Runtime = restore(null, []);
+  runtime: Runtime = restore(null, [], { polygons: [] });
   now = T0;
   /** What storage holds: written only when a step says so. */
   persisted: SessionState | null = null;
@@ -46,7 +46,8 @@ export class Sim {
 
   constructor(
     code: string | null = "ABCDEF",
-    private readonly keepOut: KeepOut = { polygons: [] },
+    /** A new version of the service can bring other areas. */
+    public keepOut: KeepOut = { polygons: [] },
   ) {
     if (code !== null) this.apply({ kind: "create", code, key: KEY });
   }
@@ -137,12 +138,13 @@ export class Sim {
         conn,
         memberId,
       })),
+      this.keepOut,
     );
   }
 
   /** The object crashes: memory and every socket are lost, storage is kept. */
   crash(): void {
-    this.runtime = restore(roundTrip(this.persisted), []);
+    this.runtime = restore(roundTrip(this.persisted), [], this.keepOut);
   }
 
   /** What the durable record alone, plus the sockets still open, rebuilds. */
@@ -153,6 +155,7 @@ export class Sim {
         conn,
         memberId,
       })),
+      this.keepOut,
     );
   }
 

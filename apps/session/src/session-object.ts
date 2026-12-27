@@ -80,7 +80,7 @@ interface Traffic {
 }
 
 export class SessionObject extends DurableObject {
-  private runtime: Runtime = restore(null, []);
+  private runtime: Runtime = restore(null, [], KEEP_OUT);
   /** Whether a search is running. One at a time; lost with the memory, and the next input starts another. */
   private searching = false;
   private readonly searches = new Allowance(LIMITS.searches, Date.now());
@@ -100,7 +100,7 @@ export class SessionObject extends DurableObject {
       const live = this.open()
         .map(({ attachment }) => attachment)
         .filter(({ stranger }) => !stranger);
-      this.runtime = restore(state, live);
+      this.runtime = restore(state, live, KEEP_OUT);
     });
   }
 

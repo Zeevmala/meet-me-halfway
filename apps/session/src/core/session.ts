@@ -21,11 +21,13 @@ import {
   LIMITS,
   PROTOCOL_VERSION,
   type ClientMessage,
+  type Destination,
   type ErrorCode,
   type Estimate,
   type Meeting,
   type Member,
   type Origin,
+  type Proposal,
   type ServerMessage,
   type SessionState,
   type Snapshot,
@@ -94,6 +96,32 @@ export interface Output {
 const NO_SESSION: Runtime = { state: null, bindings: new Map() };
 
 /**
+ * A stored session without the points of ours that lie where none may be: they
+ * were found before the areas covered them. A place someone else thought of has
+ * no estimate, and stays. Forgetting the question has the point asked for again.
+ */
+function clearedOf(state: SessionState, keepOut: KeepOut): SessionState {
+  const { meeting, proposal, destination } = state;
+  const isOut = (place: Proposal | Destination | null): boolean =>
+    place !== null && place.estimate !== null && isKeptOut(keepOut, place);
+  const [meetingOut, proposalOut, destinationOut] = [
+    meeting?.kind === "point" && isKeptOut(keepOut, meeting),
+    isOut(proposal),
+    isOut(destination),
+  ];
+  if (!meetingOut && !proposalOut && !destinationOut) return state;
+  return {
+    ...state,
+    // Phones tell one state from another by this number.
+    seq: state.seq + 1,
+    asked: null,
+    meeting: meetingOut ? null : meeting,
+    proposal: proposalOut ? null : proposal,
+    destination: destinationOut ? null : destination,
+  };
+}
+
+/**
  * Rebuild a session after its memory was lost: the stored record, and the
  * connections the platform kept open with the member each was bound to. A
  * binding to a member the record does not have comes back unbound.
@@ -101,6 +129,7 @@ const NO_SESSION: Runtime = { state: null, bindings: new Map() };
 export function restore(
   state: SessionState | null,
   live: readonly { readonly conn: string; readonly memberId: string | null }[],
+  keepOut: KeepOut,
 ): Runtime {
   if (state === null) return NO_SESSION;
   const ids = new Set(state.members.map((member) => member.id));
@@ -111,7 +140,7 @@ export function restore(
       memberId !== null && ids.has(memberId) ? memberId : null,
     );
   }
-  return { state, bindings };
+  return { state: clearedOf(state, keepOut), bindings };
 }
 
 /** The member a token speaks for, or null. */
