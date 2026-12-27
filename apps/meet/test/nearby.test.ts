@@ -88,6 +88,7 @@ describe("the name of where a place is", () => {
       34.794,
       "West of Edge, Edge",
     ],
+    ["a city, a kilometer from the nearest part", 32.076, 34.7765, "Tel Aviv"],
     ["a city away from the parts it has", 32.115, 34.782, "Tel Aviv"],
     ["a local name in Latin letters", 32.6, 34.985, "Kfar"],
     ["nowhere, out at sea", 32.4, 34.3, null],

@@ -57,6 +57,9 @@ const TOWN_M = 3000;
 /** How much further away, for its size, another town may be and still be the one a part is in. */
 const NEARLY = 1.25;
 
+/** Ten minutes on foot. The map has one point for a part of a city, and beyond this another part may be nearer. */
+const CLOSE_M = 800;
+
 const METRES_PER_DEGREE = 111_195;
 
 /** Good to well under a percent over the few kilometres it is used for. */
@@ -176,17 +179,23 @@ export async function nameOf(
       (await Promise.all(tilesAround(place, how).map(read))).flat(),
       how,
     );
+  const isClose = (part: Named): boolean => distanceM(place, part) <= CLOSE_M;
   const around = await look(AROUND);
   const [first] = around;
   if (first === undefined) return null;
+  const whole = around.find(({ isPart }) => !isPart);
+  if (first.isPart && isClose(first)) return withTown(first, around);
   const isInTown =
-    first.reach >= TOWN_M && distanceM(place, first) <= first.reach;
-  const part = first.isPart
-    ? first
-    : isInTown
-      ? (await look(INSIDE)).find(({ isPart }) => isPart)
-      : undefined;
-  if (part === undefined) return first.name;
+    first.isPart ||
+    (first.reach >= TOWN_M && distanceM(place, first) <= first.reach);
+  const part = isInTown
+    ? (await look(INSIDE)).find((named) => named.isPart && isClose(named))
+    : undefined;
+  if (part !== undefined) return withTown(part, around);
+  return (whole ?? first).name;
+}
+
+function withTown(part: Named, around: readonly Named[]): string {
   const town = townOf(part, around);
   return town === null ? part.name : `${part.name}, ${town.name}`;
 }
