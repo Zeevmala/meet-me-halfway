@@ -600,6 +600,8 @@ function act(
         {
           ...state,
           proposal: null,
+          // Nothing is looked for until it is unlocked, and it holds places.
+          asked: null,
           destination: {
             lat: proposal.lat,
             lng: proposal.lng,

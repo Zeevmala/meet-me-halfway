@@ -132,7 +132,9 @@ export class SessionObject extends DurableObject {
   /**
    * The WebSocket upgrade for one browser context; the Worker has checked that
    * it is one. Anyone gets it, also where there is no session, and hears
-   * nothing on it until they show the link's key.
+   * nothing on it until they show the link's key. A phone that fell asleep
+   * just before it did is closed without a word: it is told nothing untrue,
+   * and tries again.
    */
   override fetch(): Response {
     const strangers = this.open()
@@ -140,7 +142,7 @@ export class SessionObject extends DurableObject {
       .sort((a, b) => a.attachment.openedAt - b.attachment.openedAt);
     const over = strangers.length + 1 - LIMITS.strangers;
     for (const { ws } of strangers.slice(0, Math.max(0, over))) {
-      this.turnAway(ws);
+      this.close(ws, CLOSE.noKey, "no key yet");
     }
     const pair = new WebSocketPair();
     const [phone, ws] = [pair[0], pair[1]];
@@ -155,7 +157,10 @@ export class SessionObject extends DurableObject {
     } satisfies Attachment);
     this.patience.set(
       conn,
-      setTimeout(() => this.turnAway(ws), LIMITS.strangerMs),
+      setTimeout(
+        () => this.close(ws, CLOSE.noKey, "no key yet"),
+        LIMITS.strangerMs,
+      ),
     );
     return new Response(null, { status: 101, webSocket: phone });
   }
@@ -174,7 +179,7 @@ export class SessionObject extends DurableObject {
     }
   }
 
-  /** The same words and the same close for a wrong key, no key, and no session. */
+  /** The same words and the same close for a wrong key, something else said first, and no session. */
   private turnAway(ws: WebSocket): void {
     this.refuse(ws, "session-not-found");
     this.close(ws, CLOSE.notFound, "no session");

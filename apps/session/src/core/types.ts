@@ -43,6 +43,8 @@ export const CLOSE = {
   notFound: 4004,
   /** Closed to make room for a newer connection. Its member stays. */
   crowdedOut: 4008,
+  /** No key came in time, or too many others waited too. It says nothing about the session, so a phone tries again. */
+  noKey: 4006,
   tooMuch: 4029,
 } as const;
 
