@@ -9,6 +9,7 @@ import type {
   Basis,
   ErrorCode,
   Estimate,
+  RosterEntry,
   Snapshot,
   SnapshotMember,
   TravelMode,
@@ -24,8 +25,12 @@ export interface Person {
   readonly position: { readonly lat: number; readonly lng: number } | null;
   /** "25 min drive", or null when no time is known for what is shown. */
   readonly travel: string | null;
-  /** Something the others should know about this person's place on the map. */
+  /** Something to know about this person's place on the map. */
   readonly note: string | null;
+  /** This place is where they were, and not where they are. */
+  readonly away: boolean;
+  /** This person was taken up from another browser not long ago. */
+  readonly rejoined: string | null;
 }
 
 export interface Target {
@@ -67,7 +72,7 @@ export type View =
   | { readonly screen: "connecting" }
   | {
       readonly screen: "join";
-      readonly roster: LinkState["roster"];
+      readonly roster: readonly RosterEntry[];
       readonly full: boolean;
       readonly refusal: ErrorCode | null;
     }
@@ -79,6 +84,10 @@ export type View =
 
 export const PALETTE_SIZE = 5;
 const APPROXIMATE_M = 1000;
+/** An open page sends its place every 30 seconds. Two missed in a row and it isn't live, whatever the socket says. */
+const LIVE_MS = 75_000;
+/** How long a rejoin stays on the person's row. */
+const REJOINED_MS = 60 * 60 * 1000;
 const NOUN: Record<TravelMode, string> = {
   driving: "drive",
   cycling: "ride",
@@ -102,24 +111,42 @@ export function ago(ms: number): string {
     : `${Math.floor(minutes / 60)} h ago`;
 }
 
-function noteOn(member: SnapshotMember, now: number): string | null {
-  const { position, connected } = member;
-  if (position === null) return "No location yet";
-  if (!connected) return `Last seen ${ago(now - position.at)}`;
-  return position.accuracyM > APPROXIMATE_M ? "Approximate location" : null;
+function rejoinedOn(
+  { rejoinedAt, rejoinCount }: SnapshotMember,
+  isMe: boolean,
+  knownRejoins: number,
+  now: number,
+): string | null {
+  if (rejoinedAt === null || now - rejoinedAt >= REJOINED_MS) return null;
+  if (!isMe) return `Rejoined ${ago(now - rejoinedAt)}`;
+  return rejoinCount > knownRejoins
+    ? `Also opened in another browser ${ago(now - rejoinedAt)}`
+    : null;
 }
 
 function personOf(
   member: SnapshotMember,
-  me: string | null,
+  { memberId: me, knownRejoins }: LinkState,
   estimate: Estimate | null,
   now: number,
 ): Person {
+  const { position, connected } = member;
+  const isMe = member.id === me;
+  const away =
+    !isMe && position !== null && (!connected || now - position.at >= LIVE_MS);
+  const note =
+    position === null
+      ? "No location yet"
+      : away
+        ? `Last seen ${ago(now - position.at)}`
+        : position.accuracyM > APPROXIMATE_M
+          ? "Approximate location"
+          : null;
   const time = estimate?.times.find(({ memberId }) => memberId === member.id);
   return {
     id: member.id,
     name: member.name,
-    isMe: member.id === me,
+    isMe,
     mode: member.mode,
     // Member ids are "m1", "m2" and so on, and are never used twice.
     colour: (Number(member.id.slice(1)) - 1) % PALETTE_SIZE,
@@ -128,7 +155,9 @@ function personOf(
       lng: member.position.lng,
     },
     travel: time ? `${duration(time.seconds)} ${NOUN[time.mode]}` : null,
-    note: noteOn(member, now),
+    note,
+    away,
+    rejoined: rejoinedOn(member, isMe, knownRejoins, now),
   };
 }
 
@@ -177,8 +206,12 @@ function statusOf(
     : { kind: "no-fair-point" };
 }
 
-/** What to show. */
-export function view(link: LinkState, location: LocationState): View {
+/** What to show. `clock` is this phone's time, which moves on between snapshots. */
+export function view(
+  link: LinkState,
+  location: LocationState,
+  clock: number,
+): View {
   const { phase, snapshot } = link;
   if (phase === "left" || phase === "ended" || phase === "not-found") {
     return { screen: "over", reason: phase };
@@ -189,7 +222,10 @@ export function view(link: LinkState, location: LocationState): View {
   }
   if (phase !== "in" || snapshot === null) return { screen: "connecting" };
 
-  const { members, meeting, proposal, destination, now } = snapshot;
+  const { members, meeting, proposal, destination } = snapshot;
+  // The session's time now: its clock when it spoke, and how long ago that was
+  // here. The two clocks are never compared.
+  const now = snapshot.now + Math.max(0, clock - link.snapshotAt);
   const point = meeting?.kind === "point" ? meeting : null;
   const place = destination ?? proposal ?? point;
   const estimate =
@@ -201,7 +237,9 @@ export function view(link: LinkState, location: LocationState): View {
   // Minutes to an agreed place would be the ones from when it was agreed.
   const shownTimes = destination === null ? estimate : null;
   const me = link.memberId;
-  const people = members.map((member) => personOf(member, me, shownTimes, now));
+  const people = members.map((member) =>
+    personOf(member, link, shownTimes, now),
+  );
   return {
     screen: "meet",
     online: link.online,

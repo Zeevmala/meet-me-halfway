@@ -1,7 +1,8 @@
 /**
  * Session state and wire protocol, version 1.
  * Design: docs/designs/2026-12-23-rebuild-session-object.md, extended by
- * docs/designs/2026-12-26-two-person-midpoint.md
+ * docs/designs/2026-12-26-two-person-midpoint.md and
+ * docs/designs/2026-12-27-ready-for-two-phones.md
  *
  * CRS: every `lat`/`lng` pair is WGS84 (EPSG:4326) decimal degrees.
  * Every time is milliseconds since the epoch on the session object's clock.
@@ -30,7 +31,8 @@ export const CLOSE = {
   left: 4000,
   expired: 4001,
   notFound: 4004,
-  tooManyConnections: 4008,
+  /** Closed to make room for a newer connection. Its member stays. */
+  crowdedOut: 4008,
 } as const;
 
 export const TRAVEL_MODES = ["driving", "cycling", "walking"] as const;
@@ -156,7 +158,6 @@ export type ErrorCode =
   | "unknown-member"
   | "stale-proposal"
   | "own-proposal"
-  | "too-many-connections"
   | "session-not-found";
 
 export type ClientMessage =
@@ -209,14 +210,17 @@ export interface Snapshot {
   readonly destination: Destination | null;
 }
 
+/** What a connection is told about each member before it speaks for one. */
+export interface RosterEntry {
+  readonly id: string;
+  readonly name: string;
+}
+
 export type ServerMessage =
   | {
       readonly t: "hello";
       readonly v: typeof PROTOCOL_VERSION;
-      readonly roster: readonly {
-        readonly id: string;
-        readonly name: string;
-      }[];
+      readonly roster: readonly RosterEntry[];
       readonly full: boolean;
     }
   | {

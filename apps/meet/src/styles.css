@@ -196,6 +196,22 @@ button:disabled {
   gap: 10px;
 }
 
+.again {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.again p {
+  flex-basis: 100%;
+  font-size: 14px;
+  color: var(--quiet);
+}
+
+.again .secondary {
+  flex: 1 1 auto;
+}
+
 .entry label {
   font-size: 14px;
   color: var(--quiet);

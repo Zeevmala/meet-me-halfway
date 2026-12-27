@@ -113,6 +113,7 @@ const reached = {
   proposalOfTheCurrentPoint: 0,
   proposalWithdrawn: 0,
   proposalClearedByAModeChange: 0,
+  memberCrowdedOut: 0,
 };
 
 function placed(m: Model): Origin[] {
@@ -440,35 +441,41 @@ function assertAgrees(m: Model, r: Real): void {
 
 type Cmd = fc.Command<Model, Real>;
 
+/** Nobody is turned away for want of room: the quietest connection makes way, and its member stays. */
 class OpenCmd implements Cmd {
+  constructor(private readonly quietIndex: number) {}
   check(): boolean {
     return true;
   }
   run(m: Model, r: Real): void {
     const conn = `c${m.nextConn++}`;
-    r.sim.open(conn);
-    if (m.conns.size >= LIMITS.connections) {
-      expect(r.sim.last(conn)).toEqual({
-        t: "error",
-        code: "too-many-connections",
-      });
-      expect(r.sim.closed.get(conn)?.code).toBe(CLOSE.tooManyConnections);
-    } else {
-      expect(r.sim.last(conn)).toEqual({
-        t: "hello",
-        v: 1,
-        roster: [...m.members].map(([id, member]) => ({
-          id,
-          name: member.name,
-        })),
-        full: m.members.size >= LIMITS.members,
-      });
-      m.conns.set(conn, null);
+    const quietest = pick([...m.conns.keys()], this.quietIndex) ?? null;
+    r.sim.open(conn, quietest);
+    if (m.conns.size >= LIMITS.connections && quietest !== null) {
+      const bound = m.conns.get(quietest) ?? null;
+      m.conns.delete(quietest);
+      m.abandoned.delete(quietest);
+      m.lastMessage.delete(quietest);
+      if (bound !== null && !isConnected(m, bound)) {
+        m.seq += 1;
+        reached.memberCrowdedOut += 1;
+      }
+      expect(r.sim.closed.get(quietest)?.code).toBe(CLOSE.crowdedOut);
     }
+    expect(r.sim.last(conn)).toEqual({
+      t: "hello",
+      v: 1,
+      roster: [...m.members].map(([id, member]) => ({
+        id,
+        name: member.name,
+      })),
+      full: m.members.size >= LIMITS.members,
+    });
+    m.conns.set(conn, null);
     assertAgrees(m, r);
   }
   toString(): string {
-    return "open";
+    return `open(quietest ${this.quietIndex})`;
   }
 }
 
@@ -876,7 +883,7 @@ const meetingCommands: fc.Arbitrary<Cmd>[] = [
   unlock,
   unlock,
   leave,
-  fc.constant(new OpenCmd()),
+  index.map((c) => new OpenCmd(c)),
   handshake("join"),
   handshake("resume"),
   index.map((c) => new DuplicateCmd(c)),
@@ -889,9 +896,9 @@ const meetingCommands: fc.Arbitrary<Cmd>[] = [
 // Opening and joining are listed more than once so that runs spend most of
 // their length with people in the session.
 const commands: fc.Arbitrary<Cmd>[] = [
-  fc.constant(new OpenCmd()),
-  fc.constant(new OpenCmd()),
-  fc.constant(new OpenCmd()),
+  index.map((c) => new OpenCmd(c)),
+  index.map((c) => new OpenCmd(c)),
+  index.map((c) => new OpenCmd(c)),
   handshake("join"),
   handshake("join"),
   handshake("join"),
@@ -975,6 +982,18 @@ function setup(): { model: Model; real: Real } {
   };
 }
 
+/** Two people, and almost every connection the session may hold is open. */
+function setupCrowded(): { model: Model; real: Real } {
+  const { model, real } = setupTwoPeople();
+  while (model.conns.size < LIMITS.connections - 1) {
+    const conn = `c${model.nextConn++}`;
+    real.sim.open(conn);
+    model.conns.set(conn, null);
+  }
+  assertAgrees(model, real);
+  return { model, real };
+}
+
 /** Dana and Noa have joined and are placed. */
 function setupTwoPeople(): { model: Model; real: Real } {
   const { model, real } = setup();
@@ -1017,6 +1036,15 @@ it("agrees with the model for every order of inputs", async () => {
       },
     ),
     { seed: 42, numRuns: 500 },
+  );
+  await fc.assert(
+    fc.property(
+      fc.commands(commands, { maxCommands: 60, size: "max" }),
+      (cmds) => {
+        fc.modelRun(setupCrowded, cmds);
+      },
+    ),
+    { seed: 42, numRuns: 200 },
   );
   console.info("model test reached", reached);
   for (const [situation, times] of Object.entries(reached)) {

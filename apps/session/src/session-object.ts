@@ -30,14 +30,23 @@ const RECORD = "session";
 interface Attachment {
   readonly conn: string;
   readonly memberId: string | null;
+  /** When it opened, in milliseconds since the epoch. */
+  readonly openedAt: number;
+  /** This object closed it. The platform may list it until the phone's side answers. */
+  readonly closed: boolean;
 }
 
 function attachmentOf(ws: WebSocket): Attachment | null {
   const value: unknown = ws.deserializeAttachment();
   if (typeof value !== "object" || value === null) return null;
-  const { conn, memberId } = value as Record<string, unknown>;
+  const { conn, memberId, openedAt, closed } = value as Record<string, unknown>;
   if (typeof conn !== "string") return null;
-  return { conn, memberId: typeof memberId === "string" ? memberId : null };
+  return {
+    conn,
+    memberId: typeof memberId === "string" ? memberId : null,
+    openedAt: typeof openedAt === "number" ? openedAt : 0,
+    closed: closed === true,
+  };
 }
 
 export class SessionObject extends DurableObject {
@@ -57,7 +66,8 @@ export class SessionObject extends DurableObject {
       const live = ctx
         .getWebSockets()
         .map(attachmentOf)
-        .filter((attachment) => attachment !== null);
+        .filter((attachment) => attachment !== null)
+        .filter(({ closed }) => !closed);
       this.runtime = restore(state, live);
     });
   }
@@ -90,11 +100,36 @@ export class SessionObject extends DurableObject {
     }
     const pair = new WebSocketPair();
     const conn = crypto.randomUUID();
+    const quietest = this.quietest();
     this.ctx.acceptWebSocket(pair[1], [conn]);
-    const attachment: Attachment = { conn, memberId: null };
+    const attachment: Attachment = {
+      conn,
+      memberId: null,
+      openedAt: Date.now(),
+      closed: false,
+    };
     pair[1].serializeAttachment(attachment);
-    await this.apply({ kind: "open", conn });
+    await this.apply({ kind: "open", conn, quietest });
     return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  /**
+   * The connection heard from longest ago. A phone whose page is open pings
+   * every 20 seconds, and the platform keeps the time of the last one it
+   * answered.
+   */
+  private quietest(): string | null {
+    let found: { conn: string; heardAt: number } | null = null;
+    for (const ws of this.ctx.getWebSockets()) {
+      const attachment = attachmentOf(ws);
+      if (attachment === null || attachment.closed) continue;
+      const { conn, openedAt } = attachment;
+      const pinged =
+        this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
+      const heardAt = Math.max(openedAt, pinged);
+      if (found === null || heardAt < found.heardAt) found = { conn, heardAt };
+    }
+    return found?.conn ?? null;
   }
 
   override async webSocketMessage(
@@ -200,16 +235,26 @@ export class SessionObject extends DurableObject {
     }
     for (const [conn, memberId] of out.runtime.bindings) {
       for (const ws of this.ctx.getWebSockets(conn)) {
-        if (attachmentOf(ws)?.memberId !== memberId) {
-          const attachment: Attachment = { conn, memberId };
-          ws.serializeAttachment(attachment);
+        const attachment = attachmentOf(ws);
+        if (attachment !== null && attachment.memberId !== memberId) {
+          ws.serializeAttachment({
+            ...attachment,
+            memberId,
+          } satisfies Attachment);
         }
       }
     }
     for (const { conn, code, reason } of out.close) {
       failed.delete(conn);
       for (const ws of this.ctx.getWebSockets(conn)) {
+        const attachment = attachmentOf(ws);
         try {
+          if (attachment !== null) {
+            ws.serializeAttachment({
+              ...attachment,
+              closed: true,
+            } satisfies Attachment);
+          }
           ws.close(code, reason);
         } catch {
           // Already closed.

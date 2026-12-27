@@ -13,6 +13,7 @@
 import type {
   ClientMessage,
   ErrorCode,
+  RosterEntry,
   ServerMessage,
   Snapshot,
   TravelMode,
@@ -35,6 +36,8 @@ export interface Saved {
   readonly token: string;
   /** The `join` or `rejoin` that has not been answered yet. Null once a member. */
   readonly pending: Entry | null;
+  /** How often this person had been taken up from a new browser when this one last did, or first came in. */
+  readonly rejoins?: number;
 }
 
 export interface LinkPorts {
@@ -73,17 +76,23 @@ export interface LinkState {
   readonly phase: Phase;
   /** Whether what is shown is live. */
   readonly online: boolean;
-  readonly roster: readonly { readonly id: string; readonly name: string }[];
+  readonly roster: readonly RosterEntry[];
   readonly full: boolean;
   /** Why the last `join` or `rejoin` was refused. */
   readonly refusal: ErrorCode | null;
   readonly memberId: string | null;
   readonly snapshot: Snapshot | null;
+  /** When the snapshot came, on this phone's clock. */
+  readonly snapshotAt: number;
+  /** See `Saved.rejoins`. More than this in a snapshot means another browser speaks for this person too. */
+  readonly knownRejoins: number;
 }
 
 const RETRY_MS = [500, 1000, 2000, 4000, 8000] as const;
 const PING_EVERY_MS = 20_000;
 const SILENCE_MS = 10_000;
+/** After the page was away: a live socket answers well within this, and someone is looking at the screen. */
+const WAKE_SILENCE_MS = 3000;
 
 const START: LinkState = {
   phase: "connecting",
@@ -93,6 +102,8 @@ const START: LinkState = {
   refusal: null,
   memberId: null,
   snapshot: null,
+  snapshotAt: 0,
+  knownRejoins: 0,
 };
 
 export class Link {
@@ -108,7 +119,12 @@ export class Link {
   private retryTimer: number | null = null;
   private pingTimer: number | null = null;
   private silenceTimer: number | null = null;
-  private lastPosition: Position | null = null;
+  /**
+   * What was sent, or could not go yet, and has had no sign since that the
+   * session got it. Positions only the newest; taps only for as long as it
+   * takes to replace a socket that was dead when the page came back.
+   */
+  private unproven: ClientMessage[] = [];
 
   constructor(private readonly ports: LinkPorts) {
     this.saved = ports.load();
@@ -136,15 +152,19 @@ export class Link {
     this.socket = null;
   }
 
-  /** The page is visible again, or the network is back: find out now, not later. */
+  /**
+   * The page is visible again, or the network changed. The socket may be dead
+   * without the browser knowing, so find out now and be back in seconds.
+   */
   wake(): void {
     if (this.stopped) return;
+    this.failures = 0;
     if (this.socket === null) {
-      this.failures = 0;
       this.connect();
-    } else if (this.silenceTimer === null) {
-      this.ping();
+      return;
     }
+    this.expectSomething(WAKE_SILENCE_MS, () => this.connect());
+    if (this.greeted) this.socket.send("ping");
   }
 
   join(name: string, mode: TravelMode): void {
@@ -157,13 +177,15 @@ export class Link {
 
   /** Where this person is now. The newest one is sent as soon as they are in and online. */
   position(position: Position): void {
-    this.lastPosition = position;
-    if (this.send({ t: "position", ...position })) this.lastPosition = null;
+    const message: ClientMessage = { t: "position", ...position };
+    this.unproven = this.unproven.filter(({ t }) => t !== "position");
+    if (!this.send(message)) this.unproven.push(message);
   }
 
-  /** Send a message as a member. False when it could not go: nothing is queued. */
+  /** Send a message as a member. False when it could not go. */
   send(message: ClientMessage): boolean {
     if (this.state.phase !== "in" || !this.state.online) return false;
+    this.unproven.push(message);
     this.write(message);
     return true;
   }
@@ -200,19 +222,14 @@ export class Link {
         return;
       case "welcome":
         this.failures = 0;
-        this.remember({ token: this.saved?.token ?? "", pending: null });
-        this.update({
-          phase: "in",
-          online: true,
-          refusal: null,
-          memberId: message.memberId,
-          snapshot: message.snapshot,
-        });
-        if (this.lastPosition !== null) this.position(this.lastPosition);
+        this.welcomed(message);
+        // Said to a socket that turned out to be dead, or while there was none.
+        // Arriving twice does no harm: a proposal is answered by its id.
+        for (const said of this.unproven) this.write(said);
         return;
       case "snapshot": {
         const { t: _t, ...snapshot } = message;
-        this.update({ snapshot });
+        this.update({ snapshot, snapshotAt: this.ports.now() });
         return;
       }
       case "left":
@@ -225,6 +242,32 @@ export class Link {
         this.refused(message.code);
         return;
     }
+  }
+
+  private welcomed({
+    memberId,
+    snapshot,
+  }: Extract<ServerMessage, { t: "welcome" }>): void {
+    const { saved } = this;
+    const count =
+      snapshot.members.find(({ id }) => id === memberId)?.rejoinCount ?? 0;
+    // This browser's own way in is part of the count. Anyone else's comes on top.
+    const cameInNow = saved === null || saved.pending !== null;
+    const knownRejoins = cameInNow ? count : (saved.rejoins ?? count);
+    this.remember({
+      token: saved?.token ?? "",
+      pending: null,
+      rejoins: knownRejoins,
+    });
+    this.update({
+      phase: "in",
+      online: true,
+      refusal: null,
+      memberId,
+      snapshot,
+      snapshotAt: this.ports.now(),
+      knownRejoins,
+    });
   }
 
   private hello({
@@ -268,6 +311,7 @@ export class Link {
           memberId: null,
           snapshot: null,
         });
+        this.forgetTaps();
         return;
       // The others change nothing here: the next snapshot shows how things
       // stand, and a refused connection is closed by the session.
@@ -279,6 +323,8 @@ export class Link {
   private lost(): void {
     const { greeted } = this;
     this.socket = null;
+    // The screen says "Reconnecting…" now, and the person can tap again.
+    this.forgetTaps();
     this.clearTimers();
     this.update({ online: false });
     const wait =
@@ -309,6 +355,10 @@ export class Link {
     });
   }
 
+  private forgetTaps(): void {
+    this.unproven = this.unproven.filter(({ t }) => t === "position");
+  }
+
   private write(message: ClientMessage): void {
     this.socket?.send(JSON.stringify(message));
   }
@@ -319,20 +369,29 @@ export class Link {
     this.socket.send("ping");
   }
 
-  /** Give the socket up unless something arrives on it soon. */
-  private expectSomething(): void {
+  /** Give the socket up unless something arrives on it soon. The browser itself may take minutes to notice. */
+  private expectSomething(
+    within = SILENCE_MS,
+    then = (): void => this.lost(),
+  ): void {
+    if (this.silenceTimer !== null) this.ports.clearTimer(this.silenceTimer);
     this.silenceTimer = this.ports.setTimer(() => {
-      // Nothing came. The browser itself may take minutes to notice.
       this.generation += 1;
       this.socket?.close();
-      this.lost();
-    }, SILENCE_MS);
+      this.socket = null;
+      this.update({ online: false });
+      then();
+    }, within);
   }
 
   private heard(): void {
     if (this.silenceTimer !== null) this.ports.clearTimer(this.silenceTimer);
     this.silenceTimer = null;
-    if (this.greeted) this.pingLater();
+    // The session answers every message, so something after it is the proof.
+    if (this.state.phase === "in" && this.state.online) this.unproven = [];
+    // By the clock and not after a silence: the session goes by the last ping
+    // to tell a live connection from one that was left behind.
+    if (this.greeted && this.pingTimer === null) this.pingLater();
   }
 
   private pingLater(): void {

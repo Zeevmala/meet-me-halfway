@@ -82,7 +82,7 @@ function words(
 }
 
 function PersonRow({ person }: { readonly person: Person }) {
-  const { name, isMe, mode, colour, travel, note } = person;
+  const { name, isMe, mode, colour, travel, note, rejoined } = person;
   return (
     <li style={{ "--person": `var(--p${colour})` } as React.CSSProperties}>
       <span className="dot" aria-hidden="true" />
@@ -92,6 +92,7 @@ function PersonRow({ person }: { readonly person: Person }) {
           {isMe && <span className="quiet"> (you)</span>}
         </span>
         {note !== null && <span className="quiet note">{note}</span>}
+        {rejoined !== null && <span className="quiet note">{rejoined}</span>}
       </span>
       <span className="how">
         {travel === null ? (

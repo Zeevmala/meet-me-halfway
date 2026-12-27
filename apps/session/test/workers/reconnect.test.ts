@@ -11,7 +11,12 @@ import {
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { CLOSE, type SessionState, type Snapshot } from "../../src/core/types";
+import {
+  CLOSE,
+  LIMITS,
+  type SessionState,
+  type Snapshot,
+} from "../../src/core/types";
 import {
   connect,
   createSession,
@@ -155,6 +160,34 @@ describe("a session with two people", () => {
       (snapshot) => snapshot.members[0]?.mode === "walking",
     );
     expect(seen.members[1]).toMatchObject({ name: "Noa", connected: true });
+  });
+
+  it("lets someone back in past sixteen sockets that nobody closed", async () => {
+    const { link, dana, noa } = await twoPeople();
+    // Two are open. The rest are what lost networks leave behind.
+    for (let i = 2; i < LIMITS.connections; i++) await connect(link);
+    // Dana's page is alive and says so. Noa's phone has gone silent.
+    const pong = dana.client.nextPong();
+    dana.client.sendRaw("ping");
+    await pong;
+
+    const back = await resume(link, 2);
+    expect(back.welcome.memberId).toBe(noa.memberId);
+    expect(await noa.client.closed()).toBe(CLOSE.crowdedOut);
+    expect(dana.client.closeCode).toBeNull();
+    expect(back.welcome.snapshot.members).toMatchObject([
+      { name: "Dana", connected: true, position: TEL_AVIV },
+      { name: "Noa", connected: true, position: HAIFA },
+    ]);
+  });
+
+  it("does not take a socket it closed for a live one after an eviction", async () => {
+    const { link, dana, noa } = await twoPeople();
+    noa.client.send({ t: "leave" });
+    await noa.client.take("left");
+    await evictDurableObject(stubFor(link));
+    const { hello } = await connect(link);
+    expect(hello.roster).toEqual([{ id: dana.memberId, name: "Dana" }]);
   });
 
   it("removes a member only when they leave, and tells them", async () => {

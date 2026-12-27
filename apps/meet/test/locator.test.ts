@@ -59,10 +59,34 @@ describe("the phone's location", () => {
   it("is sent when it moved ten metres, not for less", () => {
     locator.start();
     phone.fix(HOME);
+    clock.advance(5000);
     phone.fix(north(5));
     phone.fix(north(11));
     expect(sent).toEqual([HOME, north(11)]);
     expect(states).toEqual(["asking", "on"]);
+  });
+
+  it("is sent every three seconds at most on the move, and the newest one always goes", () => {
+    locator.start();
+    for (let second = 0; second <= 10; second++) {
+      phone.fix(north(second * 25));
+      clock.advance(1000);
+    }
+    expect(sent.length).toBeLessThanOrEqual(5);
+    clock.advance(3000);
+    expect(sent.at(-1)).toEqual(north(250));
+  });
+
+  it("is not repeated from a page nobody sees, whose timers still run", () => {
+    locator.start();
+    phone.fix(HOME);
+    locator.hide();
+    clock.advance(5 * 60_000);
+    expect(sent).toEqual([HOME]);
+    locator.wake();
+    phone.fix(north(1));
+    clock.advance(30_000);
+    expect(sent).toHaveLength(3);
   });
 
   it("is sent again every half minute while the phone is still", () => {
@@ -108,6 +132,39 @@ describe("the phone's location", () => {
     phone.fail(2);
     clock.advance(120_000);
     expect(sent).toHaveLength(1);
+  });
+
+  it("is sent at once after the page was away, and never the place from before", () => {
+    locator.start();
+    phone.fix(HOME);
+    locator.wake();
+    clock.advance(9000);
+    expect(sent).toEqual([HOME]);
+    phone.fix(north(2));
+    expect(sent).toEqual([HOME, north(2)]);
+    clock.advance(30_000);
+    expect(sent).toHaveLength(3);
+  });
+
+  it("starts a watch afresh that went quiet while the page was away", () => {
+    locator.start();
+    phone.fix(HOME);
+    const before = phone;
+    locator.wake();
+    clock.advance(10_000);
+    expect(watches).toBe(1);
+    expect(phone).not.toBe(before);
+    expect(states).toEqual(["asking", "on"]);
+    phone.fix(HOME);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("leaves the browser's question alone while it is on the screen", () => {
+    locator.start();
+    const before = phone;
+    locator.wake();
+    clock.advance(20_000);
+    expect(phone).toBe(before);
   });
 
   it("lets go of everything when stopped", () => {

@@ -112,7 +112,12 @@ export class OpenSession {
   readonly link: Link;
   readonly locator: Locator;
   private readonly wake = () => {
-    if (document.visibilityState === "visible") this.link.wake();
+    if (document.visibilityState !== "visible") {
+      this.locator.hide();
+      return;
+    }
+    this.link.wake();
+    this.locator.wake();
   };
 
   constructor(readonly address: Address) {
@@ -133,6 +138,7 @@ export class OpenSession {
   start(): void {
     document.addEventListener("visibilitychange", this.wake);
     window.addEventListener("online", this.wake);
+    window.addEventListener("offline", this.wake);
     window.addEventListener("pageshow", this.wake);
     this.link.start();
   }
@@ -140,6 +146,7 @@ export class OpenSession {
   stop(): void {
     document.removeEventListener("visibilitychange", this.wake);
     window.removeEventListener("online", this.wake);
+    window.removeEventListener("offline", this.wake);
     window.removeEventListener("pageshow", this.wake);
     this.locator.stop();
     this.link.stop();

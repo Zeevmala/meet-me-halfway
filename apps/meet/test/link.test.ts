@@ -115,6 +115,109 @@ describe("staying in", () => {
     expect(link.state.online).toBe(true);
   });
 
+  it("is back within seconds of the page being seen again over a dead socket", () => {
+    const { link } = dana();
+    const socket = server.sockets.get(lastConn());
+    if (socket === undefined) throw new Error("no socket");
+    // Hours in Waze: the network changed and nothing ran here meanwhile.
+    socket.dead = true;
+    link.wake();
+    link.wake();
+    clock.advance(3000);
+    expect(link.state).toMatchObject({ phase: "in", online: true });
+    expect(server.connects).toBe(2);
+    expect(server.names).toEqual(["Dana"]);
+  });
+
+  it("loses nothing that is said to a dead socket in the seconds before it is replaced", () => {
+    const { link } = dana();
+    link.position(TEL_AVIV);
+    const socket = server.sockets.get(lastConn());
+    if (socket === undefined) throw new Error("no socket");
+    socket.dead = true;
+    link.wake();
+    clock.advance(1000);
+    link.position(HAIFA);
+    link.send({ t: "mode", mode: "walking" });
+    clock.advance(4000);
+    expect(server.runtime.state?.members[0]).toMatchObject({
+      mode: "walking",
+      position: HAIFA,
+    });
+  });
+
+  it("doesn't bring back a tap from before a long time out of touch", () => {
+    const { link } = dana();
+    const socket = server.sockets.get(lastConn());
+    if (socket === undefined) throw new Error("no socket");
+    socket.dead = true;
+    server.unreachable = true;
+    link.wake();
+    link.send({ t: "leave" });
+    clock.advance(60_000);
+    server.unreachable = false;
+    clock.advance(20_000);
+    expect(link.state).toMatchObject({ phase: "in", online: true });
+    expect(server.names).toEqual(["Dana"]);
+  });
+
+  it("doesn't wait out a connection that hung while the page was away", () => {
+    server.silent = true;
+    const { link } = open();
+    server.silent = false;
+    link.wake();
+    clock.advance(3000);
+    expect(link.state.phase).toBe("choosing");
+  });
+
+  it("pings by the clock, however much the session has to say", () => {
+    const { link } = dana();
+    const friend = open().link;
+    friend.join("Noa", "driving");
+    for (let second = 0; second < 60; second += 5) {
+      friend.position({ ...HAIFA, accuracyM: second });
+      clock.advance(5000);
+    }
+    expect(link.state.online).toBe(true);
+    expect(
+      server.received.filter((text) => text === "ping").length,
+    ).toBeGreaterThanOrEqual(4);
+  });
+
+  it("keeps a live socket when the page is seen again", () => {
+    const { link } = dana();
+    link.wake();
+    clock.advance(10_000);
+    expect(link.state.online).toBe(true);
+    expect(server.connects).toBe(1);
+  });
+
+  it("shows that it is out of touch while a dead socket is replaced", () => {
+    const { link } = dana();
+    const socket = server.sockets.get(lastConn());
+    if (socket === undefined) throw new Error("no socket");
+    socket.dead = true;
+    server.unreachable = true;
+    link.wake();
+    clock.advance(3000);
+    expect(link.state).toMatchObject({ phase: "in", online: false });
+    expect(names(link.state)).toEqual(["Dana"]);
+  });
+
+  it("knows its own rejoin from someone else's, through a reload", () => {
+    const first = dana();
+    const second = open();
+    second.link.rejoin("m1");
+    const count = (link: Link) =>
+      link.state.snapshot?.members[0]?.rejoinCount ?? 0;
+    expect(count(second.link)).toBe(1);
+    expect(second.link.state.knownRejoins).toBe(1);
+    expect(count(first.link)).toBe(1);
+    expect(first.link.state.knownRejoins).toBe(0);
+    first.link.stop();
+    expect(open(first.saved).link.state.knownRejoins).toBe(0);
+  });
+
   it("finds out that a silent socket is dead, and replaces it", () => {
     const { link } = dana();
     const socket = server.sockets.get(lastConn());

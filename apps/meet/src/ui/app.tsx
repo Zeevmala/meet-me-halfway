@@ -14,6 +14,7 @@ import { view, type View } from "../view";
 import { JoinSheet, StartSheet } from "./entry";
 import { FrameIcon } from "./icons";
 import { MeetSheet } from "./meet";
+import { useScreenOn } from "./screen-on";
 
 const EMPTY: SceneContent = { people: [], target: null };
 
@@ -133,6 +134,24 @@ function Over({
   );
 }
 
+const TICK_MS = 15_000;
+
+/** This phone's time, moving on often enough for "3 min ago" to stay true. */
+function useClock(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const timer = setInterval(tick, TICK_MS);
+    // Compatibility: a page in the background may not be ticked for minutes.
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
+  return now;
+}
+
 function useView(session: OpenSession): View {
   const link = useSyncExternalStore(
     session.link.subscribe,
@@ -142,7 +161,8 @@ function useView(session: OpenSession): View {
     session.locator.subscribe,
     session.locator.getState,
   );
-  return useMemo(() => view(link, location), [link, location]);
+  const clock = useClock();
+  return useMemo(() => view(link, location, clock), [link, location, clock]);
 }
 
 function SessionSheet({
@@ -173,6 +193,7 @@ function SessionSheet({
     if (isIn) session.locator.start();
     else session.locator.stop();
   }, [isIn, session]);
+  useScreenOn(isIn);
 
   switch (shown.screen) {
     case "connecting":

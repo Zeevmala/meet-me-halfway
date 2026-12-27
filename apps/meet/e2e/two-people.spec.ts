@@ -2,93 +2,20 @@
  * Two people, one link, through the real client, Worker and session object.
  * Dana's phone is in Tel Aviv, Noa's in Haifa.
  */
-import {
-  expect,
-  test,
-  type Browser,
-  type BrowserContext,
-  type Page,
-  type WebSocketRoute,
-} from "@playwright/test";
+import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { WITH_SERVICE, WITHOUT_SERVICE } from "../playwright.config";
 import { MAP_STYLE } from "../src/map/style";
-import { useFixtureMap } from "./map-fixture";
-
-const TEL_AVIV = { latitude: 32.0853, longitude: 34.7818, accuracy: 12 };
-const HAIFA = { latitude: 32.794, longitude: 34.9896, accuracy: 20 };
-
-interface Phone {
-  readonly page: Page;
-  readonly context: BrowserContext;
-  /** What the page wrote to its console as an error, blocked requests included. */
-  readonly errors: string[];
-}
-
-async function phone(
-  browser: Browser,
-  geolocation: typeof TEL_AVIV,
-  permitted = true,
-): Promise<Phone> {
-  const context = await browser.newContext({
-    geolocation,
-    permissions: permitted ? ["geolocation"] : [],
-  });
-  await useFixtureMap(context);
-  const page = await context.newPage();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
-  });
-  return { page, context, errors };
-}
-
-async function start(page: Page, base: string, name: string): Promise<string> {
-  await page.goto(base);
-  await page.getByLabel("Your name").fill(name);
-  await page.getByRole("button", { name: "Start" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Send the link to your friend" }),
-  ).toBeVisible();
-  return page.url();
-}
-
-async function join(page: Page, link: string, name: string): Promise<void> {
-  await page.goto(link);
-  await page.getByLabel("Your name").fill(name);
-  await page.getByRole("button", { name: "Join" }).click();
-}
-
-async function bothIn(browser: Browser, base = WITH_SERVICE) {
-  const dana = await phone(browser, TEL_AVIV);
-  const noa = await phone(browser, HAIFA);
-  const link = await start(dana.page, base, "Dana");
-  await join(noa.page, link, "Noa");
-  return { dana, noa, link };
-}
-
-const row = (page: Page, name: string) =>
-  page.getByRole("listitem").filter({ hasText: name });
-const pin = (page: Page, name: string) => page.getByRole("img", { name });
-
-/** Every mark's whole box is on the map and clear of the sheet. */
-async function expectAllInSight(page: Page, names: string[]): Promise<void> {
-  await expect(async () => {
-    const sheet = await page.getByRole("main").boundingBox();
-    const size = page.viewportSize();
-    if (sheet === null || size === null) throw new Error("nothing on screen");
-    for (const name of names) {
-      const box = await pin(page, name).boundingBox();
-      if (box === null) throw new Error(`${name} is not on the map`);
-      expect(box.x).toBeGreaterThanOrEqual(0);
-      expect(box.y).toBeGreaterThanOrEqual(0);
-      expect(box.x + box.width).toBeLessThanOrEqual(size.width);
-      const wide = sheet.width < size.width * 0.6;
-      if (wide) expect(box.x).toBeGreaterThanOrEqual(sheet.x + sheet.width);
-      else expect(box.y + box.height).toBeLessThanOrEqual(sheet.y);
-    }
-  }).toPass({ timeout: 10_000 });
-}
+import {
+  bothIn,
+  expectAllInSight,
+  HAIFA,
+  join,
+  phone,
+  pin,
+  row,
+  start,
+  TEL_AVIV,
+} from "./phones";
 
 test("open the link, see each other, get the fair midpoint, agree on it", async ({
   browser,
@@ -135,7 +62,7 @@ test("open the link, see each other, get the fair midpoint, agree on it", async 
 test("without a travel-time service the middle is labelled for what it is", async ({
   browser,
 }) => {
-  const { dana, noa } = await bothIn(browser, WITHOUT_SERVICE);
+  const { dana, noa } = await bothIn(browser, { base: WITHOUT_SERVICE });
   for (const { page } of [dana, noa]) {
     await expect(
       page.getByRole("heading", { name: "Halfway by distance" }),

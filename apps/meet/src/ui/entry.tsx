@@ -5,6 +5,7 @@ import {
   nameKey,
   normalizeName,
   type ErrorCode,
+  type RosterEntry,
   type TravelMode,
 } from "../session/protocol";
 import { ModePicker } from "./mode-picker";
@@ -114,13 +115,16 @@ export function JoinSheet({
   onJoin,
   onRejoin,
 }: {
-  readonly roster: readonly { readonly id: string; readonly name: string }[];
+  readonly roster: readonly RosterEntry[];
   readonly full: boolean;
   readonly refusal: ErrorCode | null;
   readonly onJoin: (entry: Entry) => void;
   readonly onRejoin: (memberId: string) => void;
 }) {
   const names = roster.map(({ name }) => name);
+  // With two people in, whoever opens the link in a new browser is most likely
+  // one of them. With one, it is the friend it was sent to.
+  const returning = roster.length < 2 ? [] : roster;
   const memberNamed = (name: string | null) =>
     name === null
       ? undefined
@@ -139,6 +143,23 @@ export function JoinSheet({
             : "You'll see each other on the map, and the point that's fair for you both."}
         </p>
       </header>
+      {returning.length > 0 && (
+        <div className="again" role="group" aria-label="Already in it?">
+          <p>Already in it?</p>
+          {returning.map(({ id, name }) => (
+            <button
+              key={id}
+              type="button"
+              className="secondary"
+              onClick={() => onRejoin(id)}
+            >
+              <span>
+                I'm <bdi>{name}</bdi>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
       <EntryForm
         action={(name) => {
           const member = memberNamed(name);
