@@ -12,7 +12,6 @@ import {
   createSession,
   dial,
   join,
-  NOTHING_HERE,
   request,
   resume,
 } from "./client";
@@ -42,6 +41,29 @@ describe("starting sessions", () => {
   });
 });
 
+describe("connecting", () => {
+  it("is limited for one visitor and not for the next", async () => {
+    const from = (address: string) =>
+      request("/api/sessions/ZZZZZZ/ws", {
+        headers: { Upgrade: "websocket", "CF-Connecting-IP": address },
+      });
+    const statuses = new Set<number>();
+    // Twice the limit and one: the count may start afresh once on the way.
+    for (let i = 0; i < 601; i++) {
+      const { status, webSocket } = await from("203.0.113.8");
+      webSocket?.accept();
+      webSocket?.close();
+      statuses.add(status);
+      if (status === 429) break;
+    }
+    expect(statuses).toEqual(new Set([101, 429]));
+    const next = await from("198.51.100.5");
+    expect(next.status).toBe(101);
+    next.webSocket?.accept();
+    next.webSocket?.close();
+  });
+});
+
 describe("connections that have not shown the key", () => {
   it("are capped, and never take a member's place", async () => {
     const link = await createSession();
@@ -52,10 +74,9 @@ describe("connections that have not shown the key", () => {
     // Opened in the same millisecond, any of them can be the oldest.
     await vi.waitFor(() => {
       const closed = silent.filter(({ closeCode }) => closeCode !== null);
-      expect(closed.map(({ closeCode }) => closeCode)).toEqual([
-        NOTHING_HERE.code,
-      ]);
-      expect(closed[0]?.messages).toEqual(NOTHING_HERE.said);
+      expect(closed.map(({ closeCode }) => closeCode)).toEqual([CLOSE.noKey]);
+      // Not that there is no session: it may be a member's phone, asleep.
+      expect(closed[0]?.messages).toEqual([]);
     });
 
     last.send({ t: "open", key: link.key });
@@ -68,9 +89,8 @@ describe("connections that have not shown the key", () => {
     const link = await createSession();
     const { client: known } = await connect(link);
     const silent = await dial(link);
-    expect(await silent.closed(LIMITS.strangerMs + 3000)).toBe(
-      NOTHING_HERE.code,
-    );
+    expect(await silent.closed(LIMITS.strangerMs + 3000)).toBe(CLOSE.noKey);
+    expect(silent.messages).toEqual([]);
     expect(known.closeCode).toBeNull();
   });
 });

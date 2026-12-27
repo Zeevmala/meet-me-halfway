@@ -59,7 +59,7 @@ describe("the Worker's routes", () => {
   });
 
   it("refuses what is not a route", async () => {
-    expect((await request("/")).status).toBe(404);
+    expect((await request("/api/nothing")).status).toBe(404);
     expect((await request("/api/sessions")).status).toBe(405);
     expect((await request("/api/sessions/abc/ws")).status).toBe(400);
     const link = await createSession();
@@ -178,13 +178,21 @@ describe("a session with two people", () => {
     ]);
   });
 
+  // This runtime drops a closed socket from its list at once, so the mark that
+  // `close` leaves on one is not what passes here. Cloudflare's may keep it.
   it("does not take a socket it closed for a live one after an eviction", async () => {
     const { link, dana, noa } = await twoPeople();
-    noa.client.send({ t: "leave" });
-    await noa.client.take("left");
+    const pong = dana.client.nextPong();
+    dana.client.sendRaw("ping");
+    await pong;
+    for (let i = 2; i <= LIMITS.connections; i++) await connect(link);
+    expect(await noa.client.closed()).toBe(CLOSE.crowdedOut);
     await evictDurableObject(stubFor(link));
-    const { hello } = await connect(link);
-    expect(hello.roster).toEqual([{ id: dana.memberId, name: "Dana" }]);
+    const back = await resume(link, 1);
+    expect(back.welcome.snapshot.members).toMatchObject([
+      { name: "Dana", connected: true },
+      { name: "Noa", connected: false },
+    ]);
   });
 
   it("removes a member only when they leave, and tells them", async () => {
