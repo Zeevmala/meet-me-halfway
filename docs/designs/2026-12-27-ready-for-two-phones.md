@@ -55,12 +55,12 @@ Two of these need lines in `.github/workflows/`, which wait for the owner's word
 
 **Limits.** Each with a test that reaches it.
 
-| What | Limit | What happens past it |
-| --- | --- | --- |
-| New sessions from one visitor (an IPv4 address, or an IPv6 /64) | 30 a minute, by Cloudflare's rate limiting binding. A phone carrier puts many people behind one address | 429, and the start page says to wait a minute |
-| Connections from one visitor | 300 a minute, by the same | 429. The page tries again later and later, as after any failed connection |
-| Messages on one connection | A bucket of 30 that refills one a second | The message is dropped with `error slow-down`, said once. A connection that goes on for 100 more is closed; its member stays. A page of ours never gets there |
-| Searches for a point in one session | One at a time, from a bucket of 5 that refills one every 5 s. The first places of two phones improve quickly, and those searches should not wait | The search waits, and then runs for how things stand by then |
+| What                                                            | Limit                                                                                                                                            | What happens past it                                                                                                                                          |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New sessions from one visitor (an IPv4 address, or an IPv6 /64) | 30 a minute, by Cloudflare's rate limiting binding. A phone carrier puts many people behind one address                                          | 429, and the start page says to wait a minute                                                                                                                 |
+| Connections from one visitor                                    | 300 a minute, by the same                                                                                                                        | 429. The page tries again later and later, as after any failed connection                                                                                     |
+| Messages on one connection                                      | A bucket of 30 that refills one a second                                                                                                         | The message is dropped with `error slow-down`, said once. A connection that goes on for 100 more is closed; its member stays. A page of ours never gets there |
+| Searches for a point in one session                             | One at a time, from a bucket of 5 that refills one every 5 s. The first places of two phones improve quickly, and those searches should not wait | The search waits, and then runs for how things stand by then                                                                                                  |
 
 A dropped position is made up by the next one, which an open page sends within 30 s.
 
@@ -70,14 +70,14 @@ A dropped position is made up by the next one, which an open page sends within 3
 
 ## Defaults
 
-| Default | Value | Why this one |
-| --- | --- | --- |
-| Which connection makes way | The one heard from longest ago | A live page is heard every 20 s |
-| Wait for a sign of life after the page was away | 3 s | Several round trips on a slow phone network |
-| "Last seen" from | 75 s | Two sends missed |
-| A rejoin is shown for | 1 hour | Long enough to be noticed on the way, and gone by the end of the evening |
-| Who may end for everyone | Any member | Two people. Leaving is already anyone's |
-| Limits | The table above | Far over what two people do, far under what a script did in the check of 2026-12-27 |
+| Default                                         | Value                          | Why this one                                                                        |
+| ----------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------- |
+| Which connection makes way                      | The one heard from longest ago | A live page is heard every 20 s                                                     |
+| Wait for a sign of life after the page was away | 3 s                            | Several round trips on a slow phone network                                         |
+| "Last seen" from                                | 75 s                           | Two sends missed                                                                    |
+| A rejoin is shown for                           | 1 hour                         | Long enough to be noticed on the way, and gone by the end of the evening            |
+| Who may end for everyone                        | Any member                     | Two people. Leaving is already anyone's                                             |
+| Limits                                          | The table above                | Far over what two people do, far under what a script did in the check of 2026-12-27 |
 
 ## How it is checked
 
