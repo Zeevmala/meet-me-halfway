@@ -74,7 +74,12 @@ test("driving there with Waze in front loses nobody, and the place holds", async
   network.fade();
 
   // Three minutes later on Dana's phone. Only its clock moves: nothing came.
-  await dana.page.clock.setSystemTime(Date.now() + 3 * 60_000);
+  // Compatibility: Playwright's own clock also takes over the page's animation
+  // frames, and the map then never comes to rest.
+  await dana.page.evaluate((ms) => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + ms;
+  }, 3 * 60_000);
   await setVisible(dana.page, true);
   await expect(row(dana.page, "Noa")).toContainText("Last seen 3 min ago");
   await expectBoth(dana.page);
