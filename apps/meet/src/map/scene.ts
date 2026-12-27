@@ -15,6 +15,7 @@ import {
 } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { Person, Target } from "../view";
+import "./scene.css";
 import { MAP_STYLE } from "./style";
 
 setWorkerUrl(workerUrl);
