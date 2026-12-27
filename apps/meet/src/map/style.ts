@@ -203,6 +203,8 @@ function place(
     size: ExpressionSpecification;
     colour: string;
     font: string[];
+    /** How far from its place the name clears a mark, in its own size: 26 px at its smallest. */
+    clear: number;
     spacing?: number;
     upper?: boolean;
   },
@@ -223,14 +225,14 @@ function place(
         "center",
         [0, 0],
         "bottom",
-        [0, -1.7],
+        [0, -options.clear],
         "left",
-        [1.8, 0],
+        [options.clear, 0],
         "right",
-        [-1.8, 0],
+        [-options.clear, 0],
         // Below comes last: the panel may be there.
         "top",
-        [0, 1.7],
+        [0, options.clear],
       ],
       "text-justify": "auto",
       "text-size": options.size,
@@ -401,6 +403,7 @@ export const MAP_STYLE: StyleSpecification = {
       size: width(1, [12, 9.5], [16, 12.5]),
       colour: COLOUR.labelQuiet,
       font: MEDIUM,
+      clear: 2.7,
       spacing: 0.08,
       upper: true,
     }),
@@ -410,6 +413,7 @@ export const MAP_STYLE: StyleSpecification = {
       size: width(1, [11, 10.5], [15, 14]),
       colour: COLOUR.label,
       font: REGULAR,
+      clear: 2.4,
     }),
     place("town", ["all", classIs("city", "town"), ["!", isWellKnown]], {
       minzoom: 7.5,
@@ -417,6 +421,7 @@ export const MAP_STYLE: StyleSpecification = {
       size: width(1, [8, 11], [14, 17]),
       colour: COLOUR.label,
       font: MEDIUM,
+      clear: 2.3,
     }),
     place("city", ["all", classIs("city", "town"), isWellKnown], {
       minzoom: 4,
@@ -424,6 +429,7 @@ export const MAP_STYLE: StyleSpecification = {
       size: width(1, [4, 11], [8, 14], [13, 22]),
       colour: COLOUR.labelStrong,
       font: SEMIBOLD,
+      clear: 1.9,
     }),
     // Last, so that it is placed first: nothing is drawn, and labels make way.
     {

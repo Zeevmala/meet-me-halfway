@@ -33,7 +33,7 @@ interface Look {
 // large parts of a city come first. Quarters are only in the closest tiles,
 // and only matter inside a town.
 const AROUND: Look = { zoom: 11, within: 6000 };
-const INSIDE: Look = { zoom: 14, within: 900 };
+const INSIDE: Look = { zoom: 14, within: 1500 };
 
 /**
  * How far from its middle a place of each class reaches, roughly. The one that
