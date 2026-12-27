@@ -3,13 +3,14 @@
  *
  * The model holds only what a person would notice: who is a member, under
  * which name, with which position and mode; which browser context speaks for
- * whom; what is proposed and what is locked; and `seq`. Commands are the real
+ * whom; the meeting point; what is proposed and what is locked; and `seq`. Commands are the real
  * inputs, in orders nobody would write down by hand. After each one the
  * reducer must agree with the model, and the durable record alone must
  * rebuild the same state. `Sim` checks the snapshot rules on every step.
  */
 import * as fc from "fast-check";
 import { expect, it } from "vitest";
+import { sphericalMiddle } from "../../src/core/geo";
 import { nameKey } from "../../src/core/protocol";
 import { memberForToken, snapshotOf } from "../../src/core/session";
 import {
@@ -17,10 +18,13 @@ import {
   LIMITS,
   TRAVEL_MODES,
   type ClientMessage,
+  type Basis,
   type ErrorCode,
+  type Meeting,
+  type Origin,
   type TravelMode,
 } from "../../src/core/types";
-import { Sim, token } from "./sim";
+import { KEY, Sim, token } from "./sim";
 
 const CONTEXTS = 24;
 const NAMES = [
@@ -53,6 +57,14 @@ interface ModelPlace {
   label: string | null;
 }
 
+interface ModelPoint {
+  lat: number;
+  lng: number;
+  basis: Basis;
+  /** Member id and mode of everyone the point has a time for. */
+  timed: string[];
+}
+
 interface Model {
   members: Map<string, ModelMember>;
   nextMemberNo: number;
@@ -62,8 +74,12 @@ interface Model {
   abandoned: Set<string>;
   lastMessage: Map<string, ClientMessage>;
   nextConn: number;
-  proposal: (ModelPlace & { id: string; by: string }) | null;
-  destination: ModelPlace | null;
+  /** The point shown. `none` when the service said there is none. */
+  meeting: ModelPoint | "none" | null;
+  /** The people a search now running was started for. */
+  inFlight: Origin[] | null;
+  proposal: (ModelPlace & { id: string; by: string; timed: string[] }) | null;
+  destination: (ModelPlace & { timed: string[] }) | null;
   seq: number;
   elapsed: number;
 }
@@ -90,7 +106,26 @@ const reached = {
   duplicateDelivered: 0,
   evictedWithBoundConnections: 0,
   crashedWithPositions: 0,
+  answerApplied: 0,
+  answerDroppedAsTooLate: 0,
+  standInShown: 0,
+  travelTimePointKeptThroughAFailure: 0,
+  proposalOfTheCurrentPoint: 0,
+  proposalWithdrawn: 0,
+  proposalClearedByAModeChange: 0,
 };
+
+function placed(m: Model): Origin[] {
+  return [...m.members].flatMap(([id, { mode, position }]) =>
+    position === null
+      ? []
+      : [{ id, lat: position.lat, lng: position.lng, mode }],
+  );
+}
+
+function travellers(origins: readonly Origin[]): string[] {
+  return origins.map(({ id, mode }) => `${id} ${mode}`).sort();
+}
 
 function ownerOf(m: Model, ctx: number): string | null {
   for (const [id, member] of m.members) {
@@ -202,19 +237,32 @@ function transition(
     case "mode":
       if (member.mode !== message.mode) {
         member.mode = message.mode;
+        if (m.proposal !== null) reached.proposalClearedByAModeChange += 1;
+        m.proposal = null;
         m.seq += 1;
       }
       return null;
-    case "propose":
+    case "propose": {
       m.seq += 1;
+      const isThePoint =
+        m.meeting !== null &&
+        m.meeting !== "none" &&
+        m.meeting.lat === message.lat &&
+        m.meeting.lng === message.lng;
+      if (isThePoint) reached.proposalOfTheCurrentPoint += 1;
       m.proposal = {
         id: `p${m.seq}`,
         by: bound,
         lat: message.lat,
         lng: message.lng,
         label: message.label ?? null,
+        timed:
+          isThePoint && m.meeting !== null && m.meeting !== "none"
+            ? m.meeting.timed
+            : [],
       };
       return null;
+    }
     case "accept": {
       if (m.proposal === null || m.proposal.id !== message.proposalId) {
         if (m.proposal !== null && m.proposal.by !== bound) {
@@ -223,13 +271,21 @@ function transition(
         return "stale-proposal";
       }
       if (m.proposal.by === bound && m.members.size > 1) return "own-proposal";
-      const { lat, lng, label } = m.proposal;
-      m.destination = { lat, lng, label };
+      const { lat, lng, label, timed } = m.proposal;
+      m.destination = { lat, lng, label, timed };
       m.proposal = null;
       reached.destinationLocked += 1;
       m.seq += 1;
       return null;
     }
+    case "withdraw":
+      if (m.proposal === null || m.proposal.id !== message.proposalId) {
+        return "stale-proposal";
+      }
+      m.proposal = null;
+      reached.proposalWithdrawn += 1;
+      m.seq += 1;
+      return null;
     case "unlock":
       if (m.destination !== null) {
         m.destination = null;
@@ -239,6 +295,7 @@ function transition(
     case "leave":
       reached.left += 1;
       m.members.delete(bound);
+      if (m.proposal?.by === bound) m.proposal = null;
       for (const [other, memberId] of [...m.conns]) {
         if (memberId === bound) {
           m.conns.delete(other);
@@ -284,8 +341,16 @@ function deliver(
   return expected;
 }
 
+function timedIn(
+  times: readonly { memberId: string; mode: TravelMode }[] | undefined,
+): string[] {
+  return (times ?? []).map(({ memberId, mode }) => `${memberId} ${mode}`);
+}
+
 function assertAgrees(m: Model, r: Real): void {
   const { sim } = r;
+  // A point is for the people who are placed: with fewer than two there is none.
+  if (placed(m).length < 2) m.meeting = null;
   const state = sim.runtime.state;
   if (state === null) throw new Error("the session vanished");
 
@@ -340,6 +405,7 @@ function assertAgrees(m: Model, r: Real): void {
           lat: state.proposal.lat,
           lng: state.proposal.lng,
           label: state.proposal.label,
+          timed: timedIn(state.proposal.estimate?.times),
         },
   ).toEqual(m.proposal);
   expect(
@@ -349,8 +415,25 @@ function assertAgrees(m: Model, r: Real): void {
           lat: state.destination.lat,
           lng: state.destination.lng,
           label: state.destination.label,
+          timed: timedIn(state.destination.estimate?.times),
         },
   ).toEqual(m.destination);
+  const { meeting } = state;
+  expect(
+    meeting === null || meeting.kind === "none"
+      ? (meeting?.kind ?? null)
+      : {
+          lat: meeting.lat,
+          lng: meeting.lng,
+          basis: meeting.basis,
+          timed: timedIn(meeting.times),
+        },
+  ).toEqual(m.meeting);
+
+  // Nothing secret is in what phones are sent.
+  const sent = JSON.stringify(snapshotOf(sim.runtime, sim.now));
+  expect(sent).not.toContain(KEY);
+  expect(sent).not.toContain("ctx");
 
   expect(sim.rebuilt()).toEqual(sim.runtime);
 }
@@ -601,6 +684,88 @@ class CrashCmd implements Cmd {
   }
 }
 
+/** The object starts looking for a point for the people placed now. Nothing is stored. */
+class AskCmd implements Cmd {
+  check(m: Model): boolean {
+    return m.inFlight === null && placed(m).length >= 2;
+  }
+  run(m: Model): void {
+    m.inFlight = placed(m);
+  }
+  toString(): string {
+    return "ask";
+  }
+}
+
+/** The search that was running ends, whatever happened in the session since it began. */
+class AnswerCmd implements Cmd {
+  constructor(
+    private readonly outcome: "found" | "none" | "failed",
+    private readonly lat: number,
+    private readonly lng: number,
+  ) {}
+  check(m: Model): boolean {
+    return m.inFlight !== null;
+  }
+  run(m: Model, r: Real): void {
+    const origins = m.inFlight ?? [];
+    m.inFlight = null;
+    const asked = travellers(origins);
+    const at = r.sim.now;
+    const meeting: Meeting | null =
+      this.outcome === "failed"
+        ? null
+        : this.outcome === "none"
+          ? { kind: "none", reason: "no-fair-point", memberId: null, at }
+          : {
+              kind: "point",
+              lat: this.lat,
+              lng: this.lng,
+              basis: "free-flow",
+              times: origins.map(({ id, mode }) => ({
+                memberId: id,
+                mode,
+                seconds: 600,
+              })),
+              at,
+            };
+    r.sim.apply({ kind: "answer", origins, meeting });
+
+    if (
+      m.destination !== null ||
+      JSON.stringify(travellers(placed(m))) !== JSON.stringify(asked)
+    ) {
+      reached.answerDroppedAsTooLate += 1;
+    } else {
+      m.seq += 1;
+      reached.answerApplied += 1;
+      const held = m.meeting;
+      if (meeting?.kind === "point") {
+        const { lat, lng, basis, times } = meeting;
+        m.meeting = { lat, lng, basis, timed: timedIn(times) };
+      } else if (meeting !== null) {
+        m.meeting = "none";
+      } else if (
+        held !== null &&
+        held !== "none" &&
+        held.basis === "free-flow" &&
+        JSON.stringify([...held.timed].sort()) === JSON.stringify(asked)
+      ) {
+        reached.travelTimePointKeptThroughAFailure += 1;
+      } else {
+        const middle = sphericalMiddle(origins);
+        if (middle === null) throw new Error("model: no middle");
+        reached.standInShown += 1;
+        m.meeting = { ...middle, basis: "straight-line", timed: [] };
+      }
+    }
+    assertAgrees(m, r);
+  }
+  toString(): string {
+    return `answer(${this.outcome})`;
+  }
+}
+
 const index = fc.nat({ max: 63 });
 // Low-numbered contexts come up often, so many handshakes are by a context
 // that already speaks for someone; the rest are contexts nobody has seen.
@@ -641,6 +806,86 @@ function handshake(kind: "join" | "resume" | "rejoin"): fc.Arbitrary<Cmd> {
     );
 }
 
+const position: fc.Arbitrary<Cmd> = fc
+  .tuple(index, lat, lng, accuracyM)
+  .map(
+    ([c, la, ln, acc]) =>
+      new MessageCmd(
+        c,
+        () => ({ t: "position", lat: la, lng: ln, accuracyM: acc }),
+        "position",
+      ),
+  );
+const modeChange: fc.Arbitrary<Cmd> = fc
+  .tuple(index, fc.constantFrom(...TRAVEL_MODES))
+  .map(([c, mode]) => new MessageCmd(c, () => ({ t: "mode", mode }), "mode"));
+const accept: fc.Arbitrary<Cmd> = index.map(
+  (c) =>
+    new MessageCmd(
+      c,
+      (m) => ({ t: "accept", proposalId: m.proposal?.id ?? "p0" }),
+      "accept",
+    ),
+);
+const unlock: fc.Arbitrary<Cmd> = index.map(
+  (c) => new MessageCmd(c, () => ({ t: "unlock" }), "unlock"),
+);
+const leave: fc.Arbitrary<Cmd> = index.map(
+  (c) => new MessageCmd(c, () => ({ t: "leave" }), "leave"),
+);
+/** What "Meet here" sends: the point on the screen. */
+const proposeThePoint: fc.Arbitrary<Cmd> = index.map(
+  (c) =>
+    new MessageCmd(
+      c,
+      (m) =>
+        m.meeting === null || m.meeting === "none"
+          ? { t: "propose", lat: 32, lng: 34 }
+          : { t: "propose", lat: m.meeting.lat, lng: m.meeting.lng },
+      "propose the current point",
+    ),
+);
+const answerCmds: fc.Arbitrary<Cmd>[] = (
+  ["found", "found", "none", "failed", "failed"] as const
+).map((outcome) =>
+  fc.tuple(lat, lng).map(([la, ln]) => new AnswerCmd(outcome, la, ln)),
+);
+
+/** What happens around the meeting point, for a session that starts with two people placed. */
+const meetingCommands: fc.Arbitrary<Cmd>[] = [
+  fc.constant(new AskCmd()),
+  fc.constant(new AskCmd()),
+  fc.constant(new AskCmd()),
+  ...answerCmds,
+  position,
+  modeChange,
+  index.map(
+    (c) => new MessageCmd(c, () => ({ t: "stopSharing" }), "stopSharing"),
+  ),
+  proposeThePoint,
+  proposeThePoint,
+  accept,
+  index.map(
+    (c) =>
+      new MessageCmd(
+        c,
+        (m) => ({ t: "withdraw", proposalId: m.proposal?.id ?? "p0" }),
+        "withdraw",
+      ),
+  ),
+  unlock,
+  unlock,
+  leave,
+  fc.constant(new OpenCmd()),
+  handshake("join"),
+  handshake("resume"),
+  index.map((c) => new DuplicateCmd(c)),
+  index.map((c) => new CloseCmd(c)),
+  fc.integer({ min: 1, max: 60 * 1000 }).map((ms) => new TickCmd(ms)),
+  fc.constant(new EvictCmd()),
+  fc.constant(new CrashCmd()),
+];
+
 // Opening and joining are listed more than once so that runs spend most of
 // their length with people in the session.
 const commands: fc.Arbitrary<Cmd>[] = [
@@ -655,22 +900,11 @@ const commands: fc.Arbitrary<Cmd>[] = [
   handshake("rejoin"),
   handshake("rejoin"),
   handshake("rejoin"),
-  fc
-    .tuple(index, lat, lng, accuracyM)
-    .map(
-      ([c, la, ln, acc]) =>
-        new MessageCmd(
-          c,
-          () => ({ t: "position", lat: la, lng: ln, accuracyM: acc }),
-          "position",
-        ),
-    ),
+  position,
   index.map(
     (c) => new MessageCmd(c, () => ({ t: "stopSharing" }), "stopSharing"),
   ),
-  fc
-    .tuple(index, fc.constantFrom(...TRAVEL_MODES))
-    .map(([c, mode]) => new MessageCmd(c, () => ({ t: "mode", mode }), "mode")),
+  modeChange,
   ...[0, 1].map(() =>
     fc.tuple(index, lat, lng, label).map(
       ([c, la, ln, text]) =>
@@ -699,8 +933,8 @@ const commands: fc.Arbitrary<Cmd>[] = [
         ),
     ),
   ),
-  index.map((c) => new MessageCmd(c, () => ({ t: "unlock" }), "unlock")),
-  index.map((c) => new MessageCmd(c, () => ({ t: "leave" }), "leave")),
+  unlock,
+  leave,
   index.map((c) => new DuplicateCmd(c)),
   fc
     .tuple(
@@ -730,6 +964,8 @@ function setup(): { model: Model; real: Real } {
       abandoned: new Set(),
       lastMessage: new Map(),
       nextConn: 1,
+      meeting: null,
+      inFlight: null,
       proposal: null,
       destination: null,
       seq: 0,
@@ -737,6 +973,26 @@ function setup(): { model: Model; real: Real } {
     },
     real: { sim: new Sim() },
   };
+}
+
+/** Dana and Noa have joined and are placed. */
+function setupTwoPeople(): { model: Model; real: Real } {
+  const { model, real } = setup();
+  for (const ctxNo of [0, 1]) {
+    const conn = `c${model.nextConn++}`;
+    real.sim.open(conn);
+    model.conns.set(conn, null);
+    const name = NAMES[ctxNo] ?? "";
+    deliver(model, real, conn, { t: "join", token: token(ctxNo), name });
+    deliver(model, real, conn, {
+      t: "position",
+      lat: 32 + ctxNo,
+      lng: 34.8,
+      accuracyM: 10,
+    });
+  }
+  assertAgrees(model, real);
+  return { model, real };
 }
 
 it("agrees with the model for every order of inputs", async () => {
@@ -749,6 +1005,15 @@ it("agrees with the model for every order of inputs", async () => {
       fc.commands(commands, { maxCommands: 60, size: "max" }),
       (cmds) => {
         fc.modelRun(setup, cmds);
+      },
+    ),
+    { seed: 42, numRuns: 500 },
+  );
+  await fc.assert(
+    fc.property(
+      fc.commands(meetingCommands, { maxCommands: 60, size: "max" }),
+      (cmds) => {
+        fc.modelRun(setupTwoPeople, cmds);
       },
     ),
     { seed: 42, numRuns: 500 },

@@ -3,8 +3,8 @@
 set -euo pipefail
 APP_DIR=apps/web   # monorepo: the folder that holds package.json, e.g. apps/web
 
-# apps/session is the rebuild's session service; the gate runs its tests too.
-for dir in "$APP_DIR" apps/session; do
+# apps/session and apps/meet are the rebuild's service and client; the gate runs their tests too.
+for dir in "$APP_DIR" apps/session apps/meet; do
   (
     cd "$dir"
     if [ -f package-lock.json ]; then

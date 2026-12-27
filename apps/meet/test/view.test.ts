@@ -1,0 +1,394 @@
+import { describe, expect, it } from "vitest";
+import type { LocationState } from "../src/location/locator";
+import type { LinkState } from "../src/session/link";
+import type {
+  Meeting,
+  Snapshot,
+  SnapshotMember,
+} from "../src/session/protocol";
+import { ago, duration, view, type MeetView } from "../src/view";
+
+const NOW = Date.UTC(2026, 11, 26, 20, 0, 0);
+const AT = { lat: 32.44, lng: 34.91 };
+
+function member(
+  id: string,
+  name: string,
+  change: Partial<SnapshotMember> = {},
+): SnapshotMember {
+  return {
+    id,
+    name,
+    mode: "driving",
+    connected: true,
+    joinedAt: NOW,
+    rejoinedAt: null,
+    rejoinCount: 0,
+    position: { lat: 32, lng: 34.8, accuracyM: 10, at: NOW },
+    ...change,
+  };
+}
+
+const POINT: Meeting = {
+  kind: "point",
+  ...AT,
+  basis: "free-flow",
+  times: [
+    { memberId: "m1", mode: "driving", seconds: 1500 },
+    { memberId: "m2", mode: "driving", seconds: 1440 },
+  ],
+  at: NOW,
+};
+const STAND_IN: Meeting = {
+  kind: "point",
+  ...AT,
+  basis: "straight-line",
+  times: [],
+  at: NOW,
+};
+const ESTIMATE = { basis: POINT.basis, times: POINT.times };
+
+function snapshot(change: Partial<Snapshot> = {}): Snapshot {
+  return {
+    seq: 9,
+    now: NOW,
+    code: "ABCDEF",
+    expiresAt: NOW + 1,
+    members: [member("m1", "Dana"), member("m2", "Noa")],
+    meeting: null,
+    proposal: null,
+    destination: null,
+    ...change,
+  };
+}
+
+function link(change: Partial<LinkState> = {}): LinkState {
+  return {
+    phase: "in",
+    online: true,
+    roster: [],
+    full: false,
+    refusal: null,
+    memberId: "m1",
+    snapshot: snapshot(),
+    ...change,
+  };
+}
+
+/** What Dana's phone shows. */
+function meet(
+  change: Partial<Snapshot>,
+  location: LocationState = "on",
+  linkChange: Partial<LinkState> = {},
+): MeetView {
+  const shown = view(
+    link({ snapshot: snapshot(change), ...linkChange }),
+    location,
+  );
+  if (shown.screen !== "meet") throw new Error(`screen ${shown.screen}`);
+  return shown;
+}
+
+describe("before the person is in", () => {
+  it.each([
+    ["connecting", { screen: "connecting" }],
+    ["joining", { screen: "connecting" }],
+    ["left", { screen: "over", reason: "left" }],
+    ["ended", { screen: "over", reason: "ended" }],
+    ["not-found", { screen: "over", reason: "not-found" }],
+  ] as const)("%s", (phase, expected) => {
+    expect(view(link({ phase, snapshot: null }), "off")).toEqual(expected);
+  });
+
+  it("asks for a name, and says who is waiting", () => {
+    const roster = [{ id: "m1", name: "Dana" }];
+    expect(
+      view(link({ phase: "choosing", roster, snapshot: null }), "off"),
+    ).toEqual({ screen: "join", roster, full: false, refusal: null });
+  });
+});
+
+describe("what the sheet says", () => {
+  const alone = [member("m1", "Dana")];
+  const noaUnplaced = [
+    member("m1", "Dana"),
+    member("m2", "Noa", { position: null }),
+  ];
+  const danaUnplaced = [
+    member("m1", "Dana", { position: null }),
+    member("m2", "Noa"),
+  ];
+  const mine = { id: "p7", by: "m1", at: NOW, label: null, estimate: ESTIMATE };
+
+  it.each<
+    [string, MeetView["status"]["kind"], Partial<Snapshot>, LocationState]
+  >([
+    ["alone", "invite", { members: alone }, "on"],
+    ["alone and refused", "location-refused", { members: alone }, "denied"],
+    [
+      "my location was refused",
+      "location-refused",
+      { members: danaUnplaced },
+      "denied",
+    ],
+    [
+      "my location is not there",
+      "location-missing",
+      { members: danaUnplaced },
+      "unavailable",
+    ],
+    [
+      "my location is being asked for",
+      "location-asking",
+      { members: danaUnplaced },
+      "asking",
+    ],
+    [
+      "my location is off after a reload",
+      "location-asking",
+      { members: danaUnplaced },
+      "off",
+    ],
+    [
+      "the friend has no location yet",
+      "waiting-for-location",
+      { members: noaUnplaced },
+      "on",
+    ],
+    ["both are placed", "finding", {}, "on"],
+    ["the point is there", "point", { meeting: POINT }, "on"],
+    ["the stand-in is there", "point", { meeting: STAND_IN }, "on"],
+    [
+      "I asked",
+      "asked-by-me",
+      { meeting: POINT, proposal: { ...mine, ...AT } },
+      "on",
+    ],
+    [
+      "my friend asked",
+      "asked-by-other",
+      { meeting: POINT, proposal: { ...mine, ...AT, by: "m2" } },
+      "on",
+    ],
+    [
+      "we agreed",
+      "agreed",
+      {
+        destination: {
+          ...AT,
+          label: null,
+          proposedBy: "m1",
+          acceptedBy: "m2",
+          at: NOW,
+          estimate: ESTIMATE,
+        },
+      },
+      "on",
+    ],
+    [
+      "someone is abroad",
+      "outside-area",
+      {
+        meeting: {
+          kind: "none",
+          reason: "outside-area",
+          memberId: "m2",
+          at: NOW,
+        },
+      },
+      "on",
+    ],
+    [
+      "there is no shared place",
+      "no-fair-point",
+      {
+        meeting: {
+          kind: "none",
+          reason: "no-fair-point",
+          memberId: null,
+          at: NOW,
+        },
+      },
+      "on",
+    ],
+  ])("%s", (_name, kind, change, location) => {
+    expect(meet(change, location).status.kind).toBe(kind);
+  });
+
+  it("keeps the agreement on screen when my location stops", () => {
+    const destination = {
+      ...AT,
+      label: null,
+      proposedBy: "m1",
+      acceptedBy: "m2",
+      at: NOW,
+      estimate: null,
+    };
+    expect(meet({ destination }, "denied").status.kind).toBe("agreed");
+  });
+});
+
+describe("the point on the map", () => {
+  it("is the current one, then the proposed one, then the agreed one", () => {
+    expect(meet({}).target).toBeNull();
+    expect(meet({ meeting: POINT }).target).toEqual({ ...AT, agreed: false });
+    const proposed = { lat: 32.5, lng: 34.9 };
+    const proposal = {
+      id: "p7",
+      by: "m2",
+      at: NOW,
+      label: null,
+      estimate: null,
+      ...proposed,
+    };
+    expect(meet({ meeting: POINT, proposal }).target).toEqual({
+      ...proposed,
+      agreed: false,
+    });
+    const agreed = { lat: 32.6, lng: 34.95 };
+    const destination = {
+      ...agreed,
+      label: null,
+      proposedBy: "m1",
+      acceptedBy: "m2",
+      at: NOW,
+      estimate: null,
+    };
+    expect(meet({ meeting: POINT, destination }).target).toEqual({
+      ...agreed,
+      agreed: true,
+    });
+  });
+
+  it("never passes the stand-in off as fair", () => {
+    expect(meet({ meeting: STAND_IN }).basis).toBe("straight-line");
+    const standIn = { basis: "straight-line", times: [] } as const;
+    const proposal = {
+      id: "p7",
+      by: "m2",
+      at: NOW,
+      label: null,
+      estimate: standIn,
+      ...AT,
+    };
+    expect(meet({ meeting: STAND_IN, proposal }).basis).toBe("straight-line");
+    const destination = {
+      ...AT,
+      label: null,
+      proposedBy: "m1",
+      acceptedBy: "m2",
+      at: NOW,
+      estimate: standIn,
+    };
+    expect(meet({ destination }).basis).toBe("straight-line");
+  });
+});
+
+describe("the people", () => {
+  it("puts me first and gives each their minutes with the mode they are for", () => {
+    const people = meet({ meeting: POINT }, "on", { memberId: "m2" }).people;
+    expect(
+      people.map(({ name, isMe, travel }) => ({ name, isMe, travel })),
+    ).toEqual([
+      { name: "Noa", isMe: true, travel: "24 min drive" },
+      { name: "Dana", isMe: false, travel: "25 min drive" },
+    ]);
+  });
+
+  it("shows no minutes for the stand-in, or once a place is agreed", () => {
+    const destination = {
+      ...AT,
+      label: null,
+      proposedBy: "m1",
+      acceptedBy: "m2",
+      at: NOW,
+      estimate: ESTIMATE,
+    };
+    for (const change of [
+      { meeting: STAND_IN },
+      { meeting: POINT, destination },
+    ]) {
+      expect(meet(change).people.map(({ travel }) => travel)).toEqual([
+        null,
+        null,
+      ]);
+    }
+  });
+
+  it("shows a proposal's own minutes, and none when it has none", () => {
+    const proposal = {
+      id: "p7",
+      by: "m2",
+      at: NOW,
+      label: null,
+      lat: 32.5,
+      lng: 34.9,
+    };
+    const times = [{ memberId: "m1", mode: "driving", seconds: 600 }] as const;
+    const own = { basis: "free-flow", times } as const;
+    expect(
+      meet({ meeting: POINT, proposal: { ...proposal, estimate: own } })
+        .people[0]?.travel,
+    ).toBe("10 min drive");
+    expect(
+      meet({ meeting: POINT, proposal: { ...proposal, estimate: null } })
+        .people[0]?.travel,
+    ).toBeNull();
+  });
+
+  it("keeps each person's colour when another leaves", () => {
+    const both = meet({}).people.map(({ id, colour }) => [id, colour]);
+    const later = meet(
+      { members: [member("m2", "Noa"), member("m3", "Omer")] },
+      "on",
+      { memberId: "m2" },
+    );
+    expect(both).toContainEqual(["m2", 1]);
+    expect(later.people[0]).toMatchObject({ id: "m2", colour: 1 });
+  });
+
+  it.each<[string, string | null, Partial<SnapshotMember>]>([
+    ["is here", null, {}],
+    ["has no location yet", "No location yet", { position: null }],
+    [
+      "dropped a while ago",
+      "Last seen 3 min ago",
+      {
+        connected: false,
+        position: { lat: 1, lng: 1, accuracyM: 5, at: NOW - 190_000 },
+      },
+    ],
+    ["dropped just now", "Last seen just now", { connected: false }],
+    [
+      "is only roughly placed",
+      "Approximate location",
+      { position: { lat: 1, lng: 1, accuracyM: 3000, at: NOW } },
+    ],
+  ])("says when a friend %s", (_name, note, change) => {
+    const members = [member("m1", "Dana"), member("m2", "Noa", change)];
+    expect(meet({ members }).people[1]?.note).toBe(note);
+  });
+});
+
+describe("durations", () => {
+  it.each([
+    [0, "1 min"],
+    [89, "1 min"],
+    [1500, "25 min"],
+    [3570, "1 h"],
+    [3600, "1 h"],
+    [5400, "1 h 30 min"],
+  ])("%d s is %s", (seconds, text) => {
+    expect(duration(seconds)).toBe(text);
+  });
+
+  it.each([
+    [0, "just now"],
+    [59_000, "just now"],
+    [60_000, "1 min ago"],
+    [7_200_000, "2 h ago"],
+    [-5000, "just now"],
+  ])("%d ms is %s", (ms, text) => {
+    expect(ago(ms)).toBe(text);
+  });
+});

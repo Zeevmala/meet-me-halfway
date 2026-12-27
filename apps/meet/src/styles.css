@@ -1,0 +1,421 @@
+:root {
+  color-scheme: dark;
+  --land: #0d1118;
+  --panel: rgb(18 23 33 / 0.94);
+  --raised: #1d2432;
+  --raised-more: #273043;
+  --line: rgb(255 255 255 / 0.09);
+  --text: #f2f5fa;
+  --quiet: #a3afc2;
+  --accent: #ffffff;
+  --on-accent: #0d1118;
+  --problem: #ffb3a7;
+  --p0: #00d4aa;
+  --p1: #7d99ff;
+  --p2: #ff9f43;
+  --p3: #b87bf9;
+  --p4: #f472b6;
+  --round: 26px;
+  font:
+    400 16px/1.4 -apple-system,
+    BlinkMacSystemFont,
+    system-ui,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--land);
+  color: var(--text);
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.map {
+  position: fixed;
+  inset: 0;
+  background: var(--land);
+}
+
+/* The sheet */
+
+.sheet {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  max-height: 72dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px 20px calc(14px + env(safe-area-inset-bottom));
+  background: var(--panel);
+  backdrop-filter: blur(28px) saturate(1.5);
+  -webkit-backdrop-filter: blur(28px) saturate(1.5);
+  border-top: 1px solid var(--line);
+  border-radius: var(--round) var(--round) 0 0;
+  box-shadow: 0 -12px 40px rgb(0 0 0 / 0.45);
+}
+
+@media (min-width: 720px) {
+  .sheet {
+    inset-inline: 20px auto;
+    bottom: 20px;
+    width: 380px;
+    max-height: calc(100dvh - 40px);
+    border: 1px solid var(--line);
+    border-radius: var(--round);
+    padding-bottom: 14px;
+  }
+}
+
+h1 {
+  font-size: 23px;
+  font-weight: 680;
+  line-height: 1.18;
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.lead {
+  margin-top: 6px;
+  color: var(--quiet);
+  text-wrap: pretty;
+}
+
+.waiting {
+  color: var(--quiet);
+}
+
+.fine {
+  font-size: 13px;
+  color: var(--quiet);
+  text-wrap: pretty;
+}
+
+.quiet {
+  color: var(--quiet);
+}
+
+/* Buttons */
+
+button,
+.primary,
+.secondary {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.primary,
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 20px;
+  border-radius: 16px;
+  font-weight: 620;
+  letter-spacing: -0.005em;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    transform 140ms ease,
+    background 140ms ease;
+}
+
+.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.secondary {
+  background: var(--raised);
+}
+
+.primary:active,
+.secondary:active {
+  transform: scale(0.975);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 3px solid #8fb4ff;
+  outline-offset: 2px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.actions > .primary {
+  flex: 2 1 auto;
+}
+
+.actions > .secondary {
+  flex: 1 1 auto;
+}
+
+.plain {
+  align-self: center;
+  min-height: 44px;
+  padding: 0 20px;
+  background: none;
+  color: var(--quiet);
+  font-size: 15px;
+}
+
+/* Getting in */
+
+.entry {
+  display: grid;
+  gap: 10px;
+}
+
+.entry label {
+  font-size: 14px;
+  color: var(--quiet);
+}
+
+.entry .primary {
+  margin-top: 6px;
+}
+
+input {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 16px;
+  /* Compatibility: iOS zooms the page into any field under 16px. */
+  font: inherit;
+  font-size: 17px;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+input.link {
+  flex-basis: 100%;
+  font-size: 16px;
+}
+
+.problem {
+  color: var(--problem);
+  font-size: 15px;
+}
+
+.modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  background: var(--raised);
+  border-radius: 16px;
+}
+
+.modes button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  border-radius: 12px;
+  background: none;
+  color: var(--quiet);
+  font-size: 15px;
+  font-weight: 560;
+  transition: background 140ms ease;
+}
+
+.modes button[aria-pressed="true"] {
+  background: var(--raised-more);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* The people */
+
+.people {
+  list-style: none;
+  padding: 0;
+  display: grid;
+}
+
+.people li {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+}
+
+.people li + li {
+  border-top: 1px solid var(--line);
+}
+
+.dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--person);
+}
+
+.who {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.note {
+  font-size: 14px;
+}
+
+.how {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--quiet);
+}
+
+.time {
+  color: var(--text);
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Over the map */
+
+.pill {
+  position: fixed;
+  top: calc(14px + env(safe-area-inset-top));
+  left: 50%;
+  translate: -50% 0;
+  z-index: 2;
+  padding: 9px 16px;
+  font-size: 15px;
+  background: var(--raised-more);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.reframe {
+  position: fixed;
+  top: calc(14px + env(safe-area-inset-top));
+  inset-inline-end: 14px;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+
+/* On the map. MapLibre positions .pin itself, so every look is on its child. */
+
+.person {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--person);
+  color: #0b0f16;
+  font-size: 17px;
+  font-weight: 720;
+  box-shadow:
+    0 0 0 3px var(--land),
+    0 4px 14px rgb(0 0 0 / 0.55);
+}
+
+.person.is-me {
+  box-shadow:
+    0 0 0 3px #fff,
+    0 4px 14px rgb(0 0 0 / 0.55);
+}
+
+.person.is-away {
+  filter: saturate(0.45) brightness(0.8);
+}
+
+.target {
+  width: 34px;
+  height: 34px;
+  border: 5px solid #fff;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #fff 0 4.5px, transparent 5.2px), var(--land);
+  box-shadow:
+    0 0 0 3px var(--land),
+    0 0 0 9px rgb(255 255 255 / 0.16),
+    0 6px 20px rgb(0 0 0 / 0.6);
+  animation: arrive 420ms cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+
+.target.is-agreed {
+  background: #fff;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    scale: 0.4;
+  }
+}
+
+.maplibregl-ctrl-top-left {
+  top: env(safe-area-inset-top);
+}
+
+.maplibregl-ctrl-attrib.maplibregl-compact,
+.maplibregl-ctrl-attrib {
+  background-color: rgb(18 23 33 / 0.8);
+  color: var(--quiet);
+}
+
+.maplibregl-ctrl-attrib a {
+  color: var(--quiet);
+}
+
+.maplibregl-ctrl-attrib-button {
+  filter: invert(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .sheet {
+    background: #121721;
+  }
+}

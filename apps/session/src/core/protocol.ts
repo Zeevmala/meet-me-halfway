@@ -159,14 +159,15 @@ export function parseClientMessage(
             },
       );
     }
-    case "accept": {
+    case "accept":
+    case "withdraw": {
       if (
         typeof value.proposalId !== "string" ||
         !ID_RE.test(value.proposalId)
       ) {
         break;
       }
-      return ok({ t: "accept", proposalId: value.proposalId });
+      return ok({ t: value.t, proposalId: value.proposalId });
     }
     case "unlock":
       return ok({ t: "unlock" });

@@ -1,0 +1,271 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { Link, type LinkState, type Saved } from "../src/session/link";
+import { FakeServer, ManualClock } from "./server";
+
+const TEL_AVIV = { lat: 32.0853, lng: 34.7818, accuracyM: 12 };
+const HAIFA = { lat: 32.794, lng: 34.9896, accuracyM: 20 };
+
+let clock: ManualClock;
+let server: FakeServer;
+
+beforeEach(() => {
+  clock = new ManualClock();
+  server = new FakeServer(clock);
+});
+
+/** Let promises settle: the client asks over HTTP whether the session exists. */
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+function open(saved: { value: Saved | null } = { value: null }) {
+  const link = new Link(server.phone(saved));
+  link.start();
+  clock.advance(0);
+  return { link, saved };
+}
+
+function dana() {
+  const phone = open();
+  phone.link.join("Dana", "driving");
+  return phone;
+}
+
+function names(state: LinkState): string[] {
+  return state.snapshot?.members.map(({ name }) => name) ?? [];
+}
+
+const lastConn = () => `c${server.connects}`;
+
+describe("coming in", () => {
+  it("shows who is there before asking for a name", () => {
+    dana();
+    const { link } = open();
+    expect(link.state).toMatchObject({
+      phase: "choosing",
+      online: true,
+      roster: [{ id: "m1", name: "Dana" }],
+      full: false,
+    });
+  });
+
+  it("joins, and both see each other", () => {
+    const first = dana().link;
+    const second = open().link;
+    second.join("Noa", "cycling");
+    expect(second.state).toMatchObject({ phase: "in", memberId: "m2" });
+    expect(names(first.state)).toEqual(["Dana", "Noa"]);
+    expect(second.state.snapshot).toEqual(first.state.snapshot);
+  });
+
+  it("goes back to the choice when the name is taken", () => {
+    dana();
+    const { link } = open();
+    link.join("dana", "driving");
+    expect(link.state).toMatchObject({
+      phase: "choosing",
+      refusal: "name-taken",
+    });
+  });
+
+  it("takes up a member who is already in, from a new browser", () => {
+    dana();
+    const { link } = open();
+    link.rejoin("m1");
+    expect(link.state).toMatchObject({ phase: "in", memberId: "m1" });
+    expect(server.names).toEqual(["Dana"]);
+  });
+});
+
+describe("staying in", () => {
+  it("comes back by itself after a drop, and keeps showing what it knew", () => {
+    const { link } = dana();
+    link.position(TEL_AVIV);
+    server.cut(lastConn());
+    expect(link.state).toMatchObject({ phase: "in", online: false });
+    expect(names(link.state)).toEqual(["Dana"]);
+    clock.advance(1000);
+    expect(link.state).toMatchObject({ phase: "in", online: true });
+    expect(server.names).toEqual(["Dana"]);
+  });
+
+  it("waits longer after each failure, and never longer than eight seconds or so", () => {
+    dana();
+    server.unreachable = true;
+    server.cutAll();
+    const attempts: number[] = [];
+    let before = server.connects;
+    for (let ms = 0; ms < 60_000; ms += 100) {
+      clock.advance(100);
+      if (server.connects > before) attempts.push(clock.now);
+      before = server.connects;
+    }
+    const gaps = attempts.slice(1).map((at, i) => at - (attempts[i] ?? 0));
+    expect(gaps[0]).toBeLessThan(gaps[3] ?? 0);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(10_000);
+    expect(attempts.length).toBeGreaterThan(6);
+  });
+
+  it("tries at once when the page is seen again", () => {
+    const { link } = dana();
+    server.unreachable = true;
+    server.cutAll();
+    clock.advance(60_000);
+    server.unreachable = false;
+    link.wake();
+    clock.advance(0);
+    expect(link.state.online).toBe(true);
+  });
+
+  it("finds out that a silent socket is dead, and replaces it", () => {
+    const { link } = dana();
+    const socket = server.sockets.get(lastConn());
+    if (socket === undefined) throw new Error("no socket");
+    socket.dead = true;
+    clock.advance(20_000);
+    expect(link.state.online).toBe(true);
+    clock.advance(11_000);
+    expect(link.state.online).toBe(true);
+    expect(server.connects).toBe(2);
+    expect(server.names).toEqual(["Dana"]);
+  });
+
+  it("gives up a socket that never opens", () => {
+    server.silent = true;
+    const { link } = open();
+    clock.advance(9_000);
+    expect(server.connects).toBe(1);
+    server.silent = false;
+    clock.advance(3_000);
+    expect(link.state.phase).toBe("choosing");
+  });
+
+  it("keeps a quiet socket that answers", () => {
+    dana();
+    clock.advance(10 * 60_000);
+    expect(server.connects).toBe(1);
+  });
+
+  it("is the same member after the page is reloaded", () => {
+    const { saved, link } = dana();
+    link.stop();
+    const again = open(saved).link;
+    expect(again.state).toMatchObject({ phase: "in", memberId: "m1" });
+    expect(server.names).toEqual(["Dana"]);
+  });
+
+  it("joins once, whichever reply is lost", () => {
+    const { link } = open();
+    server.loseReplies = 1;
+    link.join("Dana", "driving");
+    expect(link.state.phase).toBe("joining");
+    server.cutAll();
+    clock.advance(1000);
+    expect(link.state).toMatchObject({ phase: "in", memberId: "m1" });
+    expect(server.names).toEqual(["Dana"]);
+  });
+
+  it("joins once when the page is closed before the reply came", () => {
+    const { link, saved } = open();
+    server.loseReplies = 1;
+    link.join("Dana", "driving");
+    link.stop();
+    const again = open(saved).link;
+    expect(again.state).toMatchObject({ phase: "in", memberId: "m1" });
+    expect(server.names).toEqual(["Dana"]);
+  });
+
+  it("does not start again after it was stopped", () => {
+    const { link } = dana();
+    link.stop();
+    clock.advance(60_000);
+    expect(server.connects).toBe(1);
+    expect(clock.pending).toBe(0);
+  });
+
+  it("ignores a late event from a socket it gave up", () => {
+    const { link } = dana();
+    const old = server.sockets.get(lastConn());
+    if (old === undefined) throw new Error("no socket");
+    old.dead = true;
+    clock.advance(31_000);
+    const before = link.state;
+    old.events.onClose();
+    old.events.onMessage(JSON.stringify({ t: "left" }));
+    expect(link.state).toBe(before);
+  });
+});
+
+describe("sending", () => {
+  it("sends the last position again once it is back", () => {
+    const { link } = dana();
+    server.cut(lastConn());
+    link.position(TEL_AVIV);
+    link.position(HAIFA);
+    clock.advance(1000);
+    expect(server.runtime.state?.members[0]?.position).toMatchObject(HAIFA);
+    expect(
+      server.received.filter((text) => text.includes('"position"')),
+    ).toHaveLength(1);
+  });
+
+  it("holds a position from before the person joined", () => {
+    const { link } = open();
+    link.position(TEL_AVIV);
+    link.join("Dana", "driving");
+    expect(link.state.snapshot?.members[0]?.position).toMatchObject(TEL_AVIV);
+  });
+
+  it("says when a message could not go", () => {
+    const { link } = dana();
+    expect(link.send({ t: "mode", mode: "walking" })).toBe(true);
+    server.cut(lastConn());
+    expect(link.send({ t: "mode", mode: "cycling" })).toBe(false);
+  });
+});
+
+describe("ending", () => {
+  it("says it left only when the session says so, and forgets who it was", () => {
+    const { link, saved } = dana();
+    link.send({ t: "leave" });
+    expect(link.state.phase).toBe("left");
+    expect(saved.value).toBeNull();
+    clock.advance(60_000);
+    expect(server.connects).toBe(1);
+  });
+
+  it("asks for a name again when its member left from another browser", () => {
+    const { link } = dana();
+    const other = open().link;
+    other.rejoin("m1");
+    server.cut("c1");
+    other.send({ t: "leave" });
+    clock.advance(1000);
+    expect(link.state).toMatchObject({ phase: "choosing", roster: [] });
+  });
+
+  it("stops when the session expires", () => {
+    const { link } = dana();
+    server.apply({ kind: "expire" });
+    expect(link.state.phase).toBe("ended");
+    clock.advance(60_000);
+    expect(server.connects).toBe(1);
+  });
+
+  it("says the link opens nothing when there is no such session", async () => {
+    server.apply({ kind: "expire" });
+    const { link } = open();
+    await settle();
+    expect(link.state.phase).toBe("not-found");
+    clock.advance(60_000);
+    expect(server.connects).toBe(1);
+  });
+
+  it("keeps trying when it cannot tell", async () => {
+    server.unreachable = true;
+    const { link } = open();
+    await settle();
+    expect(link.state.phase).toBe("connecting");
+    server.unreachable = false;
+    clock.advance(2000);
+    expect(link.state.phase).toBe("choosing");
+  });
+});

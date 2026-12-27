@@ -31,3 +31,20 @@ export function generateCode(): string {
 export function isValidCode(code: string): boolean {
   return CODE_RE.test(code);
 }
+
+const KEY_BYTES = 16;
+const KEY_RE = /^[A-Za-z0-9_-]{22}$/;
+
+/** The link's secret: 128 random bits, base64url. */
+export function generateKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(KEY_BYTES));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+
+/** Whether a string has the form of a key. */
+export function isValidKey(key: string): boolean {
+  return KEY_RE.test(key);
+}
