@@ -1,0 +1,287 @@
+/** The sheet once the person is in the session. */
+import { useEffect, useState, type ReactNode } from "react";
+import { directionsTo } from "../directions";
+import type { LocationState } from "../location/locator";
+import { whatsAppUrl } from "../session/address";
+import type { ClientMessage } from "../session/protocol";
+import type { MeetView, Person, Status } from "../view";
+import { LinkIcon, ModeIcon } from "./icons";
+import { ModePicker } from "./mode-picker";
+
+const STAND_IN_NOTE =
+  "Halfway by distance, not by travel time. Travel times aren't available right now.";
+
+function words(
+  status: Status,
+  { basis, people }: MeetView,
+): { readonly title: string; readonly text: string | null } {
+  const standIn = basis === "straight-line";
+  const others = people.filter(({ isMe }) => !isMe);
+  const other = others.length === 1 ? (others[0]?.name ?? null) : null;
+  switch (status.kind) {
+    case "invite":
+      return {
+        title: "Send the link to your friend",
+        text: "The midpoint appears once you're both on the map.",
+      };
+    case "location-asking":
+      return {
+        title: "Share your location",
+        text: "It's how the midpoint is worked out. Your browser will ask first.",
+      };
+    case "location-refused":
+      return {
+        title: "Your location is off",
+        text: "Allow location for this site in your browser's settings, then try again. There's no midpoint without it.",
+      };
+    case "location-missing":
+      return {
+        title: "Your phone can't find its location",
+        text: "Try outside or by a window. This carries on by itself.",
+      };
+    case "waiting-for-location":
+      return {
+        title: `Waiting for ${new Intl.ListFormat("en").format(status.names)}`,
+        text: "The midpoint appears once their location is on.",
+      };
+    case "finding":
+      return { title: "Finding the fair point…", text: null };
+    case "point":
+      return standIn
+        ? { title: "Halfway by distance", text: STAND_IN_NOTE }
+        : {
+            title: "Your midpoint",
+            text: "Fair by travel time, not counting traffic.",
+          };
+    case "asked-by-me":
+      return {
+        title: "You suggested this spot",
+        text: `Waiting for ${other ?? "someone"} to agree.${standIn ? ` ${STAND_IN_NOTE}` : ""}`,
+      };
+    case "asked-by-other":
+      return {
+        title: `${status.name} suggests meeting here`,
+        text: standIn ? STAND_IN_NOTE : null,
+      };
+    case "agreed":
+      return {
+        title: "You're meeting here",
+        text: standIn ? "Halfway by distance, not by travel time." : null,
+      };
+    case "outside-area":
+      return {
+        title: "Only Israel is covered for now",
+        text: `${status.name === null ? "Someone's" : `${status.name}'s`} location is outside the map data.`,
+      };
+    case "no-fair-point":
+      return {
+        title: "No midpoint found",
+        text: "There's no place you can all reach this way. Try another way of travelling.",
+      };
+  }
+}
+
+function PersonRow({ person }: { readonly person: Person }) {
+  const { name, isMe, mode, colour, travel, note } = person;
+  return (
+    <li style={{ "--person": `var(--p${colour})` } as React.CSSProperties}>
+      <span className="dot" aria-hidden="true" />
+      <span className="who">
+        <span>
+          <bdi>{name}</bdi>
+          {isMe && <span className="quiet"> (you)</span>}
+        </span>
+        {note !== null && <span className="quiet note">{note}</span>}
+      </span>
+      <span className="how">
+        {travel === null ? (
+          <ModeIcon mode={mode} />
+        ) : (
+          <span className="time">{travel}</span>
+        )}
+      </span>
+    </li>
+  );
+}
+
+function CopyLink({ url }: { readonly url: string }) {
+  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
+  useEffect(() => {
+    if (copied !== "yes") return;
+    const timer = setTimeout(() => setCopied(null), 2500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <>
+      <button
+        type="button"
+        className="secondary"
+        onClick={() => {
+          navigator.clipboard.writeText(url).then(
+            () => setCopied("yes"),
+            () => setCopied("no"),
+          );
+        }}
+      >
+        <LinkIcon />
+        <span aria-live="polite">
+          {copied === "yes" ? "Copied" : "Copy link"}
+        </span>
+      </button>
+      {copied === "no" && (
+        <input
+          className="link"
+          readOnly
+          value={url}
+          aria-label="The link to send"
+          onFocus={(event) => event.target.select()}
+        />
+      )}
+    </>
+  );
+}
+
+export function MeetSheet({
+  view,
+  url,
+  location,
+  onSend,
+  onLocate,
+}: {
+  readonly view: MeetView;
+  readonly url: string;
+  readonly location: LocationState;
+  readonly onSend: (message: ClientMessage) => void;
+  readonly onLocate: () => void;
+}) {
+  const { status, people, online } = view;
+  const { title, text } = words(status, view);
+  const me = people.find(({ isMe }) => isMe);
+  const invite = (
+    <div className="actions">
+      <a
+        className="primary"
+        href={whatsAppUrl(url)}
+        target="_blank"
+        rel="noopener"
+      >
+        Send on WhatsApp
+      </a>
+      <CopyLink url={url} />
+    </div>
+  );
+
+  const act = (label: string, message: ClientMessage, main = false) => (
+    <button
+      type="button"
+      className={main ? "primary" : "secondary"}
+      disabled={!online}
+      onClick={() => onSend(message)}
+    >
+      {label}
+    </button>
+  );
+
+  let actions: ReactNode = null;
+  switch (status.kind) {
+    case "invite":
+      actions = invite;
+      break;
+    case "location-asking":
+      actions =
+        location === "asking" ? null : (
+          <div className="actions">
+            <button type="button" className="primary" onClick={onLocate}>
+              Share location
+            </button>
+          </div>
+        );
+      break;
+    case "location-refused":
+      actions = (
+        <div className="actions">
+          <button type="button" className="primary" onClick={onLocate}>
+            Try again
+          </button>
+        </div>
+      );
+      break;
+    case "point": {
+      const { lat, lng } = status;
+      actions = (
+        <div className="actions">
+          {act("Meet here", { t: "propose", lat, lng }, true)}
+        </div>
+      );
+      break;
+    }
+    case "asked-by-me": {
+      const { proposalId } = status;
+      actions = (
+        <div className="actions">
+          {act("Cancel", { t: "withdraw", proposalId })}
+        </div>
+      );
+      break;
+    }
+    case "asked-by-other": {
+      const { proposalId } = status;
+      actions = (
+        <div className="actions">
+          {act("Agree", { t: "accept", proposalId }, true)}
+          {act("Not here", { t: "withdraw", proposalId })}
+        </div>
+      );
+      break;
+    }
+    case "agreed": {
+      const directions = directionsTo(status, me?.mode ?? "driving");
+      actions = (
+        <div className="actions">
+          <a
+            className="primary"
+            href={directions.url}
+            target="_blank"
+            rel="noopener"
+          >
+            Open in {directions.app}
+          </a>
+          {act("Change", { t: "unlock" })}
+        </div>
+      );
+      break;
+    }
+    default:
+      break;
+  }
+
+  return (
+    <>
+      <header aria-live="polite">
+        <h1>{title}</h1>
+        {text !== null && <p className="lead">{text}</p>}
+      </header>
+      <ul className="people" aria-label="Who's here">
+        {people.map((person) => (
+          <PersonRow key={person.id} person={person} />
+        ))}
+      </ul>
+      {actions}
+      {me !== undefined && status.kind !== "agreed" && (
+        <ModePicker
+          mode={me.mode}
+          disabled={!online}
+          onPick={(mode) => onSend({ t: "mode", mode })}
+        />
+      )}
+      <button
+        type="button"
+        className="plain"
+        disabled={!online}
+        onClick={() => onSend({ t: "leave" })}
+      >
+        Leave
+      </button>
+    </>
+  );
+}

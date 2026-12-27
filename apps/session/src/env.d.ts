@@ -4,5 +4,9 @@ declare namespace Cloudflare {
   }
   interface Env {
     SESSION: DurableObjectNamespace<import("./session-object").SessionObject>;
+    /** Where the fair point service is. Without it the session shows the stand-in. */
+    FAIR_POINT_URL?: string;
+    /** The service's secret. Set as a Worker secret, never in a file. */
+    FAIR_POINT_TOKEN?: string;
   }
 }

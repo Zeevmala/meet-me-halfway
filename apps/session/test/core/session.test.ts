@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { memberForToken, restore, snapshotOf } from "../../src/core/session";
 import { CLOSE, LIMITS } from "../../src/core/types";
-import { Sim, T0, token } from "./sim";
+import { KEY, Sim, T0, token } from "./sim";
 
 const TEL_AVIV = { lat: 32.0853, lng: 34.7818, accuracyM: 12 };
 const HAIFA = { lat: 32.794, lng: 34.9896, accuracyM: 20 };
@@ -32,7 +32,7 @@ describe("creating a session", () => {
   it("refuses to create over a session that exists", () => {
     const sim = new Sim();
     sim.join("a", 1, "Dana");
-    const out = sim.apply({ kind: "create", code: "ABCDEF" });
+    const out = sim.apply({ kind: "create", code: "ABCDEF", key: KEY });
     expect(out.created).toBe(false);
     expect(sim.runtime.state?.members).toHaveLength(1);
   });

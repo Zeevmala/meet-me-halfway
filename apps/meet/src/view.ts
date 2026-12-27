@@ -1,0 +1,220 @@
+/**
+ * What the screen shows, as a pure function of what the session last said and
+ * whether this phone has a location. The components draw this and decide
+ * nothing.
+ */
+import type { LocationState } from "./location/locator";
+import type { LinkState } from "./session/link";
+import type {
+  Basis,
+  ErrorCode,
+  Estimate,
+  Snapshot,
+  SnapshotMember,
+  TravelMode,
+} from "./session/protocol";
+
+export interface Person {
+  readonly id: string;
+  readonly name: string;
+  readonly isMe: boolean;
+  readonly mode: TravelMode;
+  /** Index into the people's palette. Stays with the person for the session. */
+  readonly colour: number;
+  readonly position: { readonly lat: number; readonly lng: number } | null;
+  /** "25 min drive", or null when no time is known for what is shown. */
+  readonly travel: string | null;
+  /** Something the others should know about this person's place on the map. */
+  readonly note: string | null;
+}
+
+export interface Target {
+  readonly lat: number;
+  readonly lng: number;
+  readonly agreed: boolean;
+}
+
+export type Status =
+  | { readonly kind: "invite" }
+  | { readonly kind: "location-asking" }
+  | { readonly kind: "location-refused" }
+  | { readonly kind: "location-missing" }
+  | { readonly kind: "waiting-for-location"; readonly names: readonly string[] }
+  | { readonly kind: "finding" }
+  | { readonly kind: "point"; readonly lat: number; readonly lng: number }
+  | { readonly kind: "asked-by-me"; readonly proposalId: string }
+  | {
+      readonly kind: "asked-by-other";
+      readonly proposalId: string;
+      readonly name: string;
+    }
+  | { readonly kind: "agreed"; readonly lat: number; readonly lng: number }
+  | { readonly kind: "outside-area"; readonly name: string | null }
+  | { readonly kind: "no-fair-point" };
+
+export interface MeetView {
+  readonly screen: "meet";
+  readonly online: boolean;
+  /** Me first, then the others in the order they joined. */
+  readonly people: readonly Person[];
+  readonly target: Target | null;
+  /** How the target was found. Null when there is none, or nothing is known about it. */
+  readonly basis: Basis | null;
+  readonly status: Status;
+}
+
+export type View =
+  | { readonly screen: "connecting" }
+  | {
+      readonly screen: "join";
+      readonly roster: LinkState["roster"];
+      readonly full: boolean;
+      readonly refusal: ErrorCode | null;
+    }
+  | {
+      readonly screen: "over";
+      readonly reason: "left" | "ended" | "not-found";
+    }
+  | MeetView;
+
+export const PALETTE_SIZE = 5;
+const APPROXIMATE_M = 1000;
+const NOUN: Record<TravelMode, string> = {
+  driving: "drive",
+  cycling: "ride",
+  walking: "walk",
+};
+
+/** Whole minutes, and never none: "1 min", "25 min", "1 h 30 min". */
+export function duration(seconds: number): string {
+  const total = Math.max(1, Math.round(seconds / 60));
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  if (hours === 0) return `${minutes} min`;
+  return minutes === 0 ? `${hours} h` : `${hours} h ${minutes} min`;
+}
+
+export function ago(ms: number): string {
+  if (ms < 60_000) return "just now";
+  const minutes = Math.floor(ms / 60_000);
+  return minutes < 60
+    ? `${minutes} min ago`
+    : `${Math.floor(minutes / 60)} h ago`;
+}
+
+function noteOn(member: SnapshotMember, now: number): string | null {
+  const { position, connected } = member;
+  if (position === null) return "No location yet";
+  if (!connected) return `Last seen ${ago(now - position.at)}`;
+  return position.accuracyM > APPROXIMATE_M ? "Approximate location" : null;
+}
+
+function personOf(
+  member: SnapshotMember,
+  me: string | null,
+  estimate: Estimate | null,
+  now: number,
+): Person {
+  const time = estimate?.times.find(({ memberId }) => memberId === member.id);
+  return {
+    id: member.id,
+    name: member.name,
+    isMe: member.id === me,
+    mode: member.mode,
+    // Member ids are "m1", "m2" and so on, and are never used twice.
+    colour: (Number(member.id.slice(1)) - 1) % PALETTE_SIZE,
+    position: member.position && {
+      lat: member.position.lat,
+      lng: member.position.lng,
+    },
+    travel: time ? `${duration(time.seconds)} ${NOUN[time.mode]}` : null,
+    note: noteOn(member, now),
+  };
+}
+
+function statusOf(
+  { members, meeting, proposal, destination }: Snapshot,
+  me: string | null,
+  location: LocationState,
+): Status {
+  const nameOf = (id: string | null) =>
+    members.find((member) => member.id === id)?.name ?? null;
+
+  if (destination !== null) {
+    return { kind: "agreed", lat: destination.lat, lng: destination.lng };
+  }
+  if (proposal !== null) {
+    return proposal.by === me
+      ? { kind: "asked-by-me", proposalId: proposal.id }
+      : {
+          kind: "asked-by-other",
+          proposalId: proposal.id,
+          name: nameOf(proposal.by) ?? "Someone",
+        };
+  }
+  const placed = members.find(({ id }) => id === me)?.position != null;
+  if (!placed) {
+    if (location === "denied") return { kind: "location-refused" };
+    if (location === "unavailable") return { kind: "location-missing" };
+    if (members.length > 1) return { kind: "location-asking" };
+  }
+  if (members.length < 2) {
+    return { kind: location === "denied" ? "location-refused" : "invite" };
+  }
+  const missing = members.filter(({ position }) => position === null);
+  if (members.length - missing.length < 2) {
+    return {
+      kind: "waiting-for-location",
+      names: missing.map(({ name }) => name),
+    };
+  }
+  if (meeting === null) return { kind: "finding" };
+  if (meeting.kind === "point") {
+    return { kind: "point", lat: meeting.lat, lng: meeting.lng };
+  }
+  return meeting.reason === "outside-area"
+    ? { kind: "outside-area", name: nameOf(meeting.memberId) }
+    : { kind: "no-fair-point" };
+}
+
+/** What to show. */
+export function view(link: LinkState, location: LocationState): View {
+  const { phase, snapshot } = link;
+  if (phase === "left" || phase === "ended" || phase === "not-found") {
+    return { screen: "over", reason: phase };
+  }
+  if (phase === "choosing") {
+    const { roster, full, refusal } = link;
+    return { screen: "join", roster, full, refusal };
+  }
+  if (phase !== "in" || snapshot === null) return { screen: "connecting" };
+
+  const { members, meeting, proposal, destination, now } = snapshot;
+  const point = meeting?.kind === "point" ? meeting : null;
+  const place = destination ?? proposal ?? point;
+  const estimate =
+    destination !== null
+      ? destination.estimate
+      : proposal !== null
+        ? proposal.estimate
+        : point;
+  // Minutes to an agreed place would be the ones from when it was agreed.
+  const shownTimes = destination === null ? estimate : null;
+  const me = link.memberId;
+  const people = members.map((member) => personOf(member, me, shownTimes, now));
+  return {
+    screen: "meet",
+    online: link.online,
+    people: [
+      ...people.filter(({ isMe }) => isMe),
+      ...people.filter(({ isMe }) => !isMe),
+    ],
+    target: place && {
+      lat: place.lat,
+      lng: place.lng,
+      agreed: destination !== null,
+    },
+    basis: estimate?.basis ?? null,
+    status: statusOf(snapshot, me, location),
+  };
+}
