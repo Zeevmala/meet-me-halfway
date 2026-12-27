@@ -320,6 +320,17 @@ describe("the point stays, or goes, with the people", () => {
     expect(stateOf(sim).meeting).toEqual(found());
   });
 
+  it("keeps only where people are once a place is agreed, not where they were", () => {
+    const sim = answered();
+    sim.send("a", { t: "propose", lat: 32.44, lng: 34.91 });
+    const proposalId = stateOf(sim).proposal?.id ?? "";
+    sim.send("b", { t: "accept", proposalId });
+    sim.send("a", { t: "position", lat: 32.2, lng: 34.85, accuracyM: 9 });
+    expect(JSON.stringify(sim.persisted)).not.toContain(String(TEL_AVIV.lat));
+    sim.send("a", { t: "unlock" });
+    expect(wanted(sim)).toHaveLength(2);
+  });
+
   it("leaves nothing behind of someone's place, also after a place is agreed", () => {
     for (const goodbye of ["leave", "stopSharing"] as const) {
       const sim = placed();

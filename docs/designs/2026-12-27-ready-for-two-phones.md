@@ -21,7 +21,7 @@ Not in this slice: running on the real map and real travel times, and the map's 
 
 A crowded-out page that is alive comes back like after any drop, and takes the place of the next quietest. That could go round in a circle only with more than 16 live pages in one session of at most five people.
 
-**Coming back takes seconds.** When the page is seen again, or the network changes, the client asks the socket for a sign of life and gives it 3 s, not the 10 s of an ordinary check, and then opens a new one at once. What the person sent or tapped in those seconds is sent again on the new one if nothing came back after it. A tap from before a longer time out of touch is not.
+**Coming back takes seconds.** When the page is seen again, or the network changes, the client asks the socket for a sign of life and gives it 3 s, not the 10 s of an ordinary check, and then opens a new one at once. What the person sent or tapped in those seconds is sent again on the new one if nothing came back after it. A tap from before a longer time out of touch is not. What a dead socket had left to say before the page slept is not taken for that sign of life: only the answer to a question asked since is.
 
 **A place is only sent as current when it is.** A page out of sight gets no new location, though its timers can run for minutes, so it stops repeating the last one. When the page is seen again the next fix is sent, whatever the distance. If the phone's location says nothing for 10 s, it is asked afresh, except while the browser's own question is on the screen.
 
@@ -35,7 +35,7 @@ A crowded-out page that is alive comes back like after any drop, and takes the p
 
 ## 2. The link
 
-**The preview** is made by the Worker for `/m/*`: the page's own HTML with the address of this host written into `og:url` and `og:image`, which WhatsApp needs in full. It is the same for every session. The Worker is not told the key (it is in the fragment) and looks nothing up, so a preview can't say who is meeting, where, or whether the session exists.
+**The preview** is made by the Worker for `/m/*`: the page's own HTML with the address of this host written into `og:image`, which WhatsApp needs in full. It is the same for every session. The Worker is not told the key (it is in the fragment) and looks nothing up, so a preview can't say who is meeting, where, or whether the session exists.
 
 **Sharing** uses the phone's share sheet where there is one (`navigator.share`), with "Copy link" beside it. The WhatsApp button remains where there is none. Through `wa.me` the link passes Meta's servers when the app doesn't catch it.
 
@@ -64,7 +64,7 @@ Two of these need lines in `.github/workflows/`, which wait for the owner's word
 
 A dropped position is made up by the next one, which an open page sends within 30 s.
 
-**The key** is the first thing a phone says on its socket, `open { key }`, and is in no address and no header. Servers write addresses to their logs, and a browser can set no header on a WebSocket but the subprotocol, which Cloudflare's logs don't hide. The object says `hello` only after the right key. A wrong key, no key within 10 s, and a session that doesn't exist all get the same `session-not-found` and the same close, so slice 2's rule that a code can't be probed stands. Sockets that have not shown a key are counted apart, at most 8, and never crowd out a member's. The separate question over HTTP whether a link opens something goes away, because the socket now says so itself.
+**The key** is the first thing a phone says on its socket, `open { key }`, and is in no address and no header. Servers write addresses to their logs, and a browser can set no header on a WebSocket but the subprotocol, which Cloudflare's logs don't hide. The object says `hello` only after the right key. A wrong key, anything else said first, and a session that doesn't exist all get the same `session-not-found` and the same close, so slice 2's rule that a code can't be probed stands. Sockets that have not shown a key are counted apart, at most 8, and never crowd out a member's. One that says nothing for 10 s, or is one too many, is closed without a word, whether or not there is a session: it can be a member's phone that fell asleep just then, and it tries again. The separate question over HTTP whether a link opens something goes away, because the socket now says so itself.
 
 **The privacy policy** is a page of the app. It is a draft until the owner approves its words. It says what the code does: what is stored, who sees it, for how long, that a place is kept after the page closes, and which part of the map the tile server sees.
 

@@ -158,6 +158,50 @@ describe("staying in", () => {
     expect(server.names).toEqual(["Dana"]);
   });
 
+  /** Time passes for a page that is asleep: no timer of its own runs. */
+  const sleep = (ms: number) => (clock.now += ms);
+
+  it("doesn't bring back a tap or a place from before a long sleep", () => {
+    const { link } = dana();
+    link.position(TEL_AVIV);
+    const before = server.runtime.state?.members[0]?.position;
+    const socket = server.sockets.get(lastConn());
+    if (socket === undefined) throw new Error("no socket");
+    socket.dead = true;
+    link.position(HAIFA);
+    link.send({ t: "end" });
+    sleep(60 * 60 * 1000);
+    link.wake();
+    clock.advance(4000);
+    expect(link.state).toMatchObject({ phase: "in", online: true });
+    expect(server.connects).toBe(2);
+    expect(server.runtime.state?.members[0]?.position).toEqual(before);
+  });
+
+  it("isn't fooled by what a dead socket had left to say", () => {
+    const { link } = dana();
+    const socket = server.sockets.get(lastConn());
+    if (socket === undefined) throw new Error("no socket");
+    socket.dead = true;
+    sleep(60_000);
+    link.wake();
+    const { snapshot } = link.state;
+    socket.events.onMessage(JSON.stringify({ t: "snapshot", ...snapshot }));
+    link.send({ t: "leave" });
+    clock.advance(4000);
+    expect(server.connects).toBe(2);
+    expect(link.state.phase).toBe("left");
+    expect(server.names).toEqual([]);
+  });
+
+  it("comes back when it was closed for saying nothing, and is still the same person", () => {
+    const { link, saved } = dana();
+    server.cut(lastConn());
+    expect(saved.value).not.toBeNull();
+    clock.advance(1000);
+    expect(link.state).toMatchObject({ phase: "in", online: true });
+  });
+
   it("doesn't wait out a connection that hung while the page was away", () => {
     server.silent = true;
     const { link } = open();

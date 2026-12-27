@@ -91,6 +91,12 @@ const PING_EVERY_MS = 20_000;
 const SILENCE_MS = 10_000;
 /** After the page was away: a live socket answers well within this, and someone is looking at the screen. */
 const WAKE_SILENCE_MS = 3000;
+/**
+ * How old something may be and still be said again. A page that is asleep runs
+ * no timers, so it can wake hours later with a tap that was never answered.
+ */
+const TAP_KEEPS_MS = 10_000;
+const POSITION_KEEPS_MS = 30_000;
 
 const START: LinkState = {
   phase: "connecting",
@@ -122,7 +128,10 @@ export class Link {
    * session got it. Positions only the newest; taps only for as long as it
    * takes to replace a socket that was dead when the page came back.
    */
-  private unproven: ClientMessage[] = [];
+  private unproven: { readonly message: ClientMessage; readonly at: number }[] =
+    [];
+  /** The page was away, and only the answer to a ping sent since then shows that the socket lives. */
+  private doubted = false;
 
   constructor(private readonly ports: LinkPorts) {
     this.saved = ports.load();
@@ -162,7 +171,10 @@ export class Link {
       return;
     }
     this.expectSomething(WAKE_SILENCE_MS, () => this.connect());
-    if (this.greeted) this.socket.send("ping");
+    if (this.greeted) {
+      this.doubted = true;
+      this.socket.send("ping");
+    }
   }
 
   join(name: string, mode: TravelMode): void {
@@ -176,16 +188,33 @@ export class Link {
   /** Where this person is now. The newest one is sent as soon as they are in and online. */
   position(position: Position): void {
     const message: ClientMessage = { t: "position", ...position };
-    this.unproven = this.unproven.filter(({ t }) => t !== "position");
-    if (!this.send(message)) this.unproven.push(message);
+    this.unproven = this.unproven.filter(
+      ({ message: { t } }) => t !== "position",
+    );
+    if (!this.send(message)) this.keep(message);
   }
 
   /** Send a message as a member. False when it could not go. */
   send(message: ClientMessage): boolean {
     if (this.state.phase !== "in" || !this.state.online) return false;
-    this.unproven.push(message);
+    this.keep(message);
     this.write(message);
     return true;
+  }
+
+  private keep(message: ClientMessage): void {
+    this.unproven.push({ message, at: this.ports.now() });
+  }
+
+  /** Say again what a dead socket may have swallowed, unless its time has passed. */
+  private repeat(): void {
+    const now = this.ports.now();
+    this.unproven = this.unproven.filter(
+      ({ message, at }) =>
+        now - at <=
+        (message.t === "position" ? POSITION_KEEPS_MS : TAP_KEEPS_MS),
+    );
+    for (const { message } of this.unproven) this.write(message);
   }
 
   private enter(build: (token: string) => Entry): void {
@@ -200,6 +229,7 @@ export class Link {
     this.clearTimers();
     const generation = ++this.generation;
     this.greeted = false;
+    this.doubted = false;
     const current = (run: () => void) => () => {
       if (generation === this.generation && !this.stopped) run();
     };
@@ -211,7 +241,10 @@ export class Link {
   }
 
   private received(text: string): void {
-    this.heard();
+    // What came before the page went to sleep is read when it wakes. It says
+    // nothing about the socket now.
+    if (text === "pong") this.doubted = false;
+    if (!this.doubted) this.heard();
     if (text === "pong") return;
     const message = JSON.parse(text) as ServerMessage;
     switch (message.t) {
@@ -223,7 +256,7 @@ export class Link {
         this.welcomed(message);
         // Said to a socket that turned out to be dead, or while there was none.
         // Arriving twice does no harm: a proposal is answered by its id.
-        for (const said of this.unproven) this.write(said);
+        this.repeat();
         return;
       case "snapshot": {
         const { t: _t, ...snapshot } = message;
@@ -352,7 +385,9 @@ export class Link {
   }
 
   private forgetTaps(): void {
-    this.unproven = this.unproven.filter(({ t }) => t === "position");
+    this.unproven = this.unproven.filter(
+      ({ message: { t } }) => t === "position",
+    );
   }
 
   private write(message: ClientMessage): void {
