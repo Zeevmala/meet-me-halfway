@@ -2,12 +2,15 @@
   "name": "meet-me-halfway-session",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
-  // The built client. Only /api/* runs the Worker; any other path that is no
-  // file gets index.html, which reads the session's link from the address.
+  // The built client. A file is served without running the Worker, and any
+  // other path gets index.html, which reads the session's link from the
+  // address. The Worker runs for the API, and for the two kinds of page a
+  // preview is made of.
   "assets": {
     "directory": "../meet/dist",
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"],
+    "run_worker_first": ["/api/*", "/", "/m/*"],
   },
   "durable_objects": {
     "bindings": [{ "name": "SESSION", "class_name": "SessionObject" }],

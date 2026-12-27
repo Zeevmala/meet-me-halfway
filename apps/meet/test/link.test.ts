@@ -345,6 +345,35 @@ describe("ending", () => {
     expect(link.state).toMatchObject({ phase: "choosing", roster: [] });
   });
 
+  it("tells everyone when one of them ends it, and the link opens nothing", async () => {
+    const first = dana();
+    const second = open();
+    second.link.join("Noa", "driving");
+    first.link.send({ t: "end" });
+    for (const { link, saved } of [first, second]) {
+      expect(link.state.phase).toBe("ended");
+      expect(saved.value).toBeNull();
+    }
+    expect(server.runtime.state).toBeNull();
+    const late = open().link;
+    await settle();
+    expect(late.state.phase).toBe("not-found");
+  });
+
+  it("tells someone who slept through the end that it ended, not that the link is wrong", async () => {
+    const first = dana();
+    const second = open();
+    second.link.join("Noa", "driving");
+    const socket = server.sockets.get(lastConn());
+    if (socket === undefined) throw new Error("no socket");
+    socket.dead = true;
+    first.link.send({ t: "end" });
+    second.link.wake();
+    clock.advance(4000);
+    await settle();
+    expect(second.link.state.phase).toBe("ended");
+  });
+
   it("stops when the session expires", () => {
     const { link } = dana();
     server.apply({ kind: "expire" });

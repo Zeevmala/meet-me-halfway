@@ -236,6 +236,7 @@ export class Link {
         this.finish("left");
         return;
       case "expired":
+      case "ended":
         this.finish("ended");
         return;
       case "error":
@@ -296,7 +297,7 @@ export class Link {
   private refused(code: ErrorCode): void {
     switch (code) {
       case "session-not-found":
-        this.finish("not-found");
+        this.gone();
         return;
       // This browser's member left, or was never let in: ask for a name.
       case "unknown-token":
@@ -340,8 +341,14 @@ export class Link {
     const { generation } = this;
     void this.ports.exists().then((exists) => {
       if (exists !== false || this.stopped) return;
-      if (generation === this.generation) this.finish("not-found");
+      if (generation === this.generation) this.gone();
     });
+  }
+
+  /** There is no session here. Someone who was in it slept through its end; to anyone else the link is wrong. */
+  private gone(): void {
+    const wasIn = this.saved !== null && this.saved.pending === null;
+    this.finish(wasIn ? "ended" : "not-found");
   }
 
   private finish(phase: "left" | "ended" | "not-found"): void {

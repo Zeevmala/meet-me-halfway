@@ -9,7 +9,8 @@
  * value and does no I/O, so every order of inputs can be replayed in a test.
  *
  * The rule it exists to keep: a member is removed only by a `leave` sent on a
- * connection bound to that member, or by the session's expiry.
+ * connection bound to that member, by an `end` from any member, which ends the
+ * session for everyone, or by the session's expiry.
  */
 import { sphericalMiddle } from "./geo";
 import { heldPoint, originsOf, samePeople } from "./meeting";
@@ -151,7 +152,7 @@ export function step(runtime: Runtime, input: Input, env: StepEnv): Output {
     return create(runtime, input.code, input.key, env.now);
   if (state === null) return withoutSession(runtime, input);
   if (input.kind === "expire" || env.now >= state.expiresAt)
-    return expire(runtime);
+    return finish(runtime, "expired");
   const live = { state, bindings: runtime.bindings };
   switch (input.kind) {
     case "open":
@@ -186,7 +187,7 @@ function create(
 ): Output {
   const ended =
     runtime.state !== null && now >= runtime.state.expiresAt
-      ? expire(runtime)
+      ? finish(runtime, "expired")
       : null;
   if (runtime.state !== null && ended === null) {
     return { ...unchanged(runtime), created: false };
@@ -225,15 +226,16 @@ function withoutSession(runtime: Runtime, input: Input): Output {
   };
 }
 
-function expire(runtime: Runtime): Output {
+/** The session is over: everyone is told, and nothing of it is kept. */
+function finish(runtime: Runtime, how: "expired" | "ended"): Output {
   const conns = [...runtime.bindings.keys()];
   return {
     runtime: NO_SESSION,
-    send: conns.map((conn) => ({ conn, message: { t: "expired" } })),
+    send: conns.map((conn) => ({ conn, message: { t: how } })),
     close: conns.map((conn) => ({
       conn,
-      code: CLOSE.expired,
-      reason: "session expired",
+      code: CLOSE[how],
+      reason: `session ${how}`,
     })),
     persist: false,
     wipe: runtime.state !== null,
@@ -610,6 +612,8 @@ function act(
     case "unlock":
       if (state.destination === null) return unchanged(live);
       return changed({ ...state, destination: null }, bindings, now);
+    case "end":
+      return finish(live, "ended");
     case "leave": {
       const theirs = [...bindings]
         .filter(([, memberId]) => memberId === member.id)

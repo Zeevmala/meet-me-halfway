@@ -104,7 +104,10 @@ function Over({
 }) {
   const text = {
     left: ["You left", "The others no longer see your location."],
-    ended: ["This session has ended", "Sessions last 24 hours."],
+    ended: [
+      "This session has ended",
+      "Its link no longer works, and everyone's location is deleted.",
+    ],
     "not-found": [
       "This link doesn't open a session",
       "It may have ended. Sessions last 24 hours.",

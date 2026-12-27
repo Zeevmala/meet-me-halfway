@@ -114,6 +114,7 @@ const reached = {
   proposalWithdrawn: 0,
   proposalClearedByAModeChange: 0,
   memberCrowdedOut: 0,
+  endedForEveryone: 0,
 };
 
 function placed(m: Model): Origin[] {
@@ -672,6 +673,38 @@ class EvictCmd implements Cmd {
   }
 }
 
+/** One member ends it: every connection is told, nothing is kept, and the run goes on in a new session. */
+class EndCmd implements Cmd {
+  constructor(private readonly connIndex: number) {}
+  check(m: Model): boolean {
+    return usable(m).some((conn) => m.conns.get(conn) != null);
+  }
+  run(m: Model, r: Real): void {
+    const bound = usable(m).filter((conn) => m.conns.get(conn) != null);
+    const conn = pick(bound, this.connIndex);
+    if (conn === undefined) return;
+    r.sim.send(conn, { t: "end" });
+    for (const each of m.conns.keys()) {
+      expect(r.sim.last(each)).toEqual({ t: "ended" });
+      expect(r.sim.closed.get(each)?.code).toBe(CLOSE.ended);
+    }
+    expect(r.sim.runtime).toEqual({ state: null, bindings: new Map() });
+    expect(r.sim.persisted).toBeNull();
+    r.sim.open("late");
+    expect(r.sim.last("late")).toEqual({
+      t: "error",
+      code: "session-not-found",
+    });
+    reached.endedForEveryone += 1;
+    const fresh = setupTwoPeople();
+    Object.assign(m, fresh.model);
+    r.sim = fresh.real.sim;
+  }
+  toString(): string {
+    return `end(conn ${this.connIndex})`;
+  }
+}
+
 class CrashCmd implements Cmd {
   check(): boolean {
     return true;
@@ -883,6 +916,7 @@ const meetingCommands: fc.Arbitrary<Cmd>[] = [
   unlock,
   unlock,
   leave,
+  index.map((c) => new EndCmd(c)),
   index.map((c) => new OpenCmd(c)),
   handshake("join"),
   handshake("resume"),

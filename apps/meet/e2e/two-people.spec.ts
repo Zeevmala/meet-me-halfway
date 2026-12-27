@@ -148,6 +148,85 @@ test("leaving takes the person off the other phone", async ({ browser }) => {
   await expect(pin(dana.page, "Noa")).toHaveCount(0);
 });
 
+test("ending it for everyone ends it on both phones, and for the link", async ({
+  browser,
+}) => {
+  const { dana, noa, link } = await bothIn(browser);
+  await expect(row(dana.page, "Noa")).toBeVisible();
+  await dana.page.getByRole("button", { name: "End for everyone" }).click();
+  await dana.page.getByRole("button", { name: "Keep it" }).click();
+  await expect(row(noa.page, "Dana")).toBeVisible();
+  await dana.page.getByRole("button", { name: "End for everyone" }).click();
+  await dana.page.getByRole("button", { name: "End it" }).click();
+  for (const { page } of [dana, noa]) {
+    await expect(
+      page.getByRole("heading", { name: "This session has ended" }),
+    ).toBeVisible();
+    await expect(pin(page, /^(Dana|Noa)/)).toHaveCount(0);
+  }
+  const late = await phone(browser, HAIFA);
+  await late.page.goto(link);
+  await expect(
+    late.page.getByRole("heading", {
+      name: "This link doesn't open a session",
+    }),
+  ).toBeVisible();
+});
+
+test("the link goes through the phone's own share sheet where there is one", async ({
+  browser,
+}) => {
+  const dana = await phone(browser, TEL_AVIV);
+  await dana.page.addInitScript(() => {
+    const shared: unknown[] = [];
+    Object.assign(window, { shared });
+    Object.assign(navigator, {
+      canShare: () => true,
+      share: (what: unknown) => {
+        shared.push(what);
+        return Promise.reject(new DOMException("closed", "AbortError"));
+      },
+    });
+  });
+  const link = await start(dana.page, WITH_SERVICE, "Dana");
+  await dana.page.getByRole("button", { name: "Send the link" }).click();
+  const shared = await dana.page.evaluate(() => Reflect.get(window, "shared"));
+  expect(shared).toEqual([
+    { url: link, text: expect.stringContaining("meet halfway") },
+  ]);
+  expect(dana.errors).toEqual([]);
+});
+
+test("WhatsApp's preview has a picture and says nothing about the session", async ({
+  request,
+}) => {
+  const created = await request.post(`${WITH_SERVICE}/api/sessions`);
+  const { code, key } = (await created.json()) as { code: string; key: string };
+  const get = (path: string) =>
+    request.get(`${WITH_SERVICE}${path}`, {
+      headers: { "user-agent": "WhatsApp/2.26.50 A" },
+    });
+  const answer = await get(`/m/${code}`);
+  const html = await answer.text();
+  expect(html).toContain('content="Let\'s meet halfway"');
+  expect(html).not.toContain(code);
+  expect(html).not.toContain(key);
+  expect(html, "the same for a session that never was").toBe(
+    await (await get("/m/ZZZZZZ")).text(),
+  );
+  // The page keeps its security rules although the Worker hands it over.
+  expect(answer.headers()["content-security-policy"]).toContain(
+    "default-src 'none'",
+  );
+
+  const address = /property="og:image" content="([^"]+)"/.exec(html)?.[1];
+  expect(address).toBe(`${WITH_SERVICE}/preview.png`);
+  const picture = await request.get(address ?? "");
+  expect(picture.headers()["content-type"]).toBe("image/png");
+  // WhatsApp leaves out a picture much over this.
+  expect((await picture.body()).length).toBeLessThan(300_000);
+});
+
 test("a refused location says what to do", async ({ browser }) => {
   const dana = await phone(browser, TEL_AVIV, false);
   await dana.page.goto(WITH_SERVICE);

@@ -30,6 +30,7 @@ export const LIMITS = {
 export const CLOSE = {
   left: 4000,
   expired: 4001,
+  ended: 4002,
   notFound: 4004,
   /** Closed to make room for a newer connection. Its member stays. */
   crowdedOut: 4008,
@@ -186,7 +187,9 @@ export type ClientMessage =
   | { readonly t: "accept"; readonly proposalId: string }
   | { readonly t: "withdraw"; readonly proposalId: string }
   | { readonly t: "unlock" }
-  | { readonly t: "leave" };
+  | { readonly t: "leave" }
+  /** Ends the session for everyone in it. */
+  | { readonly t: "end" };
 
 export interface SnapshotMember {
   readonly id: string;
@@ -232,4 +235,5 @@ export type ServerMessage =
   | ({ readonly t: "snapshot" } & Snapshot)
   | { readonly t: "error"; readonly code: ErrorCode }
   | { readonly t: "left" }
-  | { readonly t: "expired" };
+  | { readonly t: "expired" }
+  | { readonly t: "ended" };

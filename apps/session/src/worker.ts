@@ -1,12 +1,15 @@
 /**
- * The session service's Worker: three routes in front of the session objects.
- * Every other path is the built client in apps/meet, served by the platform
- * (`assets` in wrangler.jsonc) without running this.
- * Design: docs/designs/2026-12-26-two-person-midpoint.md
+ * The session service's Worker: three routes in front of the session objects,
+ * and the page's preview. Every other path is the built client in apps/meet,
+ * served by the platform (`assets` in wrangler.jsonc) without running this.
+ * Design: docs/designs/2026-12-26-two-person-midpoint.md and
+ * docs/designs/2026-12-27-ready-for-two-phones.md
  *
  *   POST /api/sessions                  create a session, answer { code, key }
  *   GET  /api/sessions/{code}?k={key}     204 if this link opens a session, else 404
  *   GET  /api/sessions/{code}/ws?k={key}  WebSocket upgrade, handed to that session's object
+ *
+ *   GET  / and /m/{code}                  the client's page, its preview made whole
  *
  * A wrong key gets the answer a session that never existed gets.
  */
@@ -22,6 +25,7 @@ export { SessionObject } from "./session-object";
 
 export interface Env {
   readonly SESSION: DurableObjectNamespace<SessionObject>;
+  readonly ASSETS: Fetcher;
 }
 
 const SESSION_PATH = /^\/api\/sessions\/([^/]+)(\/ws)?$/;
@@ -31,9 +35,33 @@ function json(body: unknown, status: number, headers?: HeadersInit): Response {
   return Response.json(body, { status, ...(headers ? { headers } : {}) });
 }
 
+/**
+ * The client's page. What WhatsApp shows for a link needs its picture's whole
+ * address, and only the request says which host this is. Nothing about the
+ * session goes in, or is looked up: every link has the same preview.
+ */
+async function page(request: Request, env: Env): Promise<Response> {
+  const home = new URL("/", request.url);
+  const local = ["localhost", "127.0.0.1"].includes(home.hostname);
+  const origin = `${local ? "http" : "https"}://${home.host}`;
+  const response = await env.ASSETS.fetch(
+    new Request(home, { method: request.method, headers: request.headers }),
+  );
+  return new HTMLRewriter()
+    .on('meta[property="og:image"]', {
+      element(meta) {
+        const path = meta.getAttribute("content") ?? "/";
+        meta.setAttribute("content", new URL(path, origin).href);
+      },
+    })
+    .transform(response);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname, searchParams } = new URL(request.url);
+
+    if (!pathname.startsWith("/api/")) return page(request, env);
 
     if (pathname === "/api/sessions") {
       if (request.method !== "POST") {

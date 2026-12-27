@@ -67,6 +67,16 @@ function EntryForm({
   );
 }
 
+/** The same words for the person who starts and the one who joins. */
+function WhoSees() {
+  return (
+    <p className="fine">
+      Everyone with the link sees your location until you leave, or for 24 hours
+      at most.
+    </p>
+  );
+}
+
 export function StartSheet({
   busy,
   failed,
@@ -94,6 +104,7 @@ export function StartSheet({
         busy={busy}
         onSubmit={onStart}
       />
+      <WhoSees />
     </>
   );
 }
@@ -172,10 +183,7 @@ export function JoinSheet({
           else onRejoin(member.id);
         }}
       />
-      <p className="fine">
-        Everyone with this link sees your location until you leave, or for 24
-        hours at most.
-      </p>
+      <WhoSees />
     </>
   );
 }

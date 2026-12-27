@@ -180,6 +180,26 @@ button:disabled {
   flex: 1 1 auto;
 }
 
+.ways-out {
+  display: flex;
+  justify-content: center;
+}
+
+.ending {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.ending p {
+  text-wrap: pretty;
+}
+
+.is-final {
+  color: var(--problem);
+}
+
 .plain {
   align-self: center;
   min-height: 44px;

@@ -212,6 +212,26 @@ describe("a session with two people", () => {
     expect(JSON.stringify(record)).not.toContain(token(2));
   });
 
+  it("ends for everyone when one of them says so, and keeps nothing", async () => {
+    const { link, dana, noa } = await twoPeople();
+    dana.client.send({ t: "end" });
+    await noa.client.take("ended");
+    await dana.client.take("ended");
+    expect(await noa.client.closed()).toBe(CLOSE.ended);
+    const left = await runInDurableObject(
+      stubFor(link),
+      async (_object, state) => ({
+        keys: (await state.storage.list()).size,
+        alarm: await state.storage.getAlarm(),
+      }),
+    );
+    expect(left).toEqual({ keys: 0, alarm: null });
+    const response = await request(socketPath(link), {
+      headers: { Upgrade: "websocket" },
+    });
+    expect(response.status).toBe(404);
+  });
+
   it("answers a binary frame and garbage with an error and carries on", async () => {
     const { dana } = await twoPeople();
     dana.client.sendRaw(new Uint8Array([1, 2, 3]).buffer);

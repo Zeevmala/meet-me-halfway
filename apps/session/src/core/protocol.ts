@@ -173,6 +173,8 @@ export function parseClientMessage(
       return ok({ t: "unlock" });
     case "leave":
       return ok({ t: "leave" });
+    case "end":
+      return ok({ t: "end" });
     default:
       break;
   }

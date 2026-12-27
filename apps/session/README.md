@@ -10,7 +10,7 @@ Nothing here is deployed, and running it needs no Cloudflare account. The live a
 
 ## The rule
 
-A member is removed by two things only: a `leave` sent on a connection that speaks for that member, and the session's expiry 24 hours after it was created. A dropped socket, a second browser, a lost reply, an evicted or crashed object and any amount of silence remove nobody.
+A member is removed by three things only: a `leave` sent on a connection that speaks for that member, an `end` from any member, which ends the session for everyone, and the session's expiry 24 hours after it was created. A dropped socket, a second browser, a lost reply, an evicted or crashed object and any amount of silence remove nobody.
 
 ## Commands
 
@@ -43,7 +43,7 @@ src/core/            no I/O, no clock, nothing from Cloudflare
   result.ts          Result<T, E>
 src/session-object.ts  the Durable Object: runs the reducer, stores its record, holds the sockets
 src/fair-point.ts      asks the fair point service, by its contract, version 1
-src/worker.ts          POST /api/sessions, GET /api/sessions/{code}, GET /api/sessions/{code}/ws
+src/worker.ts          POST /api/sessions, GET /api/sessions/{code}, GET /api/sessions/{code}/ws, and the page's preview
 test/core/           sim.ts drives the reducer as the object does, with a clock stepped by hand
 test/workers/        client.ts is a phone: one WebSocket through the Worker
 ```
