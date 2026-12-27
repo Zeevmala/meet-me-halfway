@@ -32,12 +32,13 @@ export async function phone(
   browser: Browser,
   geolocation: Place,
   permitted = true,
+  useMap = useFixtureMap,
 ): Promise<Phone> {
   const context = await browser.newContext({
     geolocation,
     permissions: permitted ? ["geolocation"] : [],
   });
-  await useFixtureMap(context);
+  await useMap(context);
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
