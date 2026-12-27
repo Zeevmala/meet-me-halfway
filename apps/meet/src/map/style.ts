@@ -9,6 +9,7 @@ import type {
   ExpressionSpecification,
   LayerSpecification,
   StyleSpecification,
+  SymbolLayerSpecification,
 } from "maplibre-gl";
 import { BASEMAP } from "./basemap";
 
@@ -194,6 +195,23 @@ const HALO = {
   "text-halo-blur": 0.4,
 } as const;
 
+/** Above, right, left, and below last: the panel may be there. */
+const aside = (
+  clear: number,
+): NonNullable<SymbolLayerSpecification["layout"]> => ({
+  "text-variable-anchor-offset": [
+    "bottom",
+    [0, -clear],
+    "left",
+    [clear, 0],
+    "right",
+    [-clear, 0],
+    "top",
+    [0, clear],
+  ],
+  "text-justify": "auto",
+});
+
 function place(
   id: string,
   which: ExpressionSpecification,
@@ -203,8 +221,8 @@ function place(
     size: ExpressionSpecification;
     colour: string;
     font: string[];
-    /** How far from its place the name clears a mark, in its own size: 26 px at its smallest. */
-    clear: number;
+    /** Where the name may go when a mark covers it: this far from its place, in its own size. */
+    aside?: number;
     spacing?: number;
     upper?: boolean;
   },
@@ -220,21 +238,7 @@ function place(
     layout: {
       "text-field": NAME,
       "text-font": options.font,
-      // Beside its place when a person or the point stands on it.
-      "text-variable-anchor-offset": [
-        "center",
-        [0, 0],
-        "bottom",
-        [0, -options.clear],
-        "left",
-        [options.clear, 0],
-        "right",
-        [-options.clear, 0],
-        // Below comes last: the panel may be there.
-        "top",
-        [0, options.clear],
-      ],
-      "text-justify": "auto",
+      ...(options.aside === undefined ? {} : aside(options.aside)),
       "text-size": options.size,
       "text-max-width": 8,
       "text-letter-spacing": options.spacing ?? 0,
@@ -244,6 +248,69 @@ function place(
     },
     paint: { "text-color": options.colour, ...HALO },
   };
+}
+
+const NOWHERE: ExpressionSpecification = ["literal", false];
+
+/** The towns whose names matter enough to be moved and not hidden. */
+const TOWNS = [
+  {
+    id: "town",
+    which: ["all", classIs("city", "town"), ["!", isWellKnown]],
+    options: {
+      minzoom: 7.5,
+      maxzoom: 15,
+      size: width(1, [8, 11], [14, 17]),
+      colour: COLOUR.label,
+      font: MEDIUM,
+    },
+    clear: 2.3,
+  },
+  {
+    id: "city",
+    which: ["all", classIs("city", "town"), isWellKnown],
+    options: {
+      minzoom: 4,
+      maxzoom: 14,
+      size: width(1, [4, 11], [8, 14], [13, 22]),
+      colour: COLOUR.labelStrong,
+      font: SEMIBOLD,
+    },
+    clear: 1.9,
+  },
+] satisfies {
+  id: string;
+  which: ExpressionSpecification;
+  options: Parameters<typeof place>[2];
+  clear: number;
+}[];
+
+/**
+ * Which layer names which town, given where the marks are. A name stands on
+ * its place. Only where a mark covers it does it move beside the mark, so that
+ * no name is somewhere it doesn't belong for the sake of another name.
+ *
+ * CRS: WGS84, [lng, lat], and metres on the ground.
+ */
+export function townFilters(
+  marks: readonly [lng: number, lat: number][],
+  metres: number,
+): [layer: string, filter: ExpressionSpecification][] {
+  const covered: ExpressionSpecification =
+    marks.length === 0
+      ? NOWHERE
+      : [
+          "<",
+          [
+            "distance",
+            { type: "MultiPoint", coordinates: marks.map(([x, y]) => [x, y]) },
+          ],
+          metres,
+        ];
+  return TOWNS.flatMap(({ id, which }) => [
+    [`place-${id}`, ["all", which, ["!", covered]]],
+    [`place-${id}-aside`, ["all", which, covered]],
+  ]);
 }
 
 export const MAP_STYLE: StyleSpecification = {
@@ -403,7 +470,6 @@ export const MAP_STYLE: StyleSpecification = {
       size: width(1, [12, 9.5], [16, 12.5]),
       colour: COLOUR.labelQuiet,
       font: MEDIUM,
-      clear: 2.7,
       spacing: 0.08,
       upper: true,
     }),
@@ -413,24 +479,11 @@ export const MAP_STYLE: StyleSpecification = {
       size: width(1, [11, 10.5], [15, 14]),
       colour: COLOUR.label,
       font: REGULAR,
-      clear: 2.4,
     }),
-    place("town", ["all", classIs("city", "town"), ["!", isWellKnown]], {
-      minzoom: 7.5,
-      maxzoom: 15,
-      size: width(1, [8, 11], [14, 17]),
-      colour: COLOUR.label,
-      font: MEDIUM,
-      clear: 2.3,
-    }),
-    place("city", ["all", classIs("city", "town"), isWellKnown], {
-      minzoom: 4,
-      maxzoom: 14,
-      size: width(1, [4, 11], [8, 14], [13, 22]),
-      colour: COLOUR.labelStrong,
-      font: SEMIBOLD,
-      clear: 1.9,
-    }),
+    ...TOWNS.flatMap(({ id, which, options, clear }) => [
+      place(id, which, options),
+      place(`${id}-aside`, NOWHERE, { ...options, aside: clear }),
+    ]),
     // Last, so that it is placed first: nothing is drawn, and labels make way.
     {
       id: "marks",

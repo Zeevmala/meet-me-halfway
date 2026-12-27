@@ -17,7 +17,7 @@ import {
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { Person, Target } from "../view";
 import "./scene.css";
-import { BLANK, MAP_STYLE, MARKS } from "./style";
+import { BLANK, MAP_STYLE, MARKS, townFilters } from "./style";
 
 setWorkerUrl(workerUrl);
 
@@ -35,6 +35,10 @@ const TOP_BAR_PX = 44;
 const CLOSEST_ZOOM = 15.5;
 /** A mark with its rim, and a little air. */
 const MARK_PX = 48;
+/** A name whose place is this close to the middle of a mark is covered by it. */
+const COVERED_PX = 44;
+// CRS: Web Mercator. Metres to a pixel at zoom 0 on the equator, with tiles of 512.
+const METRES_PER_PIXEL = 40_075_016.686 / 512;
 /** The credits fold into their button after this. OpenStreetMap asks for five seconds. */
 const CREDITS_MS = 6000;
 
@@ -126,6 +130,7 @@ export class Scene {
   private padding: PaddingOptions = { top: 0, right: 0, bottom: 0, left: 0 };
   private following = true;
   private framed = "";
+  private loaded = false;
   private readonly credits: ReturnType<typeof setTimeout>;
 
   /** Throws when the browser can't draw a map. */
@@ -160,8 +165,10 @@ export class Scene {
         height: MARK_PX,
         data: new Uint8Array(MARK_PX * MARK_PX * 4),
       });
+      this.loaded = true;
       this.makeWay();
     });
+    this.map.on("moveend", () => this.makeWay());
     this.credits = setTimeout(() => {
       const credits = container.querySelector(".maplibregl-ctrl-attrib");
       credits?.removeAttribute("open");
@@ -169,8 +176,9 @@ export class Scene {
     }, CREDITS_MS);
   }
 
-  /** Tell the labels where the marks are. Before the map has loaded there are none to tell. */
+  /** Tell the labels where the marks are, and how much ground they cover at this zoom. */
   private makeWay(): void {
+    if (!this.loaded) return;
     const { people, target } = this.content;
     const places: LatLng[] = people.flatMap(({ position }) => position ?? []);
     if (target !== null) places.push(target);
@@ -182,6 +190,14 @@ export class Scene {
         geometry: { type: "Point", coordinates: lngLat(place) },
       })),
     });
+    const metres =
+      (COVERED_PX *
+        METRES_PER_PIXEL *
+        Math.cos((this.map.getCenter().lat * Math.PI) / 180)) /
+      2 ** this.map.getZoom();
+    for (const [layer, filter] of townFilters(places.map(lngLat), metres)) {
+      this.map.setFilter(layer, filter);
+    }
   }
 
   show(content: SceneContent): void {

@@ -24,6 +24,7 @@
   },
   "devDependencies": {
     "@maplibre/geojson-vt": "7.0.1",
+    "@maplibre/maplibre-gl-style-spec": "27.7.0",
     "@maplibre/vt-pbf": "4.3.5",
     "@playwright/test": "1.66.1",
     "@types/geojson": "7946.0.16",
