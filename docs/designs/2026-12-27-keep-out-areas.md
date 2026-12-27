@@ -34,9 +34,9 @@ The margin has two jobs. It makes simplifying safe, because the simplified line 
 
 ## The placeholder, and what is open
 
-The file in this change is `green-line`: the West Bank with East Jerusalem, the no man's land around Latrun, and Gaza. It is the strictest reading, so nothing it allows could break the rule under another. It is not the owner's choice.
+The file in this change is `green-line`: the West Bank with East Jerusalem, the no man's land around Latrun, and Gaza. It is the strictest reading but for one spot, and it is not the owner's choice. The spot is the Mount Scopus enclave (0.9 km²), which was on the Israeli side of the 1949 line. It is a gap in the areas with excluded ground all around it, so a point can land there, and in the measurements below it did for people who start inside.
 
-1. **East Jerusalem** (70 km²). Green Line: out. Jerusalem's municipal line: in, and people there get points near home. A file for each is ready.
+1. **East Jerusalem** (70 km²). Green Line: out, except the Mount Scopus enclave. Jerusalem's municipal line: in, and people there get points near home. A file for each is ready.
 2. **The no man's land around Latrun** (50 km²). It belongs to neither side of the 1949 line, and Shilat, Lapid, Neve Shalom and part of Maccabim-Re'ut stand in it.
 3. **When no allowed point is good.** Proposed default: show the best allowed point like any other, with each person's trip beside it, and say nothing more. The numbers below are why. It is far only for people who are themselves inside the areas, and their own trip time already tells them so. When no allowed point can be reached at all, the service answers `no-fair-point` and the app says that it found none.
 4. **Routes through the areas.** Unchanged here. Whether a route may pass through is the owner's to say. Keeping routes out means building the routing data without those roads.
