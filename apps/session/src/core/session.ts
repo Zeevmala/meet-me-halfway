@@ -13,6 +13,7 @@
  * session for everyone, or by the session's expiry.
  */
 import { sphericalMiddle } from "./geo";
+import { isKeptOut, type KeepOut } from "./keep-out";
 import { heldPoint, originsOf, samePeople } from "./meeting";
 import { nameKey, parseClientMessage } from "./protocol";
 import {
@@ -40,6 +41,8 @@ export interface Runtime {
 export interface StepEnv {
   /** Milliseconds since the epoch, on the session object's clock. */
   readonly now: number;
+  /** Where no meeting point may be, however it was found. */
+  readonly keepOut: KeepOut;
 }
 
 export type Input =
@@ -162,7 +165,7 @@ export function step(runtime: Runtime, input: Input, env: StepEnv): Output {
     case "close":
       return close(live, input.conn, env.now);
     case "answer":
-      return answer(live, input, env.now);
+      return answer(live, input, env);
   }
 }
 
@@ -392,7 +395,7 @@ function estimateFor(
 function answer(
   live: Live,
   input: Extract<Input, { kind: "answer" }>,
-  now: number,
+  { now, keepOut }: StepEnv,
 ): Output {
   const { state } = live;
   if (
@@ -401,17 +404,18 @@ function answer(
   ) {
     return unchanged(live);
   }
+  // The service keeps out of the same areas. Should it ever not, that is no answer.
+  const meeting =
+    input.meeting?.kind === "point" && isKeptOut(keepOut, input.meeting)
+      ? null
+      : input.meeting;
   const asked = {
     origins: input.origins,
     at: now,
-    failed: input.meeting === null,
+    failed: meeting === null,
   };
-  if (input.meeting !== null) {
-    return changed(
-      { ...state, asked, meeting: input.meeting },
-      live.bindings,
-      now,
-    );
+  if (meeting !== null) {
+    return changed({ ...state, asked, meeting }, live.bindings, now);
   }
   // A travel-time point for the same people outlives a failed question.
   if (heldPoint(state.meeting, input.origins) !== null) {
@@ -423,8 +427,8 @@ function answer(
       ...state,
       asked,
       meeting:
-        middle === null
-          ? { kind: "none", reason: "no-fair-point", memberId: null, at: now }
+        middle === null || isKeptOut(keepOut, middle)
+          ? { kind: "none", reason: "not-yet", memberId: null, at: now }
           : {
               kind: "point",
               ...middle,

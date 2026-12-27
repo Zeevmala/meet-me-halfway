@@ -19,7 +19,9 @@ import {
   type Output,
   type Runtime,
 } from "./core/session";
+import keepOutAreas from "../../fair-point/fair_point/keep_out.json";
 import { Allowance } from "./core/allowance";
+import { readKeepOut } from "./core/keep-out";
 import { heldPoint, searchWanted } from "./core/meeting";
 import { parseOpening } from "./core/protocol";
 import {
@@ -61,6 +63,9 @@ function attachmentOf(ws: WebSocket): Attachment | null {
     closed: closed === true,
   };
 }
+
+/** Read once, when the Worker starts. With a bad file it does not start. */
+const KEEP_OUT = readKeepOut(keepOutAreas);
 
 const pause = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -347,7 +352,10 @@ export class SessionObject extends DurableObject {
    * order: write or delete the record, then send, then close.
    */
   private async apply(input: Input): Promise<Output> {
-    const out = step(this.runtime, input, { now: Date.now() });
+    const out = step(this.runtime, input, {
+      now: Date.now(),
+      keepOut: KEEP_OUT,
+    });
     if (out.wipe) {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();

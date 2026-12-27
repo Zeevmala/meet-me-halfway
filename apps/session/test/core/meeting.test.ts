@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { distanceM } from "../../src/core/geo";
+import { readKeepOut, type KeepOut } from "../../src/core/keep-out";
 import { heldPoint, searchWanted } from "../../src/core/meeting";
 import { snapshotOf } from "../../src/core/session";
 import {
@@ -55,8 +56,8 @@ function wanted(sim: Sim): readonly Origin[] | null {
 }
 
 /** Dana in Tel Aviv and Noa in Haifa, both placed, nothing asked yet. */
-function placed(): Sim {
-  const sim = new Sim();
+function placed(keepOut?: KeepOut): Sim {
+  const sim = new Sim("ABCDEF", keepOut);
   sim.open("a");
   sim.open("b");
   sim.send("a", { t: "join", token: token(1), name: "Dana" });
@@ -310,6 +311,70 @@ describe("when the service cannot say", () => {
     if (origins === null) throw new Error("no search wanted");
     sim.apply({ kind: "answer", origins, meeting: null });
     expect(stateOf(sim).meeting).toMatchObject({ basis: "straight-line" });
+  });
+});
+
+describe("where no meeting point may be", () => {
+  /** Everywhere between two latitudes, between Dana and Noa. */
+  const between = (south: number, north: number) =>
+    readKeepOut({
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: {},
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [30, south],
+                [40, south],
+                [40, north],
+                [30, north],
+                [30, south],
+              ],
+            ],
+          },
+        },
+      ],
+    });
+  const NOT_YET = {
+    kind: "none",
+    reason: "not-yet",
+    memberId: null,
+    at: T0,
+  };
+
+  function ask(sim: Sim, meeting: Meeting | null): void {
+    const origins = wanted(sim);
+    if (origins === null) throw new Error("no search wanted");
+    sim.apply({ kind: "answer", origins, meeting });
+  }
+
+  it("shows no stand-in there, and keeps asking", () => {
+    const sim = placed(between(32.4, 32.5));
+    ask(sim, null);
+    expect(stateOf(sim).meeting).toEqual(NOT_YET);
+    expect(wanted(sim)).toBeNull();
+    sim.now += LIMITS.searchRetryMs;
+    expect(wanted(sim)).not.toBeNull();
+    ask(sim, { ...elsewhere(), at: sim.now });
+    expect(stateOf(sim).meeting).toMatchObject({ basis: "free-flow" });
+  });
+
+  it("shows the stand-in when the area is somewhere else", () => {
+    const sim = placed(between(32.6, 32.7));
+    ask(sim, null);
+    expect(stateOf(sim).meeting).toMatchObject({ basis: "straight-line" });
+  });
+
+  it("takes a service's point there for no answer", () => {
+    const sim = placed(between(32.4, 32.5 - 1e-9));
+    ask(sim, found());
+    expect(stateOf(sim).meeting).toEqual(NOT_YET);
+    const other = placed(between(32.4, 32.45));
+    ask(other, elsewhere());
+    expect(stateOf(other).meeting).toEqual(elsewhere());
   });
 });
 

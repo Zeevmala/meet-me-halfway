@@ -207,6 +207,14 @@ describe("what the sheet says", () => {
       "on",
     ],
     [
+      "no point can be shown until the service answers",
+      "not-yet",
+      {
+        meeting: { kind: "none", reason: "not-yet", memberId: null, at: NOW },
+      },
+      "on",
+    ],
+    [
       "there is no shared place",
       "no-fair-point",
       {

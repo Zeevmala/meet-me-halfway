@@ -91,7 +91,8 @@ export interface MeetingPoint extends Estimate {
 
 export interface NoMeeting {
   readonly kind: "none";
-  readonly reason: "outside-area" | "no-fair-point";
+  /** `not-yet`: the service could not say, and there is no stand-in to show meanwhile. */
+  readonly reason: "outside-area" | "no-fair-point" | "not-yet";
   /** Whose location is outside the covered area. */
   readonly memberId: string | null;
   readonly at: number;

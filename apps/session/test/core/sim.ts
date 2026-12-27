@@ -11,6 +11,7 @@ import {
   type Output,
   type Runtime,
 } from "../../src/core/session";
+import type { KeepOut } from "../../src/core/keep-out";
 import type {
   ClientMessage,
   ServerMessage,
@@ -43,12 +44,18 @@ export class Sim {
   private readonly snapshotBySeq = new Map<number, string>();
   private readonly lastSeqByConn = new Map<string, number>();
 
-  constructor(code: string | null = "ABCDEF") {
+  constructor(
+    code: string | null = "ABCDEF",
+    private readonly keepOut: KeepOut = { polygons: [] },
+  ) {
     if (code !== null) this.apply({ kind: "create", code, key: KEY });
   }
 
   apply(input: Input): Output {
-    const out = step(this.runtime, input, { now: this.now });
+    const out = step(this.runtime, input, {
+      now: this.now,
+      keepOut: this.keepOut,
+    });
     this.runtime = out.runtime;
     if (out.wipe) this.persisted = null;
     else if (out.persist) this.persisted = roundTrip(out.runtime.state);

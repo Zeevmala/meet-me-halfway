@@ -11,6 +11,7 @@
 import * as fc from "fast-check";
 import { expect, it } from "vitest";
 import { sphericalMiddle } from "../../src/core/geo";
+import { readKeepOut } from "../../src/core/keep-out";
 import { nameKey } from "../../src/core/protocol";
 import { memberForToken, snapshotOf } from "../../src/core/session";
 import {
@@ -115,7 +116,29 @@ const reached = {
   proposalClearedByAModeChange: 0,
   memberCrowdedOut: 0,
   endedForEveryone: 0,
+  answerInAnAreaRefused: 0,
+  noStandInWhereItMayNotBe: 0,
 };
+
+/** In these runs no point may lie west of Greenwich. The poles are left out of it. */
+const WEST = {
+  type: "Polygon",
+  coordinates: [
+    [
+      [-180, -89],
+      [0, -89],
+      [0, 89],
+      [-180, 89],
+      [-180, -89],
+    ],
+  ],
+};
+const KEEP_OUT = readKeepOut({
+  type: "FeatureCollection",
+  features: [{ type: "Feature", properties: {}, geometry: WEST }],
+});
+const inTheWest = (place: { lat: number; lng: number }): boolean =>
+  place.lng < 0 && place.lng >= -180 && place.lat >= -89 && place.lat < 89;
 
 function placed(m: Model): Origin[] {
   return [...m.members].flatMap(([id, { mode, position }]) =>
@@ -782,10 +805,12 @@ class AnswerCmd implements Cmd {
       m.seq += 1;
       reached.answerApplied += 1;
       const held = m.meeting;
-      if (meeting?.kind === "point") {
+      const refused = meeting?.kind === "point" && inTheWest(meeting);
+      if (refused) reached.answerInAnAreaRefused += 1;
+      if (meeting?.kind === "point" && !refused) {
         const { lat, lng, basis, times } = meeting;
         m.meeting = { lat, lng, basis, timed: timedIn(times) };
-      } else if (meeting !== null) {
+      } else if (meeting?.kind === "none") {
         m.meeting = "none";
       } else if (
         held !== null &&
@@ -797,8 +822,13 @@ class AnswerCmd implements Cmd {
       } else {
         const middle = sphericalMiddle(origins);
         if (middle === null) throw new Error("model: no middle");
-        reached.standInShown += 1;
-        m.meeting = { ...middle, basis: "straight-line", timed: [] };
+        if (inTheWest(middle)) {
+          reached.noStandInWhereItMayNotBe += 1;
+          m.meeting = "none";
+        } else {
+          reached.standInShown += 1;
+          m.meeting = { ...middle, basis: "straight-line", timed: [] };
+        }
       }
     }
     assertAgrees(m, r);
@@ -1014,7 +1044,7 @@ function setup(): { model: Model; real: Real } {
       seq: 0,
       elapsed: 0,
     },
-    real: { sim: new Sim() },
+    real: { sim: new Sim("ABCDEF", KEEP_OUT) },
   };
 }
 
