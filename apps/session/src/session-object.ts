@@ -80,6 +80,8 @@ export class SessionObject extends DurableObject {
   private searching = false;
   private readonly searches = new Allowance(LIMITS.searches, Date.now());
   private readonly traffic = new Map<string, Traffic>();
+  /** One for each connection that has not shown the key. Cleared as soon as it has: a timer keeps the object from hibernating. */
+  private readonly patience = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -146,11 +148,16 @@ export class SessionObject extends DurableObject {
       openedAt: Date.now(),
       closed: false,
     } satisfies Attachment);
-    setTimeout(() => {
-      const now = attachmentOf(ws);
-      if (now !== null && now.stranger && !now.closed) this.turnAway(ws);
-    }, LIMITS.strangerMs);
+    this.patience.set(
+      conn,
+      setTimeout(() => this.turnAway(ws), LIMITS.strangerMs),
+    );
     return new Response(null, { status: 101, webSocket: phone });
+  }
+
+  private stopWaitingFor(conn: string): void {
+    clearTimeout(this.patience.get(conn));
+    this.patience.delete(conn);
   }
 
   private refuse(ws: WebSocket, code: ErrorCode): void {
@@ -173,6 +180,7 @@ export class SessionObject extends DurableObject {
     const attachment = attachmentOf(ws);
     try {
       if (attachment !== null) {
+        this.stopWaitingFor(attachment.conn);
         ws.serializeAttachment({
           ...attachment,
           closed: true,
@@ -195,6 +203,7 @@ export class SessionObject extends DurableObject {
       this.turnAway(ws);
       return;
     }
+    this.stopWaitingFor(attachment.conn);
     const quietest = this.quietest();
     ws.serializeAttachment({
       ...attachment,
@@ -329,6 +338,7 @@ export class SessionObject extends DurableObject {
     const conn = attachmentOf(ws)?.conn;
     if (conn === undefined) return;
     this.traffic.delete(conn);
+    this.stopWaitingFor(conn);
     await this.apply({ kind: "close", conn });
   }
 
