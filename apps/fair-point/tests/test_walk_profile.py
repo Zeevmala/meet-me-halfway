@@ -75,7 +75,8 @@ def walking(tmp_path_factory: pytest.TempPathFactory) -> osrm.OSRM:
         writer.close()
     out: Path = folder / "data"
     build_profile(pbf, out, "foot")
-    return osrm.OSRM(storage_config=str(out / "foot" / "map.osrm"), algorithm="CH")
+    base = str(out / "foot" / "map.osrm")
+    return osrm.OSRM(storage_config=base, algorithm="CH", use_shared_memory=False)
 
 
 @pytest.mark.parametrize("name", CASES)
