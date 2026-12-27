@@ -23,10 +23,17 @@ interface TileAt {
   readonly y: number;
 }
 
-/** The first zoom with the parts of a city in it, in the OpenMapTiles schema. */
-const ZOOM = 11;
-/** Places further than this are not "near", and are not looked for in the next tile. */
-const NEAR_M = 6000;
+interface Look {
+  readonly zoom: number;
+  /** Places further than this are not "near", and are not looked for in the next tile. */
+  readonly within: number;
+}
+
+// By what the OpenMapTiles schema has at each zoom. Towns, villages and the
+// large parts of a city come first. Quarters are only in the closest tiles,
+// and only matter inside a town.
+const AROUND: Look = { zoom: 11, within: 6000 };
+const INSIDE: Look = { zoom: 14, within: 900 };
 
 /**
  * How far from its middle a place of each class reaches, roughly. The one that
@@ -39,7 +46,12 @@ const REACH_M: Readonly<Record<string, number>> = {
   suburb: 2000,
   village: 1500,
   hamlet: 700,
+  quarter: 900,
+  neighbourhood: 700,
 };
+const PARTS = ["suburb", "quarter", "neighbourhood"];
+/** Large enough for its name alone to say little to someone who is in it. */
+const TOWN_M = 3000;
 
 const METRES_PER_DEGREE = 111_195;
 
@@ -51,19 +63,22 @@ function distanceM(a: LatLng, b: LatLng): number {
 }
 
 /** The tile a place is in, and the next one where the place is close to its edge. */
-export function tilesAround({ lat, lng }: LatLng): TileAt[] {
-  const side = 2 ** ZOOM;
+export function tilesAround(
+  { lat, lng }: LatLng,
+  { zoom, within }: Look = AROUND,
+): TileAt[] {
+  const side = 2 ** zoom;
   const rad = (lat * Math.PI) / 180;
   const x = ((lng + 180) / 360) * side;
   const y = ((1 - Math.asinh(Math.tan(rad)) / Math.PI) / 2) * side;
   const tileM = (360 / side) * METRES_PER_DEGREE * Math.cos(rad);
-  const reach = NEAR_M / tileM;
+  const reach = within / tileM;
   const tiles: TileAt[] = [];
   for (let ty = Math.floor(y - reach); ty <= Math.floor(y + reach); ty++) {
     if (ty < 0 || ty >= side) continue;
     for (let tx = Math.floor(x - reach); tx <= Math.floor(x + reach); tx++) {
       // Spatial edge case: the row of tiles closes on itself at 180 degrees.
-      tiles.push({ z: ZOOM, x: (tx + side) % side, y: ty });
+      tiles.push({ z: zoom, x: (tx + side) % side, y: ty });
     }
   }
   return tiles;
@@ -95,21 +110,50 @@ export function placesIn(data: ArrayBuffer, { z, x, y }: TileAt): Named[] {
     const { geometry } = feature.toGeoJSON(x, y, z);
     if (geometry.type !== "Point") continue;
     const [lng = 0, lat = 0] = geometry.coordinates;
-    places.push({ name, lat, lng, reach, isPart: kind === "suburb" });
+    places.push({ name, lat, lng, reach, isPart: PARTS.includes(kind) });
   }
   return places;
 }
 
-/** "Hadera", or "Lev HaIr, Tel Aviv" for a part of a city. Null when nothing is near. */
-export function nameOf(place: LatLng, places: readonly Named[]): string | null {
-  const near = places
-    .map((named) => ({ ...named, away: distanceM(place, named) }))
-    .filter(({ away }) => away <= NEAR_M)
-    .sort((a, b) => a.away / a.reach - b.away / b.reach);
-  const [first] = near;
+function nearest(
+  place: LatLng,
+  places: readonly Named[],
+  { within }: Look,
+): Named[] {
+  return places
+    .map((named) => ({ named, away: distanceM(place, named) }))
+    .filter(({ away }) => away <= within)
+    .sort((a, b) => a.away / a.named.reach - b.away / b.named.reach)
+    .map(({ named }) => named);
+}
+
+/**
+ * "Hadera", or "Lev HaIr, Tel Aviv" for a part of a city. Null when nothing is
+ * near. `read` gets the places in one tile.
+ */
+export async function nameOf(
+  place: LatLng,
+  read: (tile: TileAt) => Promise<Named[]>,
+): Promise<string | null> {
+  const look = async (how: Look) =>
+    nearest(
+      place,
+      (await Promise.all(tilesAround(place, how).map(read))).flat(),
+      how,
+    );
+  const around = await look(AROUND);
+  const [first] = around;
   if (first === undefined) return null;
-  const whole = first.isPart ? near.find(({ isPart }) => !isPart) : undefined;
-  return whole === undefined ? first.name : `${first.name}, ${whole.name}`;
+  const whole = around.find(({ isPart }) => !isPart);
+  const isInTown =
+    first.reach >= TOWN_M && distanceM(place, first) <= first.reach;
+  const part = first.isPart
+    ? first
+    : isInTown
+      ? (await look(INSIDE)).find(({ isPart }) => isPart)
+      : undefined;
+  if (part === undefined) return first.name;
+  return whole === undefined ? part.name : `${part.name}, ${whole.name}`;
 }
 
 let template: Promise<string> | null = null;
@@ -126,18 +170,15 @@ export async function nearby(place: LatLng): Promise<string | null> {
   try {
     template ??= address();
     const pattern = await template;
-    const found = await Promise.all(
-      tilesAround(place).map(async (tile) => {
-        const url = pattern
-          .replace("{z}", String(tile.z))
-          .replace("{x}", String(tile.x))
-          .replace("{y}", String(tile.y));
-        const response = await fetch(url);
-        if (!response.ok) return [];
-        return placesIn(await response.arrayBuffer(), tile);
-      }),
-    );
-    return nameOf(place, found.flat());
+    return await nameOf(place, async (tile) => {
+      const url = pattern
+        .replace("{z}", String(tile.z))
+        .replace("{x}", String(tile.x))
+        .replace("{y}", String(tile.y));
+      const response = await fetch(url);
+      if (!response.ok) return [];
+      return placesIn(await response.arrayBuffer(), tile);
+    });
   } catch {
     // The next point asks again.
     template = null;

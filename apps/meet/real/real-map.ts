@@ -30,6 +30,12 @@ function open() {
 let tile: ReturnType<typeof open> | null = null;
 const lastAsked = new WeakMap<BrowserContext, number>();
 
+/** One tile of the file. Empty when it isn't there. */
+export function whole(z: number, x: number, y: number): Buffer {
+  tile ??= open();
+  return tile(z, x, y) ?? Buffer.alloc(0);
+}
+
 export async function useRealMap(context: BrowserContext): Promise<void> {
   tile ??= open();
   const read = tile;

@@ -18,6 +18,7 @@ const PLACES = [
   english("city", "Tel Aviv", 34.7818, 32.0853),
   english("suburb", "Lev HaIr", 34.773, 32.066),
   english("suburb", "Montefiore", 34.787, 32.068),
+  english("quarter", "Bavli", 34.795, 32.095),
   english("town", "Hadera", 34.92, 32.434),
   english("village", "Caesarea", 34.904, 32.502),
   place("village", 34.95, 32.6, {
@@ -40,30 +41,36 @@ function tile(z: number, x: number, y: number): Uint8Array<ArrayBuffer> {
   return new Uint8Array(fromGeojsonVt(layers, { version: 2, extent: 4096 }));
 }
 
-function named(lat: number, lng: number): string | null {
-  const at = { lat, lng };
-  return nameOf(
-    at,
-    tilesAround(at).flatMap((each) =>
-      placesIn(tile(each.z, each.x, each.y).buffer, each),
+const named = (lat: number, lng: number): Promise<string | null> =>
+  nameOf({ lat, lng }, (at) =>
+    Promise.resolve(
+      placesIn(tile(at.z, at.x, at.y).buffer, at).filter(
+        // As in the schema: quarters are in the closest tiles only.
+        ({ name }) => name !== "Bavli" || at.z === 14,
+      ),
     ),
   );
-}
 
 describe("the name of where a place is", () => {
   it.each([
     ["a town", 32.4412, 34.9101, "Hadera"],
     ["a village nearer than the town for its size", 32.495, 34.905, "Caesarea"],
     ["a part of a city, with the city", 32.067, 34.775, "Lev HaIr, Tel Aviv"],
-    ["a city away from the parts it has", 32.1, 34.79, "Tel Aviv"],
+    [
+      "a quarter, where no large part is nearer",
+      32.1,
+      34.79,
+      "Bavli, Tel Aviv",
+    ],
+    ["a city away from the parts it has", 32.115, 34.782, "Tel Aviv"],
     ["a local name in Latin letters", 32.6, 34.985, "Kfar"],
     ["nowhere, out at sea", 32.4, 34.3, null],
-  ])("is %s", (_name, lat, lng, expected) => {
-    expect(named(lat, lng)).toBe(expected);
+  ])("is %s", async (_name, lat, lng, expected) => {
+    expect(await named(lat, lng)).toBe(expected);
   });
 
-  it("is never Hebrew spelled out by a machine", () => {
-    expect(named(32.6, 34.93)).not.toBe("kpr");
+  it("is never Hebrew spelled out by a machine", async () => {
+    expect(await named(32.6, 34.93)).not.toBe("kpr");
   });
 });
 

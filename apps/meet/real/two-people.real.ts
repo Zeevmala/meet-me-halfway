@@ -5,10 +5,12 @@
  * way. What the pictures show is for a person to judge.
  */
 import { mkdirSync } from "node:fs";
+import { VectorTile } from "@mapbox/vector-tile";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { PbfReader } from "pbf";
 import { join as joinSession, phone, pin, row, start } from "../e2e/phones";
 import { APP } from "../playwright.real.config";
-import { settled, useRealMap } from "./real-map";
+import { settled, useRealMap, whole } from "./real-map";
 
 const PICTURES = process.env.PICTURES ?? "pictures";
 mkdirSync(PICTURES, { recursive: true });
@@ -144,4 +146,19 @@ test("Tel Aviv and Beersheba", async ({ browser }) => {
     "Drive",
   );
   await picture(first.page, "09-south");
+});
+
+/** For choosing which towns the map calls well known: `isWellKnown` in style.ts. */
+test("the towns the tiles rank highest", () => {
+  // CRS: one Web Mercator tile, 7/76/51, has all of Israel's middle in it.
+  const layer = new VectorTile(new PbfReader(whole(7, 76, 51))).layers.place;
+  const towns: string[] = [];
+  for (let i = 0; i < (layer?.length ?? 0); i++) {
+    const { class: kind, rank, ...names } = layer?.feature(i).properties ?? {};
+    if (kind === "city" || kind === "town") {
+      towns.push(`${String(rank).padStart(2)} ${kind} ${names["name:en"]}`);
+    }
+  }
+  console.info(towns.sort().join("\n"));
+  expect(towns.length).toBeGreaterThan(3);
 });

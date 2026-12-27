@@ -67,7 +67,7 @@ const NAME: ExpressionSpecification = [
 const isWellKnown: ExpressionSpecification = [
   "<=",
   ["to-number", ["get", "rank"], 99],
-  6,
+  7,
 ];
 
 /** Where people and the point are. They are drawn by the page, which the map's labels know nothing of. */
@@ -222,14 +222,15 @@ function place(
       "text-variable-anchor-offset": [
         "center",
         [0, 0],
-        "top",
-        [0, 1.7],
         "bottom",
         [0, -1.7],
         "left",
         [1.8, 0],
         "right",
         [-1.8, 0],
+        // Below comes last: the panel may be there.
+        "top",
+        [0, 1.7],
       ],
       "text-justify": "auto",
       "text-size": options.size,
