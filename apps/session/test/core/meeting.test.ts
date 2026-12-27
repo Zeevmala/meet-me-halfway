@@ -320,6 +320,26 @@ describe("the point stays, or goes, with the people", () => {
     expect(stateOf(sim).meeting).toEqual(found());
   });
 
+  it("leaves nothing behind of someone's place, also after a place is agreed", () => {
+    for (const goodbye of ["leave", "stopSharing"] as const) {
+      const sim = placed();
+      sim.open("c");
+      sim.send("c", { t: "join", token: token(3), name: "Omer" });
+      const place = { lat: 31.25181, lng: 34.79131, accuracyM: 5 };
+      sim.send("c", { t: "position", ...place });
+      const origins = wanted(sim);
+      if (origins === null) throw new Error("no search wanted");
+      sim.apply({ kind: "answer", origins, meeting: null });
+      sim.send("a", { t: "propose", lat: 32.44, lng: 34.91 });
+      const proposalId = stateOf(sim).proposal?.id ?? "";
+      sim.send("b", { t: "accept", proposalId });
+      expect(stateOf(sim).destination).not.toBeNull();
+      expect(JSON.stringify(sim.persisted)).toContain(String(place.lat));
+      sim.send("c", { t: goodbye });
+      expect(JSON.stringify(sim.persisted)).not.toContain(String(place.lat));
+    }
+  });
+
   it("goes when one of two leaves or stops sharing", () => {
     const left = answered();
     left.send("b", { t: "leave" });

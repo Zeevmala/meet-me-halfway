@@ -232,6 +232,25 @@ test("WhatsApp's preview has a picture and says nothing about the session", asyn
   expect((await picture.body()).length).toBeLessThan(300_000);
 });
 
+test("the privacy page opens from the first screen, and the app keeps its own", async ({
+  browser,
+}) => {
+  const { page, context, errors } = await phone(browser, TEL_AVIV);
+  await page.goto(WITH_SERVICE);
+  const opening = context.waitForEvent("page");
+  await page.getByRole("link", { name: "Privacy" }).click();
+  const privacy = await opening;
+  await expect(
+    privacy.getByRole("heading", { name: "What is stored, and for how long" }),
+  ).toBeVisible();
+  const width = await privacy.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(width, "nothing sticks out on a phone").toBeLessThanOrEqual(0);
+  await expect(page.getByRole("button", { name: "Start" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("a refused location says what to do", async ({ browser }) => {
   const dana = await phone(browser, TEL_AVIV, false);
   await dana.page.goto(WITH_SERVICE);

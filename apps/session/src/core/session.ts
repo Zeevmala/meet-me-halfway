@@ -313,11 +313,17 @@ function changed(
   farewell: readonly Outgoing[] = [],
 ): Output {
   // A point is for the people who are placed. With fewer than two it is gone.
-  const placed = originsOf(state).length >= 2;
+  const origins = originsOf(state);
+  const placed = origins.length >= 2;
+  // The last question holds places, and nobody's place outlives their leaving.
+  const gone = state.asked?.origins.some(
+    ({ id }) => !origins.some((origin) => origin.id === id),
+  );
   const runtime: Runtime = {
     state: {
       ...state,
-      ...(placed ? {} : { meeting: null, asked: null }),
+      ...(placed ? {} : { meeting: null }),
+      ...(placed && gone !== true ? {} : { asked: null }),
       seq: state.seq + 1,
     },
     bindings,
