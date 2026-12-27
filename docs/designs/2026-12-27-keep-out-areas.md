@@ -38,12 +38,26 @@ The file in this change is `green-line`: the West Bank with East Jerusalem, the 
 
 1. **East Jerusalem** (70 km²). Green Line: out. Jerusalem's municipal line: in, and people there get points near home. A file for each is ready.
 2. **The no man's land around Latrun** (50 km²). It belongs to neither side of the 1949 line, and Shilat, Lapid, Neve Shalom and part of Maccabim-Re'ut stand in it.
-3. **When no allowed point is good**, for example when both people are inside. The service gives the best allowed point, however far. Whether to show it is open; the numbers below are for that.
-4. **Routes through the areas.** Unchanged here.
+3. **When no allowed point is good.** Proposed default: show the best allowed point like any other, with each person's trip beside it, and say nothing more. The numbers below are why. It is far only for people who are themselves inside the areas, and their own trip time already tells them so. When no allowed point can be reached at all, the service answers `no-fair-point` and the app says that it found none.
+4. **Routes through the areas.** Unchanged here. Whether a route may pass through is the owner's to say. Keeping routes out means building the routing data without those roads.
 
 ## What it costs, measured
 
-To be filled from the first run on Israel's data.
+Map data of 2026-12-26, the placeholder line, through HTTP against the container. 92 seeded pairs in and between four cities, and 36 pairs of drivers drawn beside and inside the line. **No point lay inside.** "The rule adds" is the longest trip to the point against the best one if every street were allowed. "Crosses" counts pairs in which someone who starts outside is routed through an area.
+
+| Pairs | Who starts inside | n | The rule adds, median | max | Crosses |
+| --- | --- | --- | --- | --- | --- |
+| Seeded | nobody | 73 | 0 min | 0.2 min | 3 |
+| Seeded | one person | 18 | 0 min | 24 min | 3 |
+| Seeded | both | 1 | 2.6 min | 2.6 min | |
+| Drivers near the line | nobody | 11 | 0 min | 0.2 min | 4 |
+| Drivers near the line | one person | 11 | 1.9 min | 15 min | 5 |
+| Drivers near the line | both | 12 | 16 min | 23 min | |
+
+- For two people who start outside, the rule costs nothing.
+- All six seeded crossings have someone in Jerusalem. In half of them less than 5% of the way is inside.
+- Two of the 36 pairs near the line got no point. One place was more than 500 m from a road a car may use, and one had no road to any allowed place.
+- The 24 minutes are a walk from the north of East Jerusalem, which is inside this placeholder.
 
 ## Checks
 
