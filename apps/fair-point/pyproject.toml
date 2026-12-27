@@ -11,7 +11,7 @@ target-version = "py313"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "ANN", "D1", "RUF"]
 # Hebrew letters, quotes and a dash that ruff takes for mistyped Latin ones. The names need them.
-allowed-confusables = ["ו", "ס", "י", "ן", "׳", "’", "‘", "–"]
+allowed-confusables = ["ו", "ט", "י", "ן", "ס", "׳", "’", "‘", "–"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["D1"]
@@ -21,7 +21,7 @@ strict = true
 files = ["fair_point", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["osrm", "osmium", "osmium.*"]
+module = ["osrm", "osmium", "osmium.*", "pyarrow", "pyarrow.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

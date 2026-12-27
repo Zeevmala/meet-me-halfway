@@ -39,7 +39,7 @@ EDGE = SIZE * STEP_DEG
 
 def test_the_build_leaves_no_working_files(town_folder: Path, town: RoutingData) -> None:
     assert sorted(path.name for path in town_folder.iterdir()) == sorted(
-        [*PROFILES.values(), MANIFEST, "street_points.npy"]
+        [*PROFILES.values(), MANIFEST, "street_points.npy", "places.npy", "places.jsonl"]
     )
     assert not list(town_folder.glob("*/*.pbf"))
     assert town.manifest.street_points == len(town.street_points) > 500

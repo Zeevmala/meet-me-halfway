@@ -21,7 +21,7 @@ Not in this slice: asking and showing (the next one, in `apps/session` and `apps
 | Outdoors | `park`, `beach`, `viewpoint`, `square`, `bench` |
 | Practical | `parking`, `station`, `mall`, `fuel` |
 
-`parking` and `fuel` are offered only when someone drives. Car parks tagged private, for permits or for customers are left out. Most are not tagged: 82% of those here say nothing about who may use them, so the client can say "Parking lot" and never "public". Small unnamed ones (under 400 m², about fifteen cars) are left out too.
+`parking` and `fuel` are offered only when someone drives. Car parks tagged private, for permits or for customers are left out. Most are not tagged: 82% of those here say nothing about who may use them, so the client can say "Parking lot" and never "public". Small unnamed ones (under 400 m², about fifteen cars) are left out too, and so are unnamed parks under 1,000 m².
 
 **Sources.** Eat and drink, and malls, come from both OpenStreetMap and Overture. The rest comes from OpenStreetMap only: Overture's Israeli parks are mostly businesses filed under "park" (1,408 of them, 29% with a Latin-script name), and it holds 129 car parks where OpenStreetMap holds about 14,900. An Overture place counts only when a street of the extract is close to it (see the next section), so the places cover what the routing covers and nothing here draws a line of its own.
 
@@ -119,7 +119,7 @@ Overture Places is CDLA Permissive 2.0, Apache 2.0 (Foursquare's part) and CC0 (
 
 ## Dependencies
 
-Build only: `pyarrow`, to read Overture's files. The service gains none.
+Build only: `pyarrow`, to read Overture's files from its public bucket. The service gains none.
 
 ## Checks
 
@@ -139,7 +139,7 @@ Build only: `pyarrow`, to read Overture's files. The service gains none.
 
 ## Defaults
 
-Each is mine and each is one constant: the twelve kinds; confidence 0.7; car parks from 400 m²; 2 km, six per kind; 5 minutes; six places, two of a kind; stop within 150 m, 400 m for a beach; merging within 75 m; stretches of 400 m.
+Each is mine and each is one constant: the twelve kinds; confidence 0.7; unnamed car parks from 400 m² and parks from 1,000 m²; 2 km, six per kind; 5 minutes; six places, two of a kind; stop within 150 m, 400 m for a beach; merging within 75 m; stretches of 400 m.
 
 ## What this does not show
 

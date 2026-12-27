@@ -28,7 +28,7 @@ class Client:
     """Calls the application the way a WSGI server does."""
 
     def __init__(self, town: RoutingData) -> None:
-        self.app = create_app(town.ground, town.times, "2026-12-25", TOKEN)
+        self.app = create_app(town.ground, town.times, town.places, "2026-12-25", TOKEN)
 
     def call(
         self,
@@ -161,7 +161,7 @@ def test_a_failure_is_logged_without_anyones_location(
             raise RuntimeError("engine stopped")
 
     client = Client(town)
-    client.app = create_app(town.ground, Broken(), None, TOKEN)
+    client.app = create_app(town.ground, Broken(), town.places, None, TOKEN)
     with caplog.at_level(logging.DEBUG):
         assert client.ask({"people": [A, B]}) == (500, {"error": "internal"})
     assert "engine stopped" in caplog.text
@@ -171,4 +171,4 @@ def test_a_failure_is_logged_without_anyones_location(
 
 def test_a_short_token_stops_the_service_from_starting(town: RoutingData) -> None:
     with pytest.raises(ValueError, match="token"):
-        create_app(town.ground, town.times, None, "short")
+        create_app(town.ground, town.times, town.places, None, "short")

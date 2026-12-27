@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +17,8 @@ from fair_point.data import RoutingData, open_data
 from fair_point.engine import Table
 from fair_point.geo import LonLat, Points, distances_m
 from fair_point.keep_out import IN_FORCE, Ground, KeepOut
+from fair_point.place_merge import SourcePlace
+from fair_point.place_sources import OverturePlaces
 
 settings.register_profile("gate", derandomize=True, deadline=None, max_examples=60)
 settings.load_profile("gate")
@@ -33,6 +35,62 @@ LONG_ROAD_START: LonLat = (WEST + SIZE * STEP_DEG + 0.004, SOUTH)
 LONG_ROAD_NORTH_DEG = 0.0072
 """800 m of straight street with mapped nodes at its two ends only."""
 
+CAFE_DOOR: LonLat = (round(LONG_ROAD_START[0] - 0.0006, 6), SOUTH + 0.003)
+"""A café some 60 m west of the long road, which is the only street near it."""
+WALLED_DOOR: LonLat = (round(LONG_ROAD_START[0] + 0.0006, 6), SOUTH + 0.003)
+"""A café as far to the east, with a railway between it and the road."""
+
+
+def write_places(node: Callable[[int, float, float], None], tagged: Callable[..., None]) -> None:
+    """Nodes of the town's places, and of the outlines and the railway."""
+    tagged(9201, CAFE_DOOR, amenity="cafe", name="קפה רימון")
+    tagged(9202, WALLED_DOOR, amenity="cafe", name="Behind The Rails")
+    tagged(9203, (WEST + 0.03, SOUTH + 0.03), amenity="bench")
+    tagged(9204, (WEST + 0.03, SOUTH + 0.031), amenity="parking")
+    lon = LONG_ROAD_START[0] + 0.0003
+    node(9301, lon, SOUTH - 0.01)
+    node(9302, lon, SOUTH + 0.02)
+    corners = ((0, 0), (1, 0), (1, 1), (0, 1))
+    for first, west, south, east, north in (
+        (9311, WEST + 0.010, SOUTH + 0.010, 0.012, 0.004),
+        (9321, WEST + 0.030, SOUTH + 0.010, 0.0004, 0.0004),
+        (9331, WEST + 0.034, SOUTH + 0.010, 0.0004, 0.0004),
+    ):
+        for index, (x, y) in enumerate(corners):
+            node(first + index, west + x * east, south + y * north)
+
+
+def write_outlines(writer: osmium.SimpleWriter) -> None:
+    """A large park, a car park, a private one and the railway."""
+    for way_id, first, tags in (
+        (9201, 9311, {"leisure": "park", "name": "גן התמר"}),
+        (9202, 9321, {"amenity": "parking"}),
+        (9203, 9331, {"amenity": "parking", "access": "private"}),
+    ):
+        nodes = [first, first + 1, first + 2, first + 3, first]
+        writer.add_way(osmium.osm.mutable.Way(id=way_id, nodes=nodes, tags=tags, version=1))
+    rails = osmium.osm.mutable.Way(id=9204, nodes=[9301, 9302], tags={"railway": "rail"}, version=1)
+    writer.add_way(rails)
+
+
+TOWN_OVERTURE = OverturePlaces(
+    "2026-12-16.0",
+    (
+        SourcePlace(
+            "overture:a",
+            "restaurant",
+            CAFE_DOOR[0],
+            CAFE_DOOR[1] + 0.0003,
+            ("Cafe Rimon",),
+            "Herzl 1, Testville",
+            confidence=0.4,
+        ),
+        SourcePlace("overture:b", "bar", WEST + 0.02, SOUTH + 0.02, ("Dekel",), confidence=0.9),
+        SourcePlace("overture:c", "bar", WEST + 0.03, SOUTH + 0.02, ("Doubtful",), confidence=0.6),
+        SourcePlace("overture:d", "bar", WEST + 0.5, SOUTH, ("Too Far",), confidence=0.9),
+    ),
+)
+
 
 def write_town(path: Path) -> None:
     """Write the town: a jittered grid with gaps, faster avenues, an island and a long road."""
@@ -42,6 +100,9 @@ def write_town(path: Path) -> None:
 
     def node(node_id: int, lon: float, lat: float) -> None:
         writer.add_node(osmium.osm.mutable.Node(id=node_id, location=(lon, lat), version=1))
+
+    def tagged(node_id: int, place: LonLat, **tags: str) -> None:
+        writer.add_node(osmium.osm.mutable.Node(id=node_id, location=place, version=1, tags=tags))
 
     def way(nodes: Sequence[int], highway: str, **tags: str) -> None:
         nonlocal next_way
@@ -65,6 +126,7 @@ def write_town(path: Path) -> None:
             node(9001 + index, lon + east * 0.001, lat + north * 0.001)
         node(9101, *LONG_ROAD_START)
         node(9102, LONG_ROAD_START[0], LONG_ROAD_START[1] + LONG_ROAD_NORTH_DEG)
+        write_places(node, tagged)
         for row in range(SIZE):
             for column in range(SIZE):
                 here = row * SIZE + column + 1
@@ -83,6 +145,7 @@ def write_town(path: Path) -> None:
         way((9001, 9002, 9003, 9004, 9001), "residential")
         way((9101, 9102), "residential")
         way((SIZE, 9101), "residential")
+        write_outlines(writer)
     finally:
         writer.close()
 
@@ -97,7 +160,7 @@ def town_pbf(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(scope="session")
 def town_folder(town_pbf: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     folder = tmp_path_factory.mktemp("routing") / "data"
-    build(town_pbf, folder)
+    build(town_pbf, folder, TOWN_OVERTURE)
     return folder
 
 
