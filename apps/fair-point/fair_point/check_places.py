@@ -85,6 +85,7 @@ def places_summary(
         "checks": {
             "places answered": all(row["status"] == 200 for row in rows),
             "enough places": bool(enough),
+            "no place inside the areas": all(row.get("inside", 0) == 0 for row in rows),
         },
     }
 

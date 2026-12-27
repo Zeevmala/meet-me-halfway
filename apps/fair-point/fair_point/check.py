@@ -595,6 +595,12 @@ def ask_places(
         if reply.status == 200:
             places = ask(url, token, pair.people, reply.body["point"])
             row = places_row(pair.group, pair.where, places.status, places.body)
+            if data is not None:
+                row["inside"] = sum(
+                    data.ground.keep_out.holds((spot["lng"], spot["lat"]))
+                    for place in places.body.get("places", [])
+                    for spot in (place, place["stop"])
+                )
             if data is not None and sum(map(is_named, row["places"])) < MIN_PLACES:
                 point = (reply.body["point"]["lng"], reply.body["point"]["lat"])
                 row["weighed"] = [
