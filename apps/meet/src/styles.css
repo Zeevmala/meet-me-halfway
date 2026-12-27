@@ -108,6 +108,10 @@ h1 {
   text-wrap: pretty;
 }
 
+.fine a {
+  color: inherit;
+}
+
 .quiet {
   color: var(--quiet);
 }

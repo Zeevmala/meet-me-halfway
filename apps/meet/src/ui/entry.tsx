@@ -72,7 +72,10 @@ function WhoSees() {
   return (
     <p className="fine">
       Everyone with the link sees your location until you leave, or for 24 hours
-      at most.
+      at most.{" "}
+      <a href="/privacy.html" target="_blank" rel="noopener">
+        Privacy
+      </a>
     </p>
   );
 }
