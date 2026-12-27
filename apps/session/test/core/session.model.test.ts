@@ -294,6 +294,8 @@ function transition(
         m.seq += 1;
       }
       return null;
+    case "end":
+      throw new Error("model: only EndCmd ends a session");
     case "leave":
       reached.left += 1;
       m.members.delete(bound);
