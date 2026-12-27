@@ -1,7 +1,8 @@
 /**
- * Asks the fair point service where these people should meet.
+ * Asks the fair point service where these people should meet, and which places
+ * are close to that point.
  *
- * The service is a separate one with its own contract (version 1): it takes
+ * The service is a separate one with its own contracts (version 1): it takes
  * ids, places and travel modes, and never a name or a session code. Anything
  * it says that this file does not understand counts as no answer.
  *
@@ -13,7 +14,16 @@
  * CRS: WGS84 (EPSG:4326) decimal degrees both ways.
  */
 import type { LatLng } from "./core/geo";
-import type { Meeting, Origin, TravelTime } from "./core/types";
+import { isPlaceId } from "./core/protocol";
+import {
+  LIMITS,
+  PLACE_KINDS,
+  type Meeting,
+  type NearbyPlace,
+  type Origin,
+  type PlaceKind,
+  type TravelTime,
+} from "./core/types";
 
 export interface FairPointConfig {
   readonly url: string;
@@ -83,6 +93,78 @@ function readPoint(
   };
 }
 
+const NAME_LENGTH = 120;
+const QUERY_LENGTH = 300;
+
+/** A name or a search text as it can be shown: without line breaks and the like, and never empty. */
+function readText(value: unknown, length: number): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
+  return text === "" ? null : [...text].slice(0, length).join("");
+}
+
+function readLatLng(value: unknown): LatLng | null {
+  if (!isRecord(value)) return null;
+  const { lat, lng } = value;
+  return isWithin(lat, 90) && isWithin(lng, 180) ? { lat, lng } : null;
+}
+
+function readPlace(
+  value: unknown,
+  origins: readonly Origin[],
+): NearbyPlace | null {
+  if (!isRecord(value) || !isPlaceId(value.id)) return null;
+  const door = readLatLng(value);
+  const stop = readLatLng(value.stop);
+  const mapsQuery = readText(value.mapsQuery, QUERY_LENGTH);
+  if (door === null || stop === null || mapsQuery === null) return null;
+  const { people } = value;
+  if (!Array.isArray(people)) return null;
+  const costs = origins.flatMap(({ id }) => {
+    const person: unknown = people.find(
+      (entry: unknown) => isRecord(entry) && entry.id === id,
+    );
+    const extra = isRecord(person) ? person.extraSeconds : null;
+    return typeof extra === "number" && Number.isFinite(extra)
+      ? [{ memberId: id, extraSeconds: extra }]
+      : [];
+  });
+  if (costs.length !== origins.length) return null;
+  return {
+    id: value.id,
+    kind: (PLACE_KINDS as readonly unknown[]).includes(value.kind)
+      ? (value.kind as PlaceKind)
+      : "place",
+    name: readText(value.name, NAME_LENGTH),
+    localName: readText(value.localName, NAME_LENGTH),
+    lat: door.lat,
+    lng: door.lng,
+    stop,
+    mapsQuery,
+    costs,
+  };
+}
+
+/** The places in an answer for this point. One that can't be read is left out; an answer that isn't one is null. */
+function readPlaces(
+  body: unknown,
+  point: LatLng,
+  origins: readonly Origin[],
+): readonly NearbyPlace[] | null {
+  if (!isRecord(body) || body.v !== 1 || body.basis !== "free-flow") {
+    return null;
+  }
+  const echoed = readLatLng(body.point);
+  if (echoed?.lat !== point.lat || echoed.lng !== point.lng) return null;
+  if (!Array.isArray(body.places)) return null;
+  const places = new Map<string, NearbyPlace>();
+  for (const value of body.places) {
+    const place = readPlace(value, origins);
+    if (place !== null && !places.has(place.id)) places.set(place.id, place);
+  }
+  return [...places.values()].slice(0, LIMITS.places);
+}
+
 function readRefusal(
   body: unknown,
   origins: readonly Origin[],
@@ -104,6 +186,33 @@ function readRefusal(
   return null;
 }
 
+/** Put one question to the service. */
+function ask(
+  path: string,
+  origins: readonly Origin[],
+  about: object,
+  config: FairPointConfig,
+  fetchFn: Fetch,
+): Promise<Response> {
+  return fetchFn(`${config.url}${path}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${config.token}`,
+    },
+    body: JSON.stringify({
+      people: origins.map(({ id, lat, lng, mode }) => ({
+        id,
+        lat,
+        lng,
+        mode,
+      })),
+      ...about,
+    }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+}
+
 /**
  * A fair point, or the reason there is none, or null when the service could
  * not say. `current` is the point to hold still if it is still fair, or null
@@ -118,25 +227,17 @@ export async function findMeeting(
 ): Promise<Meeting | null> {
   if (config === null) return null;
   try {
-    const response = await fetchFn(`${config.url}/v1/fair-point`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${config.token}`,
-      },
-      body: JSON.stringify({
-        people: origins.map(({ id, lat, lng, mode }) => ({
-          id,
-          lat,
-          lng,
-          mode,
-        })),
-        ...(current === null
-          ? {}
-          : { current: { lat: current.lat, lng: current.lng } }),
-      }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    const about =
+      current === null
+        ? {}
+        : { current: { lat: current.lat, lng: current.lng } };
+    const response = await ask(
+      "/v1/fair-point",
+      origins,
+      about,
+      config,
+      fetchFn,
+    );
     if (response.status !== 200 && response.status !== 422) return null;
     const body: unknown = await response.json();
     return response.status === 200
@@ -144,6 +245,30 @@ export async function findMeeting(
       : readRefusal(body, origins, now);
   } catch {
     // Unreachable, too slow, or not JSON: all of them are "could not say".
+    return null;
+  }
+}
+
+/** The places beside this point, which are often none, or null when the service could not say. Never throws. */
+export async function findPlaces(
+  origins: readonly Origin[],
+  { lat, lng }: LatLng,
+  config: FairPointConfig | null,
+  fetchFn: Fetch,
+): Promise<readonly NearbyPlace[] | null> {
+  if (config === null) return null;
+  const point = { lat, lng };
+  try {
+    const response = await ask(
+      "/v1/places",
+      origins,
+      { point },
+      config,
+      fetchFn,
+    );
+    if (response.status !== 200) return null;
+    return readPlaces(await response.json(), point, origins);
+  } catch {
     return null;
   }
 }

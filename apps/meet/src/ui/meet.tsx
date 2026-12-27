@@ -7,6 +7,7 @@ import type { ClientMessage } from "../session/protocol";
 import type { MeetView, Person, Status, Target } from "../view";
 import { LinkIcon, ModeIcon } from "./icons";
 import { ModePicker } from "./mode-picker";
+import { LookUp, PlaceName } from "./places";
 
 const STAND_IN_NOTE =
   "Halfway by distance, not by travel time. Travel times aren't available right now.";
@@ -278,16 +279,19 @@ export function MeetSheet({
   location,
   onSend,
   onLocate,
+  onPlaces,
 }: {
   readonly view: MeetView;
   readonly url: string;
   readonly location: LocationState;
   readonly onSend: (message: ClientMessage) => void;
   readonly onLocate: () => void;
+  readonly onPlaces: () => void;
 }) {
   const { status, people, online } = view;
   const { title, text } = words(status, view);
-  const near = useNearby(view.target);
+  const venue = view.target?.venue ?? null;
+  const near = useNearby(venue === null ? view.target : null);
   const me = people.find(({ isMe }) => isMe);
   const act = (label: string, message: ClientMessage, main = false) => (
     <button
@@ -334,6 +338,11 @@ export function MeetSheet({
       actions = (
         <div className="actions">
           {act("Meet here", { t: "propose", lat, lng }, true)}
+          {view.offers.length > 0 && (
+            <button type="button" className="secondary" onClick={onPlaces}>
+              Places nearby
+            </button>
+          )}
         </div>
       );
       break;
@@ -358,7 +367,7 @@ export function MeetSheet({
       break;
     }
     case "agreed": {
-      const directions = directionsTo(status, me?.mode ?? "driving");
+      const directions = directionsTo(status, me?.mode ?? "driving", venue);
       actions = (
         <div className="actions">
           <a
@@ -382,8 +391,18 @@ export function MeetSheet({
     <>
       <header aria-live="polite">
         <h1>{title}</h1>
+        {venue !== null && (
+          <p className="where">
+            <PlaceName venue={venue} />
+          </p>
+        )}
         {near !== null && <p className="where">Near {near}</p>}
         {text !== null && <p className="lead">{text}</p>}
+        {venue !== null && (
+          <p className="lead">
+            <LookUp venue={venue} />
+          </p>
+        )}
       </header>
       <ul className="people" aria-label="Who's here">
         {people.map((person) => (

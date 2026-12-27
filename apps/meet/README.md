@@ -32,6 +32,7 @@ src/location/locator.ts where this phone is, and when that is worth sending
 src/map/basemap.ts      where the tiles come from: one address
 src/map/style.ts        the dark style, OpenMapTiles schema
 src/map/scene.ts        people, point and camera
+src/map/nearby.ts       what a place is near, from the same tiles
 src/ui/                 the screens
 test/server.ts          the session's real reducer as the tests' server, on a manual clock
 e2e/                    two phones; a hand-drawn basemap; a stand-in for the fair point service

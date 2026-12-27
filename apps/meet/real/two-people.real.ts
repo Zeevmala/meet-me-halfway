@@ -116,8 +116,8 @@ test(
   },
 );
 
-test("two people walking inside Tel Aviv", async ({ browser }) => {
-  const { first } = await met(
+test("two people walking inside Tel Aviv @safari", async ({ browser }) => {
+  const { first, second } = await met(
     browser,
     at(32.0565, 34.7702),
     at(32.0888, 34.7806),
@@ -125,6 +125,15 @@ test("two people walking inside Tel Aviv", async ({ browser }) => {
   );
   await expect(first.page.getByText(/^Near .*Tel Aviv/)).toBeVisible();
   await picture(first.page, "07-walking");
+  // Made up until the service has places: see places-stand-in.mjs.
+  await first.page.getByRole("button", { name: "Places nearby" }).click();
+  await first.page.getByRole("radio").nth(1).check();
+  await picture(first.page, "10-places");
+  await first.page.getByRole("button", { name: "Meet here" }).click();
+  await expect(
+    second.page.getByRole("heading", { name: "Dana suggests meeting here" }),
+  ).toBeVisible();
+  await picture(second.page, "11-place-suggested");
 });
 
 test("two people cycling between Tel Aviv and Herzliya", async ({

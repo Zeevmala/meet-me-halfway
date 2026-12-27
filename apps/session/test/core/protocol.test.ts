@@ -24,6 +24,7 @@ describe("parseClientMessage", () => {
       { t: "mode", mode: "walking" },
       { t: "propose", lat: 32.08, lng: 34.78 },
       { t: "propose", lat: 32.08, lng: 34.78, label: "The bench" },
+      { t: "propose", lat: 32.08, lng: 34.78, placeId: "osm:n123" },
       { t: "accept", proposalId: "p4" },
       { t: "unlock" },
       { t: "leave" },
@@ -97,6 +98,9 @@ describe("parseClientMessage", () => {
       { t: "position", lat: null, lng: 34, accuracyM: 1 },
       { t: "propose", lat: 32, lng: 34, label: "x".repeat(81) },
       { t: "propose", lat: 32, lng: 34, label: 5 },
+      { t: "propose", lat: 32, lng: 34, placeId: "" },
+      { t: "propose", lat: 32, lng: 34, placeId: "a b" },
+      { t: "propose", lat: 32, lng: 34, placeId: "x".repeat(81) },
       { t: "accept" },
       { t: "accept", proposalId: "x".repeat(40) },
     ];

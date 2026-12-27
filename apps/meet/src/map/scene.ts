@@ -120,13 +120,21 @@ class Pin {
 export interface SceneContent {
   readonly people: readonly Person[];
   readonly target: Target | null;
+  /** Places to choose from beside the target. The map shows them and the target, and not everyone. */
+  readonly spots: readonly Spot[];
+}
+
+export interface Spot extends LatLng {
+  readonly id: string;
+  readonly picked: boolean;
 }
 
 export class Scene {
   private readonly map: MapLibre;
   private readonly people = new Map<string, Pin>();
   private target: Pin | null = null;
-  private content: SceneContent = { people: [], target: null };
+  private readonly spots = new Map<string, Marker>();
+  private content: SceneContent = { people: [], target: null, spots: [] };
   private padding: PaddingOptions = { top: 0, right: 0, bottom: 0, left: 0 };
   private following = true;
   private framed = "";
@@ -260,8 +268,32 @@ export class Scene {
       this.target.moveTo(target);
       this.target.body.classList.toggle("is-agreed", target.agreed);
     }
+    this.showSpots(content.spots);
     this.makeWay();
     this.frame(false);
+  }
+
+  /** Small dots, named in the list beside the map. */
+  private showSpots(spots: readonly Spot[]): void {
+    const seen = new Set(spots.map(({ id }) => id));
+    for (const [id, marker] of this.spots) {
+      if (seen.has(id)) continue;
+      marker.remove();
+      this.spots.delete(id);
+    }
+    for (const spot of spots) {
+      let marker = this.spots.get(spot.id);
+      if (marker === undefined) {
+        const root = element("pin");
+        root.append(element("spot"));
+        marker = new Marker({ element: root, subpixelPositioning: true })
+          .setLngLat(lngLat(spot))
+          .addTo(this.map);
+        root.setAttribute("aria-hidden", "true");
+        this.spots.set(spot.id, marker);
+      }
+      marker.getElement().classList.toggle("is-picked", spot.picked);
+    }
   }
 
   /** What the sheet covers, so that nobody is framed underneath it. */
@@ -285,6 +317,7 @@ export class Scene {
   destroy(): void {
     clearTimeout(this.credits);
     for (const pin of this.people.values()) pin.remove();
+    for (const marker of this.spots.values()) marker.remove();
     this.target?.remove();
     this.map.remove();
   }
@@ -292,10 +325,14 @@ export class Scene {
   /** Bring everyone and the point into view, when who or what is shown changed or someone moved out of it. */
   private frame(always: boolean): void {
     if (!this.following) return;
-    const { people, target } = this.content;
-    const places: LatLng[] = people.flatMap(({ position }) => position ?? []);
+    const { people, target, spots } = this.content;
+    const places: LatLng[] =
+      spots.length > 0
+        ? [...spots]
+        : people.flatMap(({ position }) => position ?? []);
     if (target !== null) places.push(target);
     const key = JSON.stringify([
+      spots.map(({ id }) => id),
       people.filter(({ position }) => position !== null).map(({ id }) => id),
       target && [target.lat, target.lng],
     ]);

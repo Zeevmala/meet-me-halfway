@@ -4,17 +4,25 @@
  *
  * CRS: WGS84 (EPSG:4326), latitude first in both apps' addresses.
  */
-import type { TravelMode } from "./session/protocol";
+import type { TravelMode, Venue } from "./session/protocol";
 
 export interface Directions {
   readonly app: string;
   readonly url: string;
 }
 
+interface LatLng {
+  readonly lat: number;
+  readonly lng: number;
+}
+
+/** A car goes to the street a place is on, and everyone else to its door. */
 export function directionsTo(
-  { lat, lng }: { readonly lat: number; readonly lng: number },
+  door: LatLng,
   mode: TravelMode,
+  venue: Pick<Venue, "stop"> | null = null,
 ): Directions {
+  const { lat, lng } = mode === "driving" && venue ? venue.stop : door;
   // Six decimals is about ten centimetres, and never the "1e-7" form.
   const place = `${lat.toFixed(6)},${lng.toFixed(6)}`;
   if (mode === "driving") {
@@ -28,4 +36,9 @@ export function directionsTo(
     app: "Google Maps",
     url: `https://www.google.com/maps/dir/?api=1&destination=${place}&travelmode=${by}`,
   };
+}
+
+/** The place in Google Maps, which has its opening hours, its photos and what people say of it. */
+export function lookUp({ mapsQuery }: Pick<Venue, "mapsQuery">): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapsQuery)}`;
 }

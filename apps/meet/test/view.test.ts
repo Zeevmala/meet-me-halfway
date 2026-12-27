@@ -3,10 +3,11 @@ import type { LocationState } from "../src/location/locator";
 import type { LinkState } from "../src/session/link";
 import type {
   Meeting,
+  NearbyPlace,
   Snapshot,
   SnapshotMember,
 } from "../src/session/protocol";
-import { ago, duration, view, type MeetView } from "../src/view";
+import { ago, costOf, duration, view, type MeetView } from "../src/view";
 
 const NOW = Date.UTC(2026, 11, 26, 20, 0, 0);
 const AT = { lat: 32.44, lng: 34.91 };
@@ -58,6 +59,7 @@ function snapshot(change: Partial<Snapshot> = {}): Snapshot {
     expiresAt: NOW + 1,
     members: [member("m1", "Dana"), member("m2", "Noa")],
     meeting: null,
+    places: [],
     proposal: null,
     destination: null,
     ...change,
@@ -126,7 +128,14 @@ describe("what the sheet says", () => {
     member("m1", "Dana", { position: null }),
     member("m2", "Noa"),
   ];
-  const mine = { id: "p7", by: "m1", at: NOW, label: null, estimate: ESTIMATE };
+  const mine = {
+    id: "p7",
+    by: "m1",
+    at: NOW,
+    label: null,
+    estimate: ESTIMATE,
+    venue: null,
+  };
 
   it.each<
     [string, MeetView["status"]["kind"], Partial<Snapshot>, LocationState]
@@ -189,6 +198,7 @@ describe("what the sheet says", () => {
           acceptedBy: "m2",
           at: NOW,
           estimate: ESTIMATE,
+          venue: null,
         },
       },
       "on",
@@ -231,6 +241,7 @@ describe("what the sheet says", () => {
       acceptedBy: "m2",
       at: NOW,
       estimate: null,
+      venue: null,
     };
     expect(meet({ destination }, "denied").status.kind).toBe("agreed");
   });
@@ -239,7 +250,11 @@ describe("what the sheet says", () => {
 describe("the point on the map", () => {
   it("is the current one, then the proposed one, then the agreed one", () => {
     expect(meet({}).target).toBeNull();
-    expect(meet({ meeting: POINT }).target).toEqual({ ...AT, agreed: false });
+    expect(meet({ meeting: POINT }).target).toEqual({
+      ...AT,
+      agreed: false,
+      venue: null,
+    });
     const proposed = { lat: 32.5, lng: 34.9 };
     const proposal = {
       id: "p7",
@@ -247,11 +262,13 @@ describe("the point on the map", () => {
       at: NOW,
       label: null,
       estimate: null,
+      venue: null,
       ...proposed,
     };
     expect(meet({ meeting: POINT, proposal }).target).toEqual({
       ...proposed,
       agreed: false,
+      venue: null,
     });
     const agreed = { lat: 32.6, lng: 34.95 };
     const destination = {
@@ -261,10 +278,12 @@ describe("the point on the map", () => {
       acceptedBy: "m2",
       at: NOW,
       estimate: null,
+      venue: null,
     };
     expect(meet({ meeting: POINT, destination }).target).toEqual({
       ...agreed,
       agreed: true,
+      venue: null,
     });
   });
 
@@ -277,6 +296,7 @@ describe("the point on the map", () => {
       at: NOW,
       label: null,
       estimate: standIn,
+      venue: null,
       ...AT,
     };
     expect(meet({ meeting: STAND_IN, proposal }).basis).toBe("straight-line");
@@ -287,8 +307,76 @@ describe("the point on the map", () => {
       acceptedBy: "m2",
       at: NOW,
       estimate: standIn,
+      venue: null,
     };
     expect(meet({ destination }).basis).toBe("straight-line");
+  });
+});
+
+describe("places beside the point", () => {
+  const place = (extraMe: number, extraOther: number): NearbyPlace => ({
+    id: "osm:n1",
+    kind: "cafe",
+    name: null,
+    localName: "קפה נחת",
+    lat: 32.441,
+    lng: 34.911,
+    stop: { lat: 32.4412, lng: 34.9111 },
+    mapsQuery: "קפה נחת, חדרה",
+    costs: [
+      { memberId: "m1", extraSeconds: extraMe },
+      { memberId: "m2", extraSeconds: extraOther },
+    ],
+  });
+  const NOA = "\u2068Noa\u2069";
+
+  it.each([
+    [29, -600, "No extra time"],
+    [30, 0, "+1 min for you"],
+    [0, 170, `+3 min for ${NOA}`],
+    [65, 80, "+1 min for both"],
+    [65, 180, `+1 min for you, +3 min for ${NOA}`],
+  ])("say who they take longer: %i s and %i s", (mine, theirs, words) => {
+    const { people } = meet({ meeting: POINT });
+    expect(costOf(place(mine, theirs), people)).toBe(words);
+  });
+
+  it("are offered with the point, and not once someone is asked or a place agreed", () => {
+    const places = [place(0, 170)];
+    expect(meet({ meeting: POINT, places }).offers).toEqual([
+      { place: places[0], cost: `+3 min for ${NOA}` },
+    ]);
+    const proposal = {
+      id: "p7",
+      by: "m2",
+      at: NOW,
+      label: null,
+      ...AT,
+      estimate: null,
+      venue: null,
+    };
+    expect(meet({ meeting: POINT, places, proposal }).offers).toEqual([]);
+    expect(meet({ meeting: POINT }).offers).toEqual([]);
+  });
+
+  it("are named on the map once they are suggested", () => {
+    const { id: _id, costs: _costs, lat, lng, ...venue } = place(0, 0);
+    const proposal = {
+      id: "p7",
+      by: "m2",
+      at: NOW,
+      label: null,
+      lat,
+      lng,
+      estimate: null,
+      venue,
+    };
+    expect(meet({ meeting: POINT, proposal }).target).toEqual({
+      lat,
+      lng,
+      agreed: false,
+      venue,
+    });
   });
 });
 
@@ -311,6 +399,7 @@ describe("the people", () => {
       acceptedBy: "m2",
       at: NOW,
       estimate: ESTIMATE,
+      venue: null,
     };
     for (const change of [
       { meeting: STAND_IN },
@@ -329,6 +418,7 @@ describe("the people", () => {
       by: "m2",
       at: NOW,
       label: null,
+      venue: null,
       lat: 32.5,
       lng: 34.9,
     };

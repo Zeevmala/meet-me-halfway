@@ -22,11 +22,42 @@ const POINT = { lat: 32.4412, lng: 34.9101 };
 
 interface Asked {
   current?: { lat: number; lng: number };
+  point?: { lat: number; lng: number };
   people: { id: string; lat: number; lng: number; mode: string }[];
 }
 
 let asked: Asked[] = [];
 let respond: (body: Asked) => Response | Promise<Response>;
+/** What was asked about places, apart from the searches. */
+let askedPlaces: Asked[] = [];
+let respondPlaces: (body: Asked) => Response | Promise<Response>;
+
+function near({ people, point }: Asked): Response {
+  return Response.json({
+    v: 1,
+    point,
+    places: [
+      {
+        id: "osm:n1",
+        kind: "cafe",
+        name: "Café Nahat",
+        localName: null,
+        lat: 32.442,
+        lng: 34.911,
+        stop: { lat: 32.4421, lng: 34.9111 },
+        walkSeconds: 14,
+        mapsQuery: "Café Nahat, Hadera",
+        people: people.map(({ id }) => ({
+          id,
+          seconds: 2520,
+          extraSeconds: 120,
+        })),
+      },
+    ],
+    basis: "free-flow",
+    dataDate: null,
+  });
+}
 
 function found({ people, current }: Asked, point = current ?? POINT): Response {
   return Response.json({
@@ -42,12 +73,18 @@ function found({ people, current }: Asked, point = current ?? POINT): Response {
 beforeEach(() => {
   asked = [];
   respond = (body) => found(body);
+  askedPlaces = [];
+  respondPlaces = near;
   env.FAIR_POINT_URL = "https://fair-point.test";
   env.FAIR_POINT_TOKEN = "secret";
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const call = new Request(input, init);
-    expect(call.url).toBe("https://fair-point.test/v1/fair-point");
     const body = await call.json<Asked>();
+    if (call.url === "https://fair-point.test/v1/places") {
+      askedPlaces.push(body);
+      return respondPlaces(body);
+    }
+    expect(call.url).toBe("https://fair-point.test/v1/fair-point");
     asked.push(body);
     return respond(body);
   });
@@ -163,6 +200,58 @@ describe("the fair point", () => {
     await dana.client.until((s) => s.members[1]?.connected === false);
     const back = await resume(link, 2);
     expect(back.welcome.snapshot.meeting).toEqual(seen.meeting);
+  });
+});
+
+describe("places beside the point", () => {
+  const hasPlaces = (snapshot: Snapshot) => snapshot.places.length > 0;
+
+  it("come after the point, once, and can be agreed on", async () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    respondPlaces = async (body) => {
+      await held;
+      return near(body);
+    };
+    const { dana, noa } = await twoPlaced();
+    const first = await dana.client.until(hasMeeting);
+    expect(first.places).toEqual([]);
+    release();
+    const { places, meeting } = await dana.client.until(hasPlaces);
+    expect(meeting).toEqual(first.meeting);
+    expect((await noa.client.until(hasPlaces)).places).toEqual(places);
+    expect(askedPlaces).toHaveLength(1);
+    expect(askedPlaces[0]?.point).toEqual(POINT);
+
+    const { id: placeId, lat, lng } = places[0] ?? { id: "", lat: 0, lng: 0 };
+    dana.client.send({ t: "propose", lat, lng, placeId });
+    const { proposal } = await noa.client.until((s) => s.proposal !== null);
+    expect(proposal).toMatchObject({
+      venue: { name: "Café Nahat" },
+      estimate: { times: [{ seconds: 2520 }, { seconds: 2521 }] },
+    });
+    noa.client.send({ t: "accept", proposalId: proposal?.id ?? "" });
+    const agreed = await dana.client.until((s) => s.destination !== null);
+    expect(agreed.destination).toMatchObject({
+      lat,
+      lng,
+      venue: { stop: { lat: 32.4421, lng: 34.9111 } },
+    });
+    expect(agreed.places).toEqual([]);
+  });
+
+  it("leave the point alone when the service has none, or doesn't know the question", async () => {
+    respondPlaces = () =>
+      Response.json({ error: "not-found" }, { status: 404 });
+    const { dana } = await twoPlaced();
+    const first = await dana.client.until(hasMeeting);
+    await vi.waitFor(() => expect(askedPlaces).toHaveLength(1));
+    const after = await dana.client.until((s) => s.seq > first.seq);
+    expect(after.meeting).toEqual(first.meeting);
+    expect(after.places).toEqual([]);
+    dana.client.send({ t: "position", ...TEL_AVIV });
+    await dana.client.until((s) => s.seq > after.seq);
+    expect(askedPlaces).toHaveLength(1);
   });
 });
 

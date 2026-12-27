@@ -14,12 +14,13 @@ import { view, type View } from "../view";
 import { JoinSheet, StartSheet } from "./entry";
 import { FrameIcon } from "./icons";
 import { MeetSheet } from "./meet";
+import { PlacesSheet } from "./places";
 import { useScreenOn } from "./screen-on";
 
 /** With no answer from the session, the map is there all the same after this. */
 const MAP_AT_LATEST_MS = 4000;
 
-const EMPTY: SceneContent = { people: [], target: null };
+const EMPTY: SceneContent = { people: [], target: null, spots: [] };
 
 /** The map behind everything. Its code is large, and is loaded once the sheet says something. */
 function MapStage({
@@ -196,13 +197,34 @@ function SessionSheet({
     if (isOpen) onOpened();
   }, [isOpen, onOpened]);
 
+  // The list of places is open while one of them is picked. When that one is no
+  // longer offered, it closes: nobody suggests a place they did not pick.
+  const [pick, setPick] = useState<string | null>(null);
+  const offers = shown.screen === "meet" ? shown.offers : [];
+  const picked = offers.find(({ place }) => place.id === pick) ?? null;
   useEffect(() => {
-    onContent(
-      shown.screen === "meet"
-        ? { people: shown.people, target: shown.target }
-        : EMPTY,
-    );
-  }, [shown, onContent]);
+    if (picked === null) setPick(null);
+  }, [picked]);
+
+  useEffect(() => {
+    if (shown.screen !== "meet") {
+      onContent(EMPTY);
+      return;
+    }
+    const isOpen = shown.offers.some(({ place }) => place.id === pick);
+    onContent({
+      people: shown.people,
+      target: shown.target,
+      spots: isOpen
+        ? shown.offers.map(({ place: { id, lat, lng } }) => ({
+            id,
+            lat,
+            lng,
+            picked: id === pick,
+          }))
+        : [],
+    });
+  }, [shown, pick, onContent]);
 
   // Someone who is already in was asked before: a reload picks it up again.
   useEffect(() => {
@@ -240,13 +262,28 @@ function SessionSheet({
               Reconnecting…
             </p>
           )}
-          <MeetSheet
-            view={shown}
-            url={session.url}
-            location={location}
-            onSend={(message) => session.link.send(message)}
-            onLocate={() => session.locator.start()}
-          />
+          {picked === null ? (
+            <MeetSheet
+              view={shown}
+              url={session.url}
+              location={location}
+              onSend={(message) => session.link.send(message)}
+              onLocate={() => session.locator.start()}
+              onPlaces={() => setPick(offers[0]?.place.id ?? null)}
+            />
+          ) : (
+            <PlacesSheet
+              offers={offers}
+              picked={picked}
+              online={shown.online}
+              onPick={setPick}
+              onSuggest={() => {
+                const { id: placeId, lat, lng } = picked.place;
+                session.link.send({ t: "propose", lat, lng, placeId });
+              }}
+              onBack={() => setPick(null)}
+            />
+          )}
         </>
       );
   }

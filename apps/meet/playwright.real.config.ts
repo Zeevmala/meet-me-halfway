@@ -37,12 +37,20 @@ export default defineConfig({
       use: { ...devices["iPhone 15"], deviceScaleFactor: 2 },
     },
   ],
-  webServer: {
-    command:
-      "npx wrangler dev --port 8792 --inspector-port 9332 --persist-to .wrangler/real " +
-      '--var "FAIR_POINT_URL:$FAIR_POINT_URL" --var "FAIR_POINT_TOKEN:$FAIR_POINT_TOKEN"',
-    cwd: "../session",
-    url: APP,
-    timeout: 60_000,
-  },
+  webServer: [
+    {
+      command: "node real/places-stand-in.mjs",
+      url: "http://127.0.0.1:8793/healthz",
+      env: { PORT: "8793" },
+      stdout: "pipe",
+    },
+    {
+      command:
+        "npx wrangler dev --port 8792 --inspector-port 9332 --persist-to .wrangler/real " +
+        '--var FAIR_POINT_URL:http://127.0.0.1:8793 --var "FAIR_POINT_TOKEN:$FAIR_POINT_TOKEN"',
+      cwd: "../session",
+      url: APP,
+      timeout: 60_000,
+    },
+  ],
 });

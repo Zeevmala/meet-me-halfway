@@ -65,6 +65,64 @@ test("open the link, see each other, get the fair midpoint, agree on it", async 
   expect(addresses.filter((url) => url.includes(key))).toEqual([]);
 });
 
+test("pick a place beside the midpoint, and agree on it", async ({
+  browser,
+}, testInfo) => {
+  const { dana, noa } = await bothIn(browser);
+  await dana.page.getByRole("button", { name: "Places nearby" }).click();
+  const places = dana.page.getByRole("radiogroup", {
+    name: "Places near the midpoint",
+  });
+  await expect(places.getByRole("radio")).toHaveCount(3);
+  await expect(places.getByRole("radio", { name: "Café One" })).toBeChecked();
+  await expect(places.getByText("Café · No extra time")).toBeVisible();
+  await places.getByText("בר לדוגמה").click();
+  await expect(places.getByRole("radio", { name: /^Bar/ })).toBeChecked();
+  await expect(places.getByText("+3 min for you")).toBeVisible();
+  await expect(places.getByText("+1 min for both")).toBeVisible();
+  await expectAllInSight(dana.page, ["Midpoint"]);
+  await expect(dana.page.getByText("Overture Maps Foundation")).toBeAttached();
+  await testInfo.attach("places", {
+    body: await dana.page.screenshot(),
+    contentType: "image/png",
+  });
+
+  // Back and in again: the midpoint is where it was.
+  await dana.page.getByRole("button", { name: "Back to the midpoint" }).click();
+  await expect(row(dana.page, "Dana")).toContainText("40 min drive");
+  await dana.page.getByRole("button", { name: "Places nearby" }).click();
+  await places.getByText("בר לדוגמה").click();
+  await dana.page.getByRole("button", { name: "Meet here" }).click();
+
+  await expect(
+    noa.page.getByRole("heading", { name: "Dana suggests meeting here" }),
+  ).toBeVisible();
+  await expect(noa.page.getByText("בר לדוגמה")).toBeVisible();
+  await expect(row(noa.page, "Dana")).toContainText("43 min drive");
+  await expect(row(noa.page, "Noa")).toContainText("41 min drive");
+  await expect(
+    noa.page.getByRole("link", { name: "Look it up" }),
+  ).toHaveAttribute(
+    "href",
+    "https://www.google.com/maps/search/?api=1&query=place%202",
+  );
+  await noa.page.getByRole("button", { name: "Agree" }).click();
+  for (const { page } of [dana, noa]) {
+    await expect(
+      page.getByRole("heading", { name: "You're meeting here" }),
+    ).toBeVisible();
+    await expect(page.getByText("בר לדוגמה")).toBeVisible();
+    // The street it is on, and not its door.
+    await expect(
+      page.getByRole("link", { name: "Open in Waze" }),
+    ).toHaveAttribute(
+      "href",
+      "https://waze.com/ul?ll=32.440000,34.911100&navigate=yes",
+    );
+  }
+  expect([...dana.errors, ...noa.errors]).toEqual([]);
+});
+
 test("without a travel-time service the middle is labelled for what it is", async ({
   browser,
 }) => {

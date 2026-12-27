@@ -1,7 +1,8 @@
 /**
  * The session reducer: one session's whole behaviour as a pure function.
  * Design: docs/designs/2026-12-23-rebuild-session-object.md, extended by
- * docs/designs/2026-12-26-two-person-midpoint.md
+ * docs/designs/2026-12-26-two-person-midpoint.md and
+ * docs/designs/2026-12-28-places-on-the-phone.md
  *
  * `step` takes the session as it is, one input and the time, and returns the
  * session as it becomes, what to send, which connections to close and whether
@@ -14,6 +15,7 @@
  */
 import { sphericalMiddle } from "./geo";
 import { heldPoint, originsOf, samePeople } from "./meeting";
+import { estimateAt, isForNow } from "./places";
 import { nameKey, parseClientMessage } from "./protocol";
 import {
   CLOSE,
@@ -24,10 +26,12 @@ import {
   type Estimate,
   type Meeting,
   type Member,
+  type NearbyPlace,
   type Origin,
   type ServerMessage,
   type SessionState,
   type Snapshot,
+  type Venue,
 } from "./types";
 
 /** A session in memory: the durable record, and which connection speaks for which member. */
@@ -62,6 +66,13 @@ export type Input =
       readonly kind: "answer";
       readonly origins: readonly Origin[];
       readonly meeting: Meeting | null;
+    }
+  /** What came of asking for places beside this point. Null when the service could not say. */
+  | {
+      readonly kind: "places";
+      readonly point: { readonly lat: number; readonly lng: number };
+      readonly origins: readonly Origin[];
+      readonly list: readonly NearbyPlace[] | null;
     }
   | { readonly kind: "expire" };
 
@@ -140,6 +151,7 @@ export function snapshotOf(runtime: Runtime, now: number): Snapshot | null {
       position: member.position,
     })),
     meeting: state.meeting,
+    places: state.places?.list ?? [],
     proposal: state.proposal,
     destination: state.destination,
   };
@@ -163,6 +175,8 @@ export function step(runtime: Runtime, input: Input, env: StepEnv): Output {
       return close(live, input.conn, env.now);
     case "answer":
       return answer(live, input, env.now);
+    case "places":
+      return places(live, input, env.now);
   }
 }
 
@@ -203,6 +217,7 @@ function create(
     members: [],
     meeting: null,
     asked: null,
+    places: null,
     proposal: null,
     destination: null,
   };
@@ -319,13 +334,17 @@ function changed(
   const gone = state.asked?.origins.some(
     ({ id }) => !origins.some((origin) => origin.id === id),
   );
+  const kept: SessionState = {
+    ...state,
+    ...(placed ? {} : { meeting: null }),
+    ...(placed && gone !== true ? {} : { asked: null }),
+    seq: state.seq + 1,
+  };
   const runtime: Runtime = {
-    state: {
-      ...state,
-      ...(placed ? {} : { meeting: null }),
-      ...(placed && gone !== true ? {} : { asked: null }),
-      seq: state.seq + 1,
-    },
+    state:
+      kept.places === null || isForNow(kept, kept.places)
+        ? kept
+        : { ...kept, places: null },
     bindings,
   };
   const snapshot = snapshotOf(runtime, now);
@@ -383,16 +402,28 @@ function message(
   return act(live, conn, member, msg, now);
 }
 
-/** What is known about a place: the current point's basis and times, if the place is that point. */
-function estimateFor(
-  state: SessionState,
-  lat: number,
-  lng: number,
-): Estimate | null {
-  const { meeting } = state;
-  if (meeting === null || meeting.kind !== "point") return null;
-  if (meeting.lat !== lat || meeting.lng !== lng) return null;
-  return { basis: meeting.basis, times: meeting.times };
+/** What is known about a proposed place: that it is the current point, or one of the places listed beside it. */
+function knownOf(
+  { meeting, places }: SessionState,
+  { lat, lng, placeId }: Extract<ClientMessage, { t: "propose" }>,
+): { readonly estimate: Estimate | null; readonly venue: Venue | null } {
+  const isAt = (place: { readonly lat: number; readonly lng: number }) =>
+    place.lat === lat && place.lng === lng;
+  if (meeting?.kind !== "point") return { estimate: null, venue: null };
+  const point = { basis: meeting.basis, times: meeting.times };
+  // The list may have changed under the finger: then the id alone, or the
+  // coordinates alone, would name another place than the one tapped.
+  const listed = places?.list.find(
+    (place) => place.id === placeId && isAt(place),
+  );
+  if (listed !== undefined) {
+    const { kind, name, localName, stop, mapsQuery } = listed;
+    return {
+      estimate: estimateAt(point, listed),
+      venue: { kind, name, localName, stop, mapsQuery },
+    };
+  }
+  return { estimate: isAt(meeting) ? point : null, venue: null };
 }
 
 function answer(
@@ -438,6 +469,30 @@ function answer(
               times: [],
               at: now,
             },
+    },
+    live.bindings,
+    now,
+  );
+}
+
+/** The list for the point on the screens. One for an earlier point, or for people as they no longer are, is dropped. */
+function places(
+  live: Live,
+  { point, origins, list }: Extract<Input, { kind: "places" }>,
+  now: number,
+): Output {
+  const people = origins.map(({ id, mode }) => ({ id, mode }));
+  if (!isForNow(live.state, { point, people })) return unchanged(live);
+  return changed(
+    {
+      ...live.state,
+      places: {
+        point: { lat: point.lat, lng: point.lng },
+        people,
+        at: now,
+        failed: list === null,
+        list: list ?? [],
+      },
     },
     live.bindings,
     now,
@@ -578,7 +633,7 @@ function act(
             lat: msg.lat,
             lng: msg.lng,
             label: msg.label ?? null,
-            estimate: estimateFor(state, msg.lat, msg.lng),
+            ...knownOf(state, msg),
           },
         },
         bindings,
@@ -606,6 +661,7 @@ function act(
             acceptedBy: member.id,
             at: now,
             estimate: proposal.estimate,
+            venue: proposal.venue,
           },
         },
         bindings,

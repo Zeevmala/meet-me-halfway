@@ -21,6 +21,7 @@ import {
   type Basis,
   type ErrorCode,
   type Meeting,
+  type NearbyPlace,
   type Origin,
   type TravelMode,
 } from "../../src/core/types";
@@ -55,6 +56,8 @@ interface ModelPlace {
   lat: number;
   lng: number;
   label: string | null;
+  /** The listed place it is. */
+  venue: string | null;
 }
 
 interface ModelPoint {
@@ -63,6 +66,13 @@ interface ModelPoint {
   basis: Basis;
   /** Member id and mode of everyone the point has a time for. */
   timed: string[];
+}
+
+interface ModelListed {
+  point: { lat: number; lng: number };
+  /** Member id and mode of everyone it was worked out for. */
+  timed: string[];
+  place: { id: string; lat: number; lng: number };
 }
 
 interface Model {
@@ -78,6 +88,10 @@ interface Model {
   meeting: ModelPoint | "none" | null;
   /** The people a search now running was started for. */
   inFlight: Origin[] | null;
+  /** The place listed beside the point, and the point and people it is for. */
+  listed: ModelListed | null;
+  /** The point and people a question about places now running is for. */
+  placesInFlight: { point: ModelPoint; origins: Origin[] } | null;
   proposal: (ModelPlace & { id: string; by: string; timed: string[] }) | null;
   destination: (ModelPlace & { timed: string[] }) | null;
   seq: number;
@@ -111,6 +125,10 @@ const reached = {
   standInShown: 0,
   travelTimePointKeptThroughAFailure: 0,
   proposalOfTheCurrentPoint: 0,
+  proposalOfAListedPlace: 0,
+  placesListed: 0,
+  placesDroppedAsTooLate: 0,
+  listGoneWithItsPoint: 0,
   proposalWithdrawn: 0,
   proposalClearedByAModeChange: 0,
   memberCrowdedOut: 0,
@@ -127,6 +145,24 @@ function placed(m: Model): Origin[] {
 
 function travellers(origins: readonly Origin[]): string[] {
   return origins.map(({ id, mode }) => `${id} ${mode}`).sort();
+}
+
+/** Whether these people and this point are what the screens show, with nothing agreed. */
+function isShown(
+  m: Model,
+  point: { lat: number; lng: number },
+  timed: readonly string[],
+): boolean {
+  return (
+    m.destination === null &&
+    m.meeting !== null &&
+    m.meeting !== "none" &&
+    m.meeting.basis === "free-flow" &&
+    m.meeting.lat === point.lat &&
+    m.meeting.lng === point.lng &&
+    [...m.meeting.timed].sort().join() === [...timed].sort().join() &&
+    travellers(placed(m)).join() === [...timed].sort().join()
+  );
 }
 
 function ownerOf(m: Model, ctx: number): string | null {
@@ -252,14 +288,22 @@ function transition(
         m.meeting.lat === message.lat &&
         m.meeting.lng === message.lng;
       if (isThePoint) reached.proposalOfTheCurrentPoint += 1;
+      const listed = m.listed?.place;
+      const isListed =
+        listed !== undefined &&
+        listed.id === message.placeId &&
+        listed.lat === message.lat &&
+        listed.lng === message.lng;
+      if (isListed) reached.proposalOfAListedPlace += 1;
       m.proposal = {
         id: `p${m.seq}`,
         by: bound,
         lat: message.lat,
         lng: message.lng,
         label: message.label ?? null,
+        venue: isListed ? listed.id : null,
         timed:
-          isThePoint && m.meeting !== null && m.meeting !== "none"
+          (isThePoint || isListed) && m.meeting !== null && m.meeting !== "none"
             ? m.meeting.timed
             : [],
       };
@@ -273,8 +317,8 @@ function transition(
         return "stale-proposal";
       }
       if (m.proposal.by === bound && m.members.size > 1) return "own-proposal";
-      const { lat, lng, label, timed } = m.proposal;
-      m.destination = { lat, lng, label, timed };
+      const { lat, lng, label, venue, timed } = m.proposal;
+      m.destination = { lat, lng, label, venue, timed };
       m.proposal = null;
       reached.destinationLocked += 1;
       m.seq += 1;
@@ -355,6 +399,11 @@ function assertAgrees(m: Model, r: Real): void {
   const { sim } = r;
   // A point is for the people who are placed: with fewer than two there is none.
   if (placed(m).length < 2) m.meeting = null;
+  // A list is for one point and the people it was worked out for.
+  if (m.listed !== null && !isShown(m, m.listed.point, m.listed.timed)) {
+    reached.listGoneWithItsPoint += 1;
+    m.listed = null;
+  }
   const state = sim.runtime.state;
   if (state === null) throw new Error("the session vanished");
 
@@ -409,6 +458,7 @@ function assertAgrees(m: Model, r: Real): void {
           lat: state.proposal.lat,
           lng: state.proposal.lng,
           label: state.proposal.label,
+          venue: state.proposal.venue?.mapsQuery ?? null,
           timed: timedIn(state.proposal.estimate?.times),
         },
   ).toEqual(m.proposal);
@@ -419,6 +469,7 @@ function assertAgrees(m: Model, r: Real): void {
           lat: state.destination.lat,
           lng: state.destination.lng,
           label: state.destination.label,
+          venue: state.destination.venue?.mapsQuery ?? null,
           timed: timedIn(state.destination.estimate?.times),
         },
   ).toEqual(m.destination);
@@ -433,6 +484,14 @@ function assertAgrees(m: Model, r: Real): void {
           timed: timedIn(meeting.times),
         },
   ).toEqual(m.meeting);
+
+  expect(
+    snapshotOf(sim.runtime, sim.now)?.places.map(({ id, lat, lng }) => ({
+      id,
+      lat,
+      lng,
+    })),
+  ).toEqual(m.listed === null ? [] : [m.listed.place]);
 
   // Nothing secret is in what phones are sent.
   const sent = JSON.stringify(snapshotOf(sim.runtime, sim.now));
@@ -808,6 +867,75 @@ class AnswerCmd implements Cmd {
   }
 }
 
+/** The object asks for places beside the point on the screens. Nothing is stored. */
+class AskPlacesCmd implements Cmd {
+  check(m: Model): boolean {
+    return (
+      m.placesInFlight === null &&
+      m.meeting !== null &&
+      m.meeting !== "none" &&
+      isShown(m, m.meeting, m.meeting.timed)
+    );
+  }
+  run(m: Model): void {
+    if (m.meeting === null || m.meeting === "none") return;
+    m.placesInFlight = { point: m.meeting, origins: placed(m) };
+  }
+  toString(): string {
+    return "ask for places";
+  }
+}
+
+let placeNo = 0;
+
+/** The question about places ends, whatever happened in the session since. The point is as it was. */
+class PlacesCmd implements Cmd {
+  constructor(private readonly outcome: "found" | "empty" | "failed") {}
+  check(m: Model): boolean {
+    return m.placesInFlight !== null;
+  }
+  run(m: Model, r: Real): void {
+    if (m.placesInFlight === null) return;
+    const { point, origins } = m.placesInFlight;
+    m.placesInFlight = null;
+    const id = `osm:n${placeNo++}`;
+    // CRS: a little to the north, turned back at the pole.
+    const place = {
+      id,
+      lat: Math.min(90, point.lat + 0.001),
+      lng: point.lng,
+    };
+    const listed: NearbyPlace = {
+      ...place,
+      kind: "bench",
+      name: null,
+      localName: null,
+      stop: { lat: point.lat, lng: point.lng },
+      mapsQuery: id,
+      costs: origins.map((origin) => ({
+        memberId: origin.id,
+        extraSeconds: 60,
+      })),
+    };
+    const list = { found: [listed], empty: [], failed: null }[this.outcome];
+    r.sim.apply({ kind: "places", point, origins, list });
+    if (isShown(m, point, travellers(origins))) {
+      m.seq += 1;
+      m.listed =
+        this.outcome === "found"
+          ? { point, timed: travellers(origins), place }
+          : null;
+      if (this.outcome === "found") reached.placesListed += 1;
+    } else {
+      reached.placesDroppedAsTooLate += 1;
+    }
+    assertAgrees(m, r);
+  }
+  toString(): string {
+    return `places(${this.outcome})`;
+  }
+}
+
 const index = fc.nat({ max: 63 });
 // Low-numbered contexts come up often, so many handshakes are by a context
 // that already speaks for someone; the rest are contexts nobody has seen.
@@ -887,6 +1015,23 @@ const proposeThePoint: fc.Arbitrary<Cmd> = index.map(
       "propose the current point",
     ),
 );
+/** What the same button sends once a place is picked. */
+const proposeAPlace: fc.Arbitrary<Cmd> = index.map(
+  (c) =>
+    new MessageCmd(
+      c,
+      (m) =>
+        m.listed === null
+          ? { t: "propose", lat: 32, lng: 34, placeId: "osm:n0" }
+          : {
+              t: "propose",
+              lat: m.listed.place.lat,
+              lng: m.listed.place.lng,
+              placeId: m.listed.place.id,
+            },
+      "propose a listed place",
+    ),
+);
 const answerCmds: fc.Arbitrary<Cmd>[] = (
   ["found", "found", "none", "failed", "failed"] as const
 ).map((outcome) =>
@@ -906,6 +1051,13 @@ const meetingCommands: fc.Arbitrary<Cmd>[] = [
   ),
   proposeThePoint,
   proposeThePoint,
+  fc.constant(new AskPlacesCmd()),
+  fc.constant(new AskPlacesCmd()),
+  ...(["found", "found", "empty", "failed"] as const).map((outcome) =>
+    fc.constant(new PlacesCmd(outcome)),
+  ),
+  proposeAPlace,
+  proposeAPlace,
   accept,
   index.map(
     (c) =>
@@ -1009,6 +1161,8 @@ function setup(): { model: Model; real: Real } {
       nextConn: 1,
       meeting: null,
       inFlight: null,
+      listed: null,
+      placesInFlight: null,
       proposal: null,
       destination: null,
       seq: 0,

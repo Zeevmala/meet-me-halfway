@@ -42,13 +42,14 @@ src/core/            no I/O, no clock, nothing from Cloudflare
   protocol.ts        reads a client message; names
   session.ts         the reducer: step(runtime, input, { now }) -> what to store, send and close
   meeting.ts         when a fair point has to be looked for
+  places.ts          when places beside it have to be, and whose list it is
   geo.ts             distance and the middle of some places on the sphere
   allowance.ts       how much may be done, and how soon again
   visitor.ts         whose requests count together
   session-code.ts    six-character codes, ported from apps/web, and the link's key
   result.ts          Result<T, E>
 src/session-object.ts  the Durable Object: runs the reducer, stores its record, holds the sockets
-src/fair-point.ts      asks the fair point service, by its contract, version 1
+src/fair-point.ts      asks the fair point service for a point and for places, by its contracts, version 1
 src/worker.ts          POST /api/sessions, GET /api/sessions/{code}/ws, the limits on both, and the page's preview
 test/core/           sim.ts drives the reducer as the object does, with a clock stepped by hand
 test/workers/        client.ts is a phone: one WebSocket through the Worker

@@ -9,6 +9,8 @@ export type {
   ErrorCode,
   Estimate,
   Meeting,
+  NearbyPlace,
+  PlaceKind,
   Proposal,
   RosterEntry,
   ServerMessage,
@@ -16,6 +18,7 @@ export type {
   SnapshotMember,
   TravelMode,
   TravelTime,
+  Venue,
 } from "../../../session/src/core/types";
 export { TRAVEL_MODES } from "../../../session/src/core/types";
 export { nameKey, normalizeName } from "../../../session/src/core/protocol";
