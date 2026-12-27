@@ -55,6 +55,9 @@ async function met(browser: Browser, dana: Place, noa: Place, mode: Mode) {
   for (const name of ["Dana", "Noa"]) {
     await expect(row(first.page, name).locator(".time")).toHaveText(words);
   }
+  const where = first.page.getByText(/^Near /);
+  await expect(where).toBeVisible();
+  console.info(`  ${await where.innerText()}`);
   for (const person of await first.page.getByRole("listitem").all()) {
     console.info(`  ${(await person.innerText()).replace(/\s+/g, " ")}`);
   }
@@ -90,7 +93,11 @@ test(
       first.page.getByRole("heading", { name: "You're meeting here" }),
     ).toBeVisible();
     await picture(first.page, "05-agreed");
-    expect([...first.errors, ...second.errors, ...alone.errors]).toEqual([]);
+    // Safari notes that it leaves out a hint meant for Chrome.
+    const errors = [first, second, alone]
+      .flatMap((each) => each.errors)
+      .filter((error) => !error.startsWith("Viewport argument key"));
+    expect(errors).toEqual([]);
   },
 );
 

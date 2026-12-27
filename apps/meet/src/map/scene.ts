@@ -11,12 +11,13 @@ import {
   Marker,
   setWorkerUrl,
   AttributionControl,
+  type GeoJSONSource,
   type PaddingOptions,
 } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { Person, Target } from "../view";
 import "./scene.css";
-import { MAP_STYLE } from "./style";
+import { BLANK, MAP_STYLE, MARKS } from "./style";
 
 setWorkerUrl(workerUrl);
 
@@ -28,10 +29,14 @@ const ISRAEL: [[number, number], [number, number]] = [
   [35.9, 33.35],
 ];
 const GLIDE_MS = 900;
-const FIT_MARGIN_PX = 48;
+const FIT_MARGIN_PX = 36;
 /** The credits and the buttons along the top edge. */
 const TOP_BAR_PX = 44;
 const CLOSEST_ZOOM = 15.5;
+/** A mark with its rim, and a little air. */
+const MARK_PX = 48;
+/** The credits fold into their button after this. OpenStreetMap asks for five seconds. */
+const CREDITS_MS = 6000;
 
 const lngLat = ({ lat, lng }: LatLng): [number, number] => [lng, lat];
 
@@ -121,6 +126,7 @@ export class Scene {
   private padding: PaddingOptions = { top: 0, right: 0, bottom: 0, left: 0 };
   private following = true;
   private framed = "";
+  private readonly credits: ReturnType<typeof setTimeout>;
 
   /** Throws when the browser can't draw a map. */
   constructor(
@@ -148,6 +154,34 @@ export class Scene {
       });
     }
     this.map.on("resize", () => this.frame(true));
+    this.map.on("load", () => {
+      this.map.addImage(BLANK, {
+        width: MARK_PX,
+        height: MARK_PX,
+        data: new Uint8Array(MARK_PX * MARK_PX * 4),
+      });
+      this.makeWay();
+    });
+    this.credits = setTimeout(() => {
+      const credits = container.querySelector(".maplibregl-ctrl-attrib");
+      credits?.removeAttribute("open");
+      credits?.classList.remove("maplibregl-compact-show");
+    }, CREDITS_MS);
+  }
+
+  /** Tell the labels where the marks are. Before the map has loaded there are none to tell. */
+  private makeWay(): void {
+    const { people, target } = this.content;
+    const places: LatLng[] = people.flatMap(({ position }) => position ?? []);
+    if (target !== null) places.push(target);
+    this.map.getSource<GeoJSONSource>(MARKS)?.setData({
+      type: "FeatureCollection",
+      features: places.map((place) => ({
+        type: "Feature",
+        properties: {},
+        geometry: { type: "Point", coordinates: lngLat(place) },
+      })),
+    });
   }
 
   show(content: SceneContent): void {
@@ -186,6 +220,7 @@ export class Scene {
       this.target.moveTo(target);
       this.target.body.classList.toggle("is-agreed", target.agreed);
     }
+    this.makeWay();
     this.frame(false);
   }
 
@@ -208,6 +243,7 @@ export class Scene {
   }
 
   destroy(): void {
+    clearTimeout(this.credits);
     for (const pin of this.people.values()) pin.remove();
     this.target?.remove();
     this.map.remove();

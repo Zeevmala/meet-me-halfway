@@ -1,0 +1,108 @@
+import { GeoJSONVT } from "@maplibre/geojson-vt";
+import { fromGeojsonVt } from "@maplibre/vt-pbf";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { nearby, nameOf, placesIn, tilesAround } from "../src/map/nearby";
+
+type Tags = Record<string, string>;
+
+const place = (kind: string, lng: number, lat: number, names: Tags) => ({
+  type: "Feature" as const,
+  properties: { class: kind, ...names },
+  geometry: { type: "Point" as const, coordinates: [lng, lat] },
+});
+const english = (kind: string, name: string, lng: number, lat: number) =>
+  place(kind, lng, lat, { name, "name:en": name, "name:latin": name });
+
+// CRS: WGS84, [lng, lat]. About where these are.
+const PLACES = [
+  english("city", "Tel Aviv", 34.7818, 32.0853),
+  english("suburb", "Lev HaIr", 34.773, 32.066),
+  english("suburb", "Montefiore", 34.787, 32.068),
+  english("town", "Hadera", 34.92, 32.434),
+  english("village", "Caesarea", 34.904, 32.502),
+  place("village", 34.95, 32.6, {
+    name: "כפר",
+    "name:latin": "kpr",
+  }),
+  place("village", 34.99, 32.6, { name: "Kfar", "name:latin": "Kfar" }),
+];
+
+const index = new GeoJSONVT(
+  { type: "FeatureCollection", features: PLACES },
+  { maxZoom: 14, buffer: 64, extent: 4096 },
+);
+
+function tile(z: number, x: number, y: number): Uint8Array<ArrayBuffer> {
+  const part = index.getTile(z, x, y);
+  const layers = (part ? { place: part } : {}) as Parameters<
+    typeof fromGeojsonVt
+  >[0];
+  return new Uint8Array(fromGeojsonVt(layers, { version: 2, extent: 4096 }));
+}
+
+function named(lat: number, lng: number): string | null {
+  const at = { lat, lng };
+  return nameOf(
+    at,
+    tilesAround(at).flatMap((each) =>
+      placesIn(tile(each.z, each.x, each.y).buffer, each),
+    ),
+  );
+}
+
+describe("the name of where a place is", () => {
+  it.each([
+    ["a town", 32.4412, 34.9101, "Hadera"],
+    ["a village nearer than the town for its size", 32.495, 34.905, "Caesarea"],
+    ["a part of a city, with the city", 32.067, 34.775, "Lev HaIr, Tel Aviv"],
+    ["a city away from the parts it has", 32.1, 34.79, "Tel Aviv"],
+    ["a local name in Latin letters", 32.6, 34.985, "Kfar"],
+    ["nowhere, out at sea", 32.4, 34.3, null],
+  ])("is %s", (_name, lat, lng, expected) => {
+    expect(named(lat, lng)).toBe(expected);
+  });
+
+  it("is never Hebrew spelled out by a machine", () => {
+    expect(named(32.6, 34.93)).not.toBe("kpr");
+  });
+});
+
+describe("the tiles it reads", () => {
+  it("are the place's own, and the next one near an edge", () => {
+    // CRS: tile 11/1221/... starts at 34.6289 degrees east and is 0.1758 wide.
+    const middle = tilesAround({ lat: 32.1, lng: 34.6289 + 0.0879 });
+    expect(new Set(middle.map(({ x }) => x))).toEqual(new Set([1221]));
+    const edge = tilesAround({ lat: 32.1, lng: 34.6289 + 0.01 });
+    expect(new Set(edge.map(({ x }) => x))).toEqual(new Set([1220, 1221]));
+  });
+
+  it("go on across 180 degrees", () => {
+    const xs = tilesAround({ lat: -17, lng: 179.99 }).map(({ x }) => x);
+    expect(new Set(xs)).toEqual(new Set([2047, 0]));
+  });
+});
+
+describe("nearby", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks the map's own tile server, and says nothing when it can't", async () => {
+    const asked: string[] = [];
+    let up = false;
+    vi.stubGlobal("fetch", (url: string) => {
+      asked.push(url);
+      if (!up) return Promise.reject(new TypeError("offline"));
+      const match = /\/(\d+)\/(\d+)\/(\d+)\.pbf$/.exec(url);
+      if (match === null) {
+        const tiles = ["https://tiles.openfreemap.org/t/{z}/{x}/{y}.pbf"];
+        return Promise.resolve(Response.json({ tiles }));
+      }
+      const [z = 0, x = 0, y = 0] = match.slice(1).map(Number);
+      return Promise.resolve(new Response(tile(z, x, y)));
+    });
+    const at = { lat: 32.4412, lng: 34.9101 };
+    expect(await nearby(at)).toBeNull();
+    up = true;
+    expect(await nearby(at)).toBe("Hadera");
+    expect(asked.every((url) => url.startsWith("https://tiles."))).toBe(true);
+  });
+});

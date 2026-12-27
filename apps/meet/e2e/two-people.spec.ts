@@ -29,6 +29,7 @@ test("open the link, see each other, get the fair midpoint, agree on it", async 
     ).toBeVisible();
     await expect(row(page, "Dana")).toContainText("40 min drive");
     await expect(row(page, "Noa")).toContainText("41 min drive");
+    await expect(page.getByText("Near Hadera")).toBeVisible();
   }
   await expectAllInSight(dana.page, ["Dana, you", "Noa", "Midpoint"]);
   await expectAllInSight(noa.page, ["Dana", "Noa, you", "Midpoint"]);

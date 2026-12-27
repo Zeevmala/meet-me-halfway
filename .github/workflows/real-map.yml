@@ -26,6 +26,9 @@ concurrency:
 
 env:
   PLANETILER: v0.10.2
+  PLANETILER_SHA256: f310bd0413e2e4512b27f4046d418664e8e1d3bf31603c2a70e23de06c167e4d
+  # CRS: WGS84. Wider than the extract, so that the sea and the neighbours' land go on past it.
+  TILE_BOUNDS: 31.5,28.5,38,35
 
 jobs:
   run:
@@ -85,7 +88,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/tiles
-          key: map-tiles-${{ env.EXTRACT_MD5 }}-${{ env.PLANETILER }}
+          key: map-tiles-${{ env.EXTRACT_MD5 }}-${{ env.PLANETILER }}-${{ env.TILE_BOUNDS }}
       - name: Build the map tiles
         if: steps.tiles.outputs.cache-hit != 'true'
         run: |
@@ -94,10 +97,10 @@ jobs:
           cd "$RUNNER_TEMP/planetiler"
           release="https://github.com/onthegomap/planetiler/releases/download/$PLANETILER"
           curl -fsSL --retry 3 -O "$release/planetiler.jar"
-          curl -fsSL --retry 3 "$release/planetiler.jar.sha256" || echo "no checksum file"
-          sha256sum planetiler.jar
+          echo "$PLANETILER_SHA256  planetiler.jar" | sha256sum --check
           "$JAVA_HOME_21_X64/bin/java" -Xmx6g -jar planetiler.jar openmaptiles \
             --osm-path="$RUNNER_TEMP/osm/israel.osm.pbf" --download \
+            --bounds="$TILE_BOUNDS" \
             --output="$RUNNER_TEMP/tiles/israel.mbtiles" --force
       - name: Keep the map tiles
         if: steps.tiles.outputs.cache-hit != 'true'

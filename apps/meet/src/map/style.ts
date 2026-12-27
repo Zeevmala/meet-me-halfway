@@ -16,14 +16,14 @@ const COLOUR = {
   land: "#0d1118",
   town: "#111620",
   green: "#0f1a1a",
-  sand: "#17171a",
+  sand: "#12161e",
   water: "#0a2438",
   stream: "#0f3048",
   building: "#171d28",
   buildingEdge: "#1f2735",
   path: "#273042",
-  minor: "#253043",
-  middle: "#33415a",
+  minor: "#303c54",
+  middle: "#3b4a66",
   major: "#4a5d7e",
   motorway: "#6a80a8",
   casing: "#090c12",
@@ -49,13 +49,31 @@ const REGULAR = ownFont("Regular");
 const MEDIUM = ownFont("Medium");
 const SEMIBOLD = ownFont("Semibold");
 
-/** English where the data has it, then any Latin spelling, then the local name. */
+/**
+ * English where the data has it, or a local name that is written in Latin
+ * letters. Otherwise nothing: `name:latin` is then the Hebrew spelled out by a
+ * machine, without its vowels, and nobody can read "hntybym hmhyrym".
+ */
 const NAME: ExpressionSpecification = [
   "coalesce",
   ["get", "name:en"],
-  ["get", "name:latin"],
-  ["get", "name"],
+  ["case", ["==", ["get", "name:latin"], ["get", "name"]], ["get", "name"], ""],
 ];
+
+/**
+ * How well known a town is. Not its class: that is what a mapper called it,
+ * and Netanya comes out below Sakhnin.
+ */
+const isWellKnown: ExpressionSpecification = [
+  "<=",
+  ["to-number", ["get", "rank"], 99],
+  6,
+];
+
+/** Where people and the point are. They are drawn by the page, which the map's labels know nothing of. */
+export const MARKS = "marks";
+/** An image of a mark's size with nothing in it. */
+export const BLANK = "blank";
 
 const width = (
   base: number,
@@ -91,9 +109,9 @@ const ROADS: readonly Road[] = [
     id: "minor",
     classes: ["minor", "service"],
     colour: COLOUR.minor,
-    minzoom: 12.5,
-    width: width(1.6, [12.5, 0.4], [15, 2.2], [18, 13]),
-    casing: width(1.6, [12.5, 0.4], [15, 3.4], [18, 15]),
+    minzoom: 12,
+    width: width(1.6, [12, 0.5], [13.5, 1.1], [15, 2.6], [18, 13]),
+    casing: width(1.6, [12, 0.5], [13.5, 1.8], [15, 3.8], [18, 15]),
   },
   {
     id: "middle",
@@ -178,7 +196,7 @@ const HALO = {
 
 function place(
   id: string,
-  classes: string[],
+  which: ExpressionSpecification,
   options: {
     minzoom: number;
     maxzoom: number;
@@ -196,10 +214,24 @@ function place(
     "source-layer": "place",
     minzoom: options.minzoom,
     maxzoom: options.maxzoom,
-    filter: classIs(...classes),
+    filter: which,
     layout: {
       "text-field": NAME,
       "text-font": options.font,
+      // Beside its place when a person or the point stands on it.
+      "text-variable-anchor-offset": [
+        "center",
+        [0, 0],
+        "top",
+        [0, 1.7],
+        "bottom",
+        [0, -1.7],
+        "left",
+        [1.8, 0],
+        "right",
+        [-1.8, 0],
+      ],
+      "text-justify": "auto",
       "text-size": options.size,
       "text-max-width": 8,
       "text-letter-spacing": options.spacing ?? 0,
@@ -214,7 +246,13 @@ function place(
 export const MAP_STYLE: StyleSpecification = {
   version: 8,
   name: "Halfway dark",
-  sources: { basemap: BASEMAP },
+  sources: {
+    basemap: BASEMAP,
+    [MARKS]: {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    },
+  },
   layers: [
     {
       id: "land",
@@ -320,7 +358,7 @@ export const MAP_STYLE: StyleSpecification = {
       type: "symbol",
       source: "basemap",
       "source-layer": "transportation_name",
-      minzoom: 13,
+      minzoom: 12,
       filter: classIs(
         "motorway",
         "trunk",
@@ -331,10 +369,10 @@ export const MAP_STYLE: StyleSpecification = {
       ),
       layout: {
         "symbol-placement": "line",
-        "symbol-spacing": 320,
+        "symbol-spacing": 260,
         "text-field": NAME,
         "text-font": REGULAR,
-        "text-size": width(1, [13, 10.5], [17, 13]),
+        "text-size": width(1, [12, 10], [17, 13]),
         "text-max-angle": 30,
         "text-padding": 4,
       },
@@ -345,6 +383,8 @@ export const MAP_STYLE: StyleSpecification = {
       type: "symbol",
       source: "basemap",
       "source-layer": "water_name",
+      // Closer in, these are fountains and ponds.
+      maxzoom: 13,
       layout: {
         "text-field": NAME,
         "text-font": ownFont("Italic"),
@@ -354,35 +394,46 @@ export const MAP_STYLE: StyleSpecification = {
       },
       paint: { "text-color": COLOUR.labelWater, ...HALO },
     },
-    place("quarter", ["suburb", "neighbourhood", "quarter"], {
-      minzoom: 12.5,
+    place("quarter", classIs("suburb", "neighbourhood", "quarter"), {
+      minzoom: 12,
       maxzoom: 17,
-      size: width(1, [12.5, 10], [16, 12.5]),
+      size: width(1, [12, 9.5], [16, 12.5]),
       colour: COLOUR.labelQuiet,
       font: MEDIUM,
       spacing: 0.08,
       upper: true,
     }),
-    place("village", ["village", "hamlet"], {
+    place("village", classIs("village", "hamlet"), {
       minzoom: 11,
       maxzoom: 16,
       size: width(1, [11, 10.5], [15, 14]),
       colour: COLOUR.label,
       font: REGULAR,
     }),
-    place("town", ["town"], {
-      minzoom: 8,
+    place("town", ["all", classIs("city", "town"), ["!", isWellKnown]], {
+      minzoom: 7.5,
       maxzoom: 15,
       size: width(1, [8, 11], [14, 17]),
       colour: COLOUR.label,
       font: MEDIUM,
     }),
-    place("city", ["city"], {
+    place("city", ["all", classIs("city", "town"), isWellKnown], {
       minzoom: 4,
       maxzoom: 14,
       size: width(1, [4, 11], [8, 14], [13, 22]),
       colour: COLOUR.labelStrong,
       font: SEMIBOLD,
     }),
+    // Last, so that it is placed first: nothing is drawn, and labels make way.
+    {
+      id: "marks",
+      type: "symbol",
+      source: MARKS,
+      layout: {
+        "icon-image": BLANK,
+        "icon-allow-overlap": true,
+        "icon-padding": 0,
+      },
+    },
   ],
 };
