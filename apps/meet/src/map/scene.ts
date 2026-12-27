@@ -131,6 +131,7 @@ export class Scene {
   private following = true;
   private framed = "";
   private loaded = false;
+  private madeWay = "";
   private readonly credits: ReturnType<typeof setTimeout>;
 
   /** Throws when the browser can't draw a map. */
@@ -182,6 +183,19 @@ export class Scene {
     const { people, target } = this.content;
     const places: LatLng[] = people.flatMap(({ position }) => position ?? []);
     if (target !== null) places.push(target);
+    const metres =
+      (COVERED_PX *
+        METRES_PER_PIXEL *
+        Math.cos((this.map.getCenter().lat * Math.PI) / 180)) /
+      2 ** this.map.getZoom();
+    // Each change makes the map lay its labels out again, which is work for a
+    // phone. Steps of 10 m and of a tenth of a zoom are finer than anyone sees.
+    const key = JSON.stringify([
+      places.map(({ lat, lng }) => [lat.toFixed(4), lng.toFixed(4)]),
+      this.map.getZoom().toFixed(1),
+    ]);
+    if (key === this.madeWay) return;
+    this.madeWay = key;
     this.map.getSource<GeoJSONSource>(MARKS)?.setData({
       type: "FeatureCollection",
       features: places.map((place) => ({
@@ -190,11 +204,6 @@ export class Scene {
         geometry: { type: "Point", coordinates: lngLat(place) },
       })),
     });
-    const metres =
-      (COVERED_PX *
-        METRES_PER_PIXEL *
-        Math.cos((this.map.getCenter().lat * Math.PI) / 180)) /
-      2 ** this.map.getZoom();
     for (const [layer, filter] of townFilters(places.map(lngLat), metres)) {
       this.map.setFilter(layer, filter);
     }
