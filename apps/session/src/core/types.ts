@@ -32,7 +32,7 @@ export const LIMITS = {
   messages: { burst: 30, perSecond: 1 },
   /** A connection that goes on after this many were dropped is closed. */
   dropped: 100,
-  /** Searches for a point in one session. */
+  /** Searches for a point in one session, and as many questions about places. */
   searches: { burst: 5, perSecond: 0.2 },
   /** Places offered beside one point. */
   places: 6,

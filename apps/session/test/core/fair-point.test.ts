@@ -220,10 +220,13 @@ describe("asking for places", () => {
       PLACE,
       PLACE,
       { ...PLACE, id: "osm:n5", kind: "volcano", name: "Two\n  lines" },
+      // Half of a pair, which no web address can hold.
+      { ...PLACE, id: "osm:n6", mapsQuery: "bar \ud83c" },
     ];
     expect(await listed({ ...NEAR, places })).toMatchObject([
       { id: "osm:n123", kind: "cafe" },
       { id: "osm:n5", kind: "place", name: "Two lines" },
+      { id: "osm:n6", mapsQuery: "bar \ufffd" },
     ]);
   });
 

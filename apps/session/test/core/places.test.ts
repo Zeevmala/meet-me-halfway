@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { searchWanted } from "../../src/core/meeting";
 import { placesWanted } from "../../src/core/places";
-import { snapshotOf } from "../../src/core/session";
+import { restore, snapshotOf } from "../../src/core/session";
 import {
   LIMITS,
   type MeetingPoint,
@@ -168,6 +168,18 @@ describe("the list", () => {
     sim.apply({ kind: "places", ...late, list: [place("osm:n1")] });
     expect(stateOf(sim)).toMatchObject({ seq, places: null });
   });
+});
+
+it("is empty in a session stored before there were places", () => {
+  const { places: _none, ...old } = stateOf(withPoint());
+  const sim = withPoint();
+  sim.runtime = restore(old as SessionState, [
+    { conn: "a", memberId: "m1" },
+    { conn: "b", memberId: "m2" },
+  ]);
+  sim.send("a", { t: "position", ...TEL_AVIV });
+  expect(shown(sim)).toEqual([]);
+  expect(wanted(sim)).not.toBeNull();
 });
 
 describe("suggesting a listed place", () => {

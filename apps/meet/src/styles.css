@@ -61,6 +61,8 @@ body {
   bottom: 0;
   max-height: 72dvh;
   overflow-y: auto;
+  /* Clear of the buttons that stay in view below a list. */
+  scroll-padding-bottom: 84px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -90,6 +92,15 @@ h1 {
   letter-spacing: -0.018em;
   text-wrap: balance;
   overflow-wrap: anywhere;
+}
+
+h1:focus {
+  outline: none;
+}
+
+/* A wrapper that takes no part in the layout. */
+.as-is {
+  display: contents;
 }
 
 .lead a {

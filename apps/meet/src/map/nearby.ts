@@ -183,7 +183,6 @@ export async function nameOf(
   const around = await look(AROUND);
   const [first] = around;
   if (first === undefined) return null;
-  const whole = around.find(({ isPart }) => !isPart);
   if (first.isPart && isClose(first)) return withTown(first, around);
   const isInTown =
     first.isPart ||
@@ -192,7 +191,8 @@ export async function nameOf(
     ? (await look(INSIDE)).find((named) => named.isPart && isClose(named))
     : undefined;
   if (part !== undefined) return withTown(part, around);
-  return (whole ?? first).name;
+  // The town the nearest part is in, and not the nearest town: that can be the next one.
+  return (first.isPart ? (townOf(first, around) ?? first) : first).name;
 }
 
 function withTown(part: Named, around: readonly Named[]): string {

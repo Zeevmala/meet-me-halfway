@@ -15,7 +15,7 @@ A phone can't: the question carries a secret, and both phones have to see one li
 - `placesWanted(state, now)` in `src/core/places.ts` is a pure function of the record. It wants places once for each travel-time point, after the point is on the screens. Never for the middle by distance, while someone is asked, or once a place is agreed. After a failure it asks again when the next message comes 30 s later or more.
 - The list is stored with the point and the people it is for. When either changes it is gone, in the same step, so a list is never beside another point. A point that was kept keeps its list, so rows don't move under a finger.
 - An answer goes through the reducer as an input (`places`). One for an earlier point, or for people as they no longer are, is dropped.
-- A search never waits for places, and the point can't fail because of them.
+- A session's search never waits for its places, and the point can't fail because of them. The two do share the service's workers: a question about places takes about 0.1 s there (pull request 143), and a session may ask as often as it may search.
 - An answer the session can't read counts as a failure. A single place it can't read is left out. An unknown kind is shown as "Place".
 
 Protocol version 1 is extended in place, as before: `snapshot.places`, `propose.placeId`, and `venue` on a proposal and on the agreed place.
@@ -30,7 +30,7 @@ The phone sends the place's coordinates and its `id`. The object fills in what i
 
 - The button is on the midpoint's own screen only, and only when there is something behind it.
 - The list replaces the sheet, with the first place picked. "Back to the midpoint" is always there. The map moves in to the midpoint and the places. They are dots, and the picked one is larger. The midpoint's mark never moves to a place that is only picked.
-- When the picked place is no longer offered, the list closes. Nobody suggests a place they didn't pick.
+- When the picked place is no longer offered, the list closes. For 0.6 s after that no button takes a tap, because a finger on its way to one would find another there.
 - A place is called by its English name. Without one it is what it is and what the sign says ("Café · קפה נחת"), or else only what it is ("Bench").
 - "No extra time" is under half a minute for everyone. Otherwise it says who pays: "+3 min for Noa". A shorter trip for one person isn't mentioned.
 - "Look it up" opens Google Maps, which has the opening hours, the photos and the opinions this app doesn't.
@@ -38,7 +38,7 @@ The phone sends the place's coordinates and its `id`. The object fills in what i
 
 ## A neighborhood's name
 
-The midpoint's "Near Sarona Gardens" used to take the nearest name, however far. A part of a city is now named only within 800 m, ten minutes on foot. Beyond that the city's name stands alone.
+The midpoint's "Near Sarona Gardens" used to take the nearest name, however far. A part of a city is now named only within 800 m, ten minutes on foot. Beyond that it is the name of the city that part is in. Where two cities touch and the map doesn't say which, the part's own name stays.
 
 ## How it is checked
 

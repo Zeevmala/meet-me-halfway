@@ -268,9 +268,12 @@ export class Scene {
       this.target.moveTo(target);
       this.target.body.classList.toggle("is-agreed", target.agreed);
     }
+    const isListNew = content.spots.length > 0 && this.spots.size === 0;
     this.showSpots(content.spots);
     this.makeWay();
-    this.frame(false);
+    // Whoever opens the list wants to see what is on it, also after moving the map.
+    if (isListNew) this.follow(true);
+    else this.frame(false);
   }
 
   /** Small dots, named in the list beside the map. */

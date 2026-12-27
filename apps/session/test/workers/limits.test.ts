@@ -160,4 +160,42 @@ describe("searches", () => {
       expect(asked.length).toBeLessThanOrEqual(LIMITS.searches.burst + 2);
     },
   );
+
+  it("are as many for places, also when the point stays", async () => {
+    let askedPlaces = 0;
+    env.FAIR_POINT_URL = "https://fair-point.test";
+    env.FAIR_POINT_TOKEN = "secret";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const call = new Request(input, init);
+      const { people, point } = await call.json<{
+        people: { id: string }[];
+        point?: unknown;
+      }>();
+      const common = { v: 1, basis: "free-flow", dataDate: null };
+      if (call.url.endsWith("/v1/places")) {
+        askedPlaces += 1;
+        return Response.json({ ...common, point, places: [] });
+      }
+      return Response.json({
+        ...common,
+        kept: false,
+        point: { lat: 32.44, lng: 34.91 },
+        people: people.map(({ id }) => ({ id, seconds: 2400 })),
+      });
+    });
+    const link = await createSession();
+    const { client: dana } = await join(link, 1, "Dana");
+    const { client: noa } = await join(link, 2, "Noa");
+    dana.send({ t: "position", ...TEL_AVIV });
+    noa.send({ t: "position", ...HAIFA });
+    await vi.waitFor(() => expect(askedPlaces).toBe(1));
+    // There and back again: the point still stands, and its list is gone.
+    for (let i = 0; i < 12; i++) {
+      dana.send({ t: "mode", mode: "walking" });
+      dana.send({ t: "mode", mode: "driving" });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    expect(askedPlaces).toBeGreaterThan(1);
+    expect(askedPlaces).toBeLessThanOrEqual(LIMITS.searches.burst + 1);
+  });
 });

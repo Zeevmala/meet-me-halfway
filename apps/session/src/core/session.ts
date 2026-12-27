@@ -119,7 +119,8 @@ export function restore(
       memberId !== null && ids.has(memberId) ? memberId : null,
     );
   }
-  return { state, bindings };
+  // Compatibility: a record from before there were places has none.
+  return { state: { ...state, places: state.places ?? null }, bindings };
 }
 
 /** The member a token speaks for, or null. */

@@ -20,6 +20,9 @@ import { useScreenOn } from "./screen-on";
 /** With no answer from the session, the map is there all the same after this. */
 const MAP_AT_LATEST_MS = 4000;
 
+/** A list that closed by itself leaves other buttons where its own were. A tap already on its way is over by then. */
+const SETTLE_MS = 600;
+
 const EMPTY: SceneContent = { people: [], target: null, spots: [] };
 
 /** The map behind everything. Its code is large, and is loaded once the sheet says something. */
@@ -197,14 +200,29 @@ function SessionSheet({
     if (isOpen) onOpened();
   }, [isOpen, onOpened]);
 
-  // The list of places is open while one of them is picked. When that one is no
-  // longer offered, it closes: nobody suggests a place they did not pick.
+  // The list of places is open while one of them is picked, and closes when that
+  // one is no longer offered.
   const [pick, setPick] = useState<string | null>(null);
   const offers = shown.screen === "meet" ? shown.offers : [];
   const picked = offers.find(({ place }) => place.id === pick) ?? null;
+  // It then closes under a finger that may be on its way to a button, and
+  // another button is there now. So for a moment nothing can be pressed.
+  const isSettling = pick !== null && picked === null;
   useEffect(() => {
-    if (picked === null) setPick(null);
-  }, [picked]);
+    if (!isSettling) return;
+    const timer = setTimeout(() => setPick(null), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [isSettling]);
+  const meeting = useRef<HTMLDivElement>(null);
+  const isListOpen = picked !== null;
+  const wasListOpen = useRef(false);
+  useEffect(() => {
+    // The focus was in the list. It goes to what the sheet says instead.
+    if (wasListOpen.current && !isListOpen) {
+      meeting.current?.querySelector("h1")?.focus();
+    }
+    wasListOpen.current = isListOpen;
+  }, [isListOpen]);
 
   useEffect(() => {
     if (shown.screen !== "meet") {
@@ -263,14 +281,24 @@ function SessionSheet({
             </p>
           )}
           {picked === null ? (
-            <MeetSheet
-              view={shown}
-              url={session.url}
-              location={location}
-              onSend={(message) => session.link.send(message)}
-              onLocate={() => session.locator.start()}
-              onPlaces={() => setPick(offers[0]?.place.id ?? null)}
-            />
+            <div
+              ref={meeting}
+              className="as-is"
+              onClickCapture={(event) => {
+                if (!isSettling) return;
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+            >
+              <MeetSheet
+                view={shown}
+                url={session.url}
+                location={location}
+                onSend={(message) => session.link.send(message)}
+                onLocate={() => session.locator.start()}
+                onPlaces={() => setPick(offers[0]?.place.id ?? null)}
+              />
+            </div>
           ) : (
             <PlacesSheet
               offers={offers}

@@ -390,7 +390,7 @@ export function MeetSheet({
   return (
     <>
       <header aria-live="polite">
-        <h1>{title}</h1>
+        <h1 tabIndex={-1}>{title}</h1>
         {venue !== null && (
           <p className="where">
             <PlaceName venue={venue} />

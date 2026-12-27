@@ -99,7 +99,11 @@ const QUERY_LENGTH = 300;
 /** A name or a search text as it can be shown: without line breaks and the like, and never empty. */
 function readText(value: unknown, length: number): string | null {
   if (typeof value !== "string") return null;
-  const text = value.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
+  // A half of a surrogate pair can't be put in a web address.
+  const text = value
+    .replace(/\p{Cs}/gu, "\ufffd")
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ")
+    .trim();
   return text === "" ? null : [...text].slice(0, length).join("");
 }
 

@@ -82,6 +82,7 @@ export class SessionObject extends DurableObject {
   /** Whether places are being asked for. One question at a time, and never in the way of a search. */
   private askingPlaces = false;
   private readonly searches = new Allowance(LIMITS.searches, Date.now());
+  private readonly placeSearches = new Allowance(LIMITS.searches, Date.now());
   private readonly traffic = new Map<string, Traffic>();
   /** One for each connection that has not shown the key. Cleared as soon as it has: a timer keeps the object from hibernating. */
   private readonly patience = new Map<string, ReturnType<typeof setTimeout>>();
@@ -312,7 +313,7 @@ export class SessionObject extends DurableObject {
     }
   }
 
-  /** Ask for the places beside the point, once it is on the screens. There is one question to a point, so searches limit these too. */
+  /** Ask for the places beside the point, once it is on the screens. */
   private async findPlaces(): Promise<void> {
     if (this.askingPlaces) return;
     this.askingPlaces = true;
@@ -321,6 +322,12 @@ export class SessionObject extends DurableObject {
         const { state } = this.runtime;
         const wanted = state && placesWanted(state, Date.now());
         if (!wanted) return;
+        const wait = this.placeSearches.wait(Date.now());
+        if (wait > 0) {
+          await pause(wait);
+          continue;
+        }
+        this.placeSearches.take(Date.now());
         const { point, origins } = wanted;
         const list = await findPlaces(
           origins,
