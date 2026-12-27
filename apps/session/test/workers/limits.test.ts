@@ -7,6 +7,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLOSE, LIMITS } from "../../src/core/types";
 import {
+  type Client,
   connect,
   createSession,
   dial,
@@ -45,12 +46,17 @@ describe("connections that have not shown the key", () => {
   it("are capped, and never take a member's place", async () => {
     const link = await createSession();
     const { client: dana } = await join(link, 1, "Dana");
-    const first = await dial(link);
-    for (let i = 1; i < LIMITS.strangers; i++) await dial(link);
-    expect(first.closeCode).toBeNull();
+    const silent: Client[] = [];
+    for (let i = 0; i < LIMITS.strangers; i++) silent.push(await dial(link));
     const last = await dial(link);
-    expect(await first.closed()).toBe(NOTHING_HERE.code);
-    expect(first.messages).toEqual(NOTHING_HERE.said);
+    // Opened in the same millisecond, any of them can be the oldest.
+    await vi.waitFor(() => {
+      const closed = silent.filter(({ closeCode }) => closeCode !== null);
+      expect(closed.map(({ closeCode }) => closeCode)).toEqual([
+        NOTHING_HERE.code,
+      ]);
+      expect(closed[0]?.messages).toEqual(NOTHING_HERE.said);
+    });
 
     last.send({ t: "open", key: link.key });
     expect((await last.take("hello")).roster).toHaveLength(1);
