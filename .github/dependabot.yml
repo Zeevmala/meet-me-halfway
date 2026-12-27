@@ -64,6 +64,17 @@ updates:
     groups:
       npm-meet:
         patterns: ["*"]
+  # The fair point service. An osrm-bindings update makes the kept routing data
+  # invalid; the workflow then builds it again, because the requirements are
+  # part of the data's cache key.
+  - package-ecosystem: "pip"
+    directory: "/apps/fair-point"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 1
+    groups:
+      pip-fair-point:
+        patterns: ["*"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

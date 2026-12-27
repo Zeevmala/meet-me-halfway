@@ -1,0 +1,8 @@
+.venv/
+data/
+*.osm.pbf
+__pycache__/
+.hypothesis/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/

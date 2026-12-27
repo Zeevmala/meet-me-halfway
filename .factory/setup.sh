@@ -14,3 +14,10 @@ for dir in "$APP_DIR" apps/session apps/meet; do
     fi
   )
 done
+
+# apps/fair-point is Python. Its environment stays in its own folder.
+(
+  cd apps/fair-point
+  python3 -m venv .venv
+  .venv/bin/python -m pip install --disable-pip-version-check -q -r requirements-dev.txt
+)

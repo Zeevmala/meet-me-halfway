@@ -35,6 +35,17 @@ export CI=true
   npm run build
 )
 
+# The fair point service (docs/designs/2026-12-26-fair-point-service.md). Its tests build routing
+# data for a made-up town, so they need no download. The checks on Israel's data stay in
+# .github/workflows/fair-point.yml.
+(
+  cd apps/fair-point
+  .venv/bin/ruff format --check .
+  .venv/bin/ruff check .
+  .venv/bin/mypy
+  .venv/bin/python -m pytest -q
+)
+
 # Security rules are where the participant cap and read restrictions live, so they gate too.
 # Compatibility: firebase-tools 15 needs Java 21; GitHub's Ubuntu runners ship it beside the default JDK.
 if [ -n "${JAVA_HOME_21_X64:-}" ]; then

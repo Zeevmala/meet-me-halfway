@@ -1,0 +1,9 @@
+*
+!requirements.txt
+!gunicorn.conf.py
+!fair_point
+!data
+**/__pycache__
+fair_point/check.py
+fair_point/build_data.py
+fair_point/street_points.py

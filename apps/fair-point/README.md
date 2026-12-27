@@ -1,0 +1,107 @@
+# Fair point service
+
+Takes two people's locations and travel modes and returns one point on a street that is fair by travel time, with each person's time to it. Stateless: it stores and logs no location. OSRM runs inside it, with one dataset per travel mode, built from OpenStreetMap.
+
+Design and the reasons: [`docs/designs/2026-12-26-fair-point-service.md`](../../docs/designs/2026-12-26-fair-point-service.md). Nothing here is deployed.
+
+## Run it
+
+The image holds the code and the data, so running it is one step on any host that runs containers:
+
+```bash
+docker run -p 8080:8080 -e FAIR_POINT_TOKEN=<a secret of 24 characters or more> <image>
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `FAIR_POINT_TOKEN` | none, required | The secret callers send as `Authorization: Bearer` |
+| `WEB_CONCURRENCY` | 2 | Worker processes. Each answers one request at a time |
+| `PORT` | 8080 | Port to listen on |
+
+To get an image: run the **Fair point CI** workflow by hand on `main` with "publish" ticked. It builds this week's Israel data, holds the image to the design's lines and pushes it to `ghcr.io/zeevmala/meet-me-halfway-fair-point`, tagged with the date of the map data and the commit.
+
+## HTTP format, version 1
+
+`POST /v1/fair-point`
+
+```json
+{
+  "people": [
+    { "id": "m1", "lat": 32.0853, "lng": 34.7818, "mode": "driving" },
+    { "id": "m2", "lat": 32.794, "lng": 34.9896, "mode": "walking" }
+  ],
+  "current": { "lat": 32.4412, "lng": 34.9101 }
+}
+```
+
+- `people`: 2 to 5, each with an `id` (1 to 64 characters, unique, echoed back), WGS84 degrees and a `mode`: `driving`, `cycling` or `walking`.
+- `current`: optional. The point on screen now, as the last answer gave it. It is returned again unless a new point makes the longest trip at least 60 s and 5% shorter.
+- Any other field is refused.
+
+```json
+{
+  "v": 1,
+  "point": { "lat": 32.4412, "lng": 34.9101 },
+  "people": [
+    { "id": "m1", "seconds": 2410 },
+    { "id": "m2", "seconds": 2385 }
+  ],
+  "kept": true,
+  "basis": "free-flow",
+  "dataDate": "2026-12-25"
+}
+```
+
+(The numbers show the shape. They are not measured.) `seconds` is one way, from that person to the point, in their mode, without traffic.
+
+| Status | Body | Meaning |
+| --- | --- | --- |
+| 400 | `{"error": "bad-request"}` | The body does not match this format |
+| 401 | `{"error": "unauthorized"}` | Missing or wrong token |
+| 422 | `{"error": "outside-area", "id": "m1"}` | That person is more than 500 m from a road of the map data |
+| 422 | `{"error": "no-fair-point"}` | No street between them that everyone can reach |
+
+`GET /healthz` answers `{"ok": true, "dataDate": "..."}` once the data is open. It needs no token.
+
+## Work on it
+
+From `apps/fair-point`, with Python 3.13:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/ruff format --check . && .venv/bin/ruff check .
+.venv/bin/mypy
+.venv/bin/python -m pytest -q
+```
+
+The tests build OSRM datasets for a small made-up town, so they need no download. Compatibility: `osrm-bindings` has wheels for Linux and for Macs with Apple silicon; on Windows run this in WSL.
+
+Build the Israel data and hold a running service to the design's lines:
+
+```bash
+python -m fair_point.build_data --pbf israel-and-palestine-latest.osm.pbf --out data
+docker build -t fair-point . && FAIR_POINT_TOKEN=<secret> ./run-for-check.sh fair-point
+FAIR_POINT_TOKEN=<secret> python -m fair_point.check accuracy --url http://127.0.0.1:8080 --data data --out accuracy
+```
+
+## Layout
+
+```
+fair_point/
+  geo.py            distances and the middle by distance
+  candidates.py     the middle zone and thinning to a lattice
+  fairness.py       the rule: shortest longest trip, a tolerance, then the lowest average
+  engine.py         OSRM tables, with how far OSRM moved each place
+  search.py         coarse to fine over the candidates
+  contract.py       the HTTP format
+  app.py            the WSGI application
+  data.py           the data folder and its manifest
+  street_points.py  candidates out of an OpenStreetMap extract (build only)
+  build_data.py     extract to data folder (build only)
+  check.py          accuracy and speed of a running service on real data
+```
+
+## Data
+
+Map data © OpenStreetMap contributors, available under the Open Database License (ODbL) 1.0: https://www.openstreetmap.org/copyright. The extract is Geofabrik's Israel and Palestine. The routing data in the image is a database derived from it and is under the same licence. Whatever shows a point from this service has to show the attribution.

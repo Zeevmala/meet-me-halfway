@@ -1,0 +1,173 @@
+"""The HTTP format, version 1, against the WSGI application."""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+from typing import Any, cast
+from wsgiref.util import setup_testing_defaults
+
+import pytest
+
+from fair_point.app import create_app
+from fair_point.contract import MAX_BODY_BYTES
+from fair_point.data import RoutingData
+from fair_point.engine import Table
+from fair_point.geo import Points
+
+from .conftest import ISLAND, SOUTH, WEST
+
+TOKEN = "a-test-token-of-enough-length"
+A: dict[str, Any] = {"id": "m1", "lat": SOUTH + 0.01, "lng": WEST + 0.01, "mode": "driving"}
+B: dict[str, Any] = {"id": "m2", "lat": SOUTH + 0.04, "lng": WEST + 0.04, "mode": "walking"}
+
+
+class Client:
+    """Calls the application the way a WSGI server does."""
+
+    def __init__(self, town: RoutingData) -> None:
+        self.app = create_app(town.street_points, town.times, "2026-12-25", TOKEN)
+
+    def call(
+        self,
+        body: bytes = b"",
+        method: str = "POST",
+        path: str = "/v1/fair-point",
+        token: str | None = TOKEN,
+    ) -> tuple[int, dict[str, Any]]:
+        environ: dict[str, Any] = {
+            "REQUEST_METHOD": method,
+            "PATH_INFO": path,
+            "CONTENT_LENGTH": str(len(body)),
+            "wsgi.input": io.BytesIO(body),
+        }
+        if token is not None:
+            environ["HTTP_AUTHORIZATION"] = f"Bearer {token}"
+        setup_testing_defaults(environ)
+        seen: list[Any] = []
+        chunks = self.app(
+            environ, cast(Any, lambda status, headers: seen.append((status, headers)))
+        )
+        status, headers = seen[0]
+        payload = b"".join(chunks)
+        assert dict(headers)["Content-Length"] == str(len(payload))
+        assert dict(headers)["Cache-Control"] == "no-store"
+        return int(status.split()[0]), json.loads(payload)
+
+    def ask(self, value: object) -> tuple[int, dict[str, Any]]:
+        return self.call(json.dumps(value).encode())
+
+
+@pytest.fixture(scope="module")
+def client(town: RoutingData) -> Client:
+    return Client(town)
+
+
+def test_two_people_get_a_point_and_a_time_each(client: Client) -> None:
+    status, answer = client.ask({"people": [A, B]})
+    assert status == 200
+    assert set(answer) == {"v", "point", "people", "kept", "basis", "dataDate"}
+    assert (answer["v"], answer["basis"], answer["kept"]) == (1, "free-flow", False)
+    assert answer["dataDate"] == "2026-12-25"
+    assert set(answer["point"]) == {"lat", "lng"}
+    assert SOUTH < answer["point"]["lat"] < SOUTH + 0.06
+    assert [person["id"] for person in answer["people"]] == ["m1", "m2"]
+    assert all(type(person["seconds"]) is int for person in answer["people"])
+
+
+def test_the_last_point_sent_back_is_held_exactly(client: Client) -> None:
+    _, first = client.ask({"people": [A, B]})
+    status, second = client.ask({"people": [A, B], "current": first["point"]})
+    assert status == 200
+    assert second["kept"] is True and second["point"] == first["point"]
+    assert second["people"] == first["people"]
+
+
+def person(**changes: object) -> dict[str, object]:
+    return {**A, **changes}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        [],
+        {},
+        {"people": {}},
+        {"people": [A]},
+        {"people": [A, A]},
+        {"people": [person(id=str(n)) for n in range(6)]},
+        {"people": [A, B], "extra": 1},
+        {"people": [A, B], "current": None},
+        {"people": [A, B], "current": {"lat": 32.0}},
+        {"people": [A, person(id="m2", name="Dana")]},
+        {"people": [A, person(id="")]},
+        {"people": [A, person(id="x" * 65)]},
+        {"people": [A, person(id=2)]},
+        {"people": [A, person(id="m2", mode="transit")]},
+        {"people": [A, person(id="m2", mode=["driving"])]},
+        {"people": [A, person(id="m2", lat="32")]},
+        {"people": [A, person(id="m2", lat=True)]},
+        {"people": [A, person(id="m2", lat=90.1)]},
+        {"people": [A, person(id="m2", lng=-180.1)]},
+        {"people": [A, person(id="m2", lat=float("nan"))]},
+        {"people": [A, person(id="m2", lat=float("inf"))]},
+        {"people": [A, person(id="m2", lat=10**400)]},
+    ],
+)
+def test_anything_else_is_a_bad_request(client: Client, value: object) -> None:
+    assert client.ask(value) == (400, {"error": "bad-request"})
+
+
+def test_a_valid_body_over_the_limit_is_a_bad_request(client: Client) -> None:
+    body = json.dumps({"people": [A, B]}).encode()
+    assert client.call(body.ljust(MAX_BODY_BYTES))[0] == 200
+    assert client.call(body.ljust(MAX_BODY_BYTES + 1)) == (400, {"error": "bad-request"})
+
+
+@pytest.mark.parametrize("body", [b"", b"{", b"\xff\xfe", b"[" * 4000, b" " * (MAX_BODY_BYTES + 1)])
+def test_a_body_that_is_not_json_is_a_bad_request(client: Client, body: bytes) -> None:
+    assert client.call(body) == (400, {"error": "bad-request"})
+
+
+@pytest.mark.parametrize("token", [None, "", "wrong", TOKEN + "x", TOKEN[:-1], "é"])
+def test_a_wrong_token_is_refused_before_the_body_is_read(
+    client: Client, token: str | None
+) -> None:
+    assert client.call(b"{", token=token) == (401, {"error": "unauthorized"})
+
+
+def test_someone_outside_the_map_is_named(client: Client) -> None:
+    paris = person(id="m2", lat=48.85, lng=2.35)
+    assert client.ask({"people": [A, paris]}) == (422, {"error": "outside-area", "id": "m2"})
+    cut_off = person(id="m1", lat=ISLAND[1], lng=ISLAND[0] + 0.0005)
+    assert client.ask({"people": [cut_off, B]}) == (422, {"error": "outside-area", "id": "m1"})
+
+
+def test_health_needs_no_token_and_other_routes_do_not_exist(client: Client) -> None:
+    health = {"ok": True, "dataDate": "2026-12-25"}
+    assert client.call(method="GET", path="/healthz", token=None) == (200, health)
+    assert client.call(method="POST", path="/healthz")[0] == 405
+    assert client.call(method="GET")[0] == 405
+    assert client.call(path="/v1/other")[0] == 404
+
+
+def test_a_failure_is_logged_without_anyones_location(
+    town: RoutingData, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Broken:
+        def table(self, mode: str, origins: Points, targets: Points) -> Table:
+            raise RuntimeError("engine stopped")
+
+    client = Client(town)
+    client.app = create_app(town.street_points, Broken(), None, TOKEN)
+    with caplog.at_level(logging.DEBUG):
+        assert client.ask({"people": [A, B]}) == (500, {"error": "internal"})
+    assert "engine stopped" in caplog.text
+    for secret in (str(A["lat"]), str(A["lng"]), str(B["lat"]), TOKEN):
+        assert secret not in caplog.text
+
+
+def test_a_short_token_stops_the_service_from_starting(town: RoutingData) -> None:
+    with pytest.raises(ValueError, match="token"):
+        create_app(town.street_points, town.times, None, "short")
