@@ -11,6 +11,7 @@ from hypothesis.extra.numpy import arrays
 
 from fair_point.candidates import near_any, thin_to_count, thin_to_lattice, within_each
 from fair_point.geo import Points, centre_of, distances_m
+from fair_point.keep_out import Ground
 
 unit = st.floats(0, 1)
 
@@ -69,8 +70,8 @@ def test_thinning_to_a_count_never_exceeds_it(points: Points, limit: int) -> Non
     assert (spacing == 100.0) == (len(points) <= limit)
 
 
-def test_thinning_to_a_count_uses_most_of_it(open_ground: Points) -> None:
-    kept, _ = thin_to_count(open_ground, 600, 100.0)
+def test_thinning_to_a_count_uses_most_of_it(open_ground: Ground) -> None:
+    kept, _ = thin_to_count(open_ground.street_points, 600, 100.0)
     assert 400 <= len(kept) <= 600
 
 

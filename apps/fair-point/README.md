@@ -61,7 +61,13 @@ To get an image: run the **Fair point CI** workflow by hand on `main` with "publ
 | 422 | `{"error": "outside-area", "id": "m1"}` | That person is more than 500 m from a road of the map data |
 | 422 | `{"error": "no-fair-point"}` | No street between them that everyone can reach |
 
-`GET /healthz` answers `{"ok": true, "dataDate": "..."}` once the data is open. It needs no token.
+`GET /healthz` answers `{"ok": true, "dataDate": "...", "keepOut": "..."}` once the data is open. It needs no token. `keepOut` is the name of the areas in force (below).
+
+## Where no point may be
+
+The point never lies in the West Bank or Gaza (`docs/designs/2026-12-27-keep-out-areas.md`). `fair_point/keep_out.geojson` holds the areas, and the service does not start without a valid one. To change the line, replace that file and its `tests/fixtures/keep_out_<name>.json`, and start the service again. The routing data does not have to be built again.
+
+The rule is about where the point lies. People inside the areas still get a point, outside them, and a route may pass through.
 
 ## Work on it
 
@@ -90,6 +96,8 @@ FAIR_POINT_TOKEN=<secret> python -m fair_point.check accuracy --url http://127.0
 ```
 fair_point/
   geo.py            distances and the middle by distance
+  keep_out.py       the areas no point may lie in, and the ground left without them
+  keep_out.geojson  those areas
   candidates.py     the middle zone and thinning to a lattice
   fairness.py       the rule: shortest longest trip, a tolerance, then the lowest average
   engine.py         OSRM tables, with how far OSRM moved each place
@@ -104,4 +112,4 @@ fair_point/
 
 ## Data
 
-Map data © OpenStreetMap contributors, available under the Open Database License (ODbL) 1.0: https://www.openstreetmap.org/copyright. The extract is Geofabrik's Israel and Palestine. The routing data in the image is a database derived from it and is under the same licence. Whatever shows a point from this service has to show the attribution.
+Map data © OpenStreetMap contributors, available under the Open Database License (ODbL) 1.0: https://www.openstreetmap.org/copyright. The extract is Geofabrik's Israel and Palestine. The routing data in the image is a database derived from it and is under the same licence. Whatever shows a point from this service has to show the attribution. `fair_point/keep_out.geojson` is derived from OpenStreetMap by way of Overture Maps, under the same licence; the file names its source.

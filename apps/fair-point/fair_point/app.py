@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from .contract import MAX_BODY_BYTES, BadRequest, read_request, write_answer
 from .data import open_data
 from .engine import TravelTimes
-from .geo import Points
+from .keep_out import IN_FORCE, Ground, KeepOut
 from .search import NoFairPoint, OutsideArea, find_fair_point
 
 if TYPE_CHECKING:
@@ -54,7 +54,7 @@ def _read_body(environ: WSGIEnvironment) -> bytes:
 
 
 def create_app(
-    street_points: Points, times: TravelTimes, data_date: str | None, token: str
+    ground: Ground, times: TravelTimes, data_date: str | None, token: str
 ) -> WSGIApplication:
     """The application over data that is already open.
 
@@ -68,7 +68,7 @@ def create_app(
         if path == "/healthz":
             if method != "GET":
                 return 405, {"error": "method-not-allowed"}
-            return 200, {"ok": True, "dataDate": data_date}
+            return 200, {"ok": True, "dataDate": data_date, "keepOut": ground.keep_out.name}
         if path != "/v1/fair-point":
             return 404, {"error": "not-found"}
         if method != "POST":
@@ -77,7 +77,7 @@ def create_app(
             return 401, {"error": "unauthorized"}
         try:
             request = read_request(_read_body(environ))
-            point = find_fair_point(request.people, street_points, times, current=request.current)
+            point = find_fair_point(request.people, ground, times, current=request.current)
         except BadRequest:
             return 400, {"error": "bad-request"}
         except OutsideArea as error:
@@ -109,7 +109,7 @@ def create_app(
 
 def app_from_env() -> WSGIApplication:
     """What gunicorn runs: data from ``FAIR_POINT_DATA``, the secret from ``FAIR_POINT_TOKEN``."""
-    data = open_data(Path(os.environ["FAIR_POINT_DATA"]))
+    data = open_data(Path(os.environ["FAIR_POINT_DATA"]), KeepOut.read(IN_FORCE))
     return create_app(
-        data.street_points, data.times, data.manifest.data_date, os.environ["FAIR_POINT_TOKEN"]
+        data.ground, data.times, data.manifest.data_date, os.environ["FAIR_POINT_TOKEN"]
     )

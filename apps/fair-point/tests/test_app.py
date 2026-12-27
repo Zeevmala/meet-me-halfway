@@ -15,6 +15,7 @@ from fair_point.contract import MAX_BODY_BYTES
 from fair_point.data import RoutingData
 from fair_point.engine import Table
 from fair_point.geo import Points
+from fair_point.keep_out import IN_FORCE, KeepOut
 
 from .conftest import ISLAND, SOUTH, WEST
 
@@ -27,7 +28,7 @@ class Client:
     """Calls the application the way a WSGI server does."""
 
     def __init__(self, town: RoutingData) -> None:
-        self.app = create_app(town.street_points, town.times, "2026-12-25", TOKEN)
+        self.app = create_app(town.ground, town.times, "2026-12-25", TOKEN)
 
     def call(
         self,
@@ -145,7 +146,7 @@ def test_someone_outside_the_map_is_named(client: Client) -> None:
 
 
 def test_health_needs_no_token_and_other_routes_do_not_exist(client: Client) -> None:
-    health = {"ok": True, "dataDate": "2026-12-25"}
+    health = {"ok": True, "dataDate": "2026-12-25", "keepOut": KeepOut.read(IN_FORCE).name}
     assert client.call(method="GET", path="/healthz", token=None) == (200, health)
     assert client.call(method="POST", path="/healthz")[0] == 405
     assert client.call(method="GET")[0] == 405
@@ -160,7 +161,7 @@ def test_a_failure_is_logged_without_anyones_location(
             raise RuntimeError("engine stopped")
 
     client = Client(town)
-    client.app = create_app(town.street_points, Broken(), None, TOKEN)
+    client.app = create_app(town.ground, Broken(), None, TOKEN)
     with caplog.at_level(logging.DEBUG):
         assert client.ask({"people": [A, B]}) == (500, {"error": "internal"})
     assert "engine stopped" in caplog.text
@@ -170,4 +171,4 @@ def test_a_failure_is_logged_without_anyones_location(
 
 def test_a_short_token_stops_the_service_from_starting(town: RoutingData) -> None:
     with pytest.raises(ValueError, match="token"):
-        create_app(town.street_points, town.times, None, "short")
+        create_app(town.ground, town.times, None, "short")
