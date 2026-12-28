@@ -163,6 +163,8 @@ The other seven kinds are in the workflow's log. Each stretch of a large park co
 | Wrong merges in 50 read by hand: at most 2 | none sure, one in doubt | holds, after three in the first run |
 | Lists with the same place twice: at most 2 in 50 | none in 92 | holds, after two in the first run |
 
+This table was taken with the Green Line as a placeholder. With the owner's municipal line (2026-12-28), points can lie in East Jerusalem, and two walkers get three named places in 81% of pairs, which holds. Both cycling is at 88%. A driver and a walker stay at 75%, and that is the one line still missed.
+
 **Why two are missed.** The workflow writes down everything it weighed for each short list, and all eleven short lists with a walker were read. In ten, at most one café, restaurant, bar or mall can be reached within the five minutes, and it was offered. The nearest café is 440 m to 2 km away, and seven of the ten are in Be'er Sheva. The eleventh is the Haifa walk that the walking routes themselves broke. So the lists show what there is, and the lines were set too high: the simulation behind them stood people at bus stops, and the check stands them on any street. The lines are left as they were, so the check stays red until the owner has said whether short lists are fine there.
 
 One list was short for another reason. A cyclist in Haifa was sent 20 minutes around for cafés 100 m from the point, because the bicycle data left out the main street between them. "Walking and cycling" in `2026-12-26-fair-point-service.md` has the cause and the fix. With it, driving and cycling is at 100%, two walkers at 62%, which holds, and no list is empty in one city. A driver and a walker stay at 75%, and that is the one line still missed.
