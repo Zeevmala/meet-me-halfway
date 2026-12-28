@@ -16,7 +16,7 @@ from .places import PlaceBook
 MANIFEST = "manifest.json"
 STREET_POINTS = "street_points.npy"
 
-PLACE_RULES = "f0a96733dc61"
+PLACE_RULES = "ae9c92b923a7"
 """A digest of the modules that decide what a place is. ``tests/test_place_rules.py`` fails until
 it matches them. The workflow keeps built data by this file's content, among others, so a changed
 rule always builds new places, and a folder built by other rules does not open."""
