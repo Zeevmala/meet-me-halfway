@@ -122,6 +122,7 @@ const PROBLEM: Partial<Record<ErrorCode, string>> = {
   "name-taken": "Someone here already has that name.",
   "session-full": "This session is full.",
   "unknown-member": "That person has left. Join with your name.",
+  "bad-message": "That didn't work. Try again.",
 };
 
 export function JoinSheet({
