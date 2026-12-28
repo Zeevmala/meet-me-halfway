@@ -53,7 +53,7 @@ class OfferRules:
 
     within_m: float = 2_000.0
     per_kind_asked: int = 6
-    longest_may_grow_s: float = 300.0
+    anyone_pays_at_most_s: float = 300.0
     offered: int = 6
     per_kind: int = 2
     single_kinds: frozenset[str] = frozenset({"bench", "parking", "fuel"})
@@ -217,11 +217,13 @@ def _pick(
 ) -> list[int]:
     """Which columns to offer: the best of each group, then the rest, cheapest first."""
     unreachable = np.isnan(to_place).any(axis=0)
-    grows = np.where(unreachable, np.inf, to_place.max(axis=0) - to_point.max())
+    # What the one who pays most pays, and not how much the longest trip grows: a driver's long
+    # trip hides a quarter of an hour more on foot for the other.
+    costs = np.where(unreachable, np.inf, (to_place - to_point).max(axis=0))
     # Whole minutes: less is neither seen on a screen nor meant by free-flow times.
-    minutes = np.maximum(0, np.floor(np.minimum(grows, 1e9) / 60.0 + 0.5))
+    minutes = np.maximum(0, np.floor(np.minimum(costs, 1e9) / 60.0 + 0.5))
     order = np.lexsort((np.arange(len(rows)), away_m, rows["standing"], minutes))
-    order = order[grows[order] <= rules.longest_may_grow_s]
+    order = order[costs[order] <= rules.anyone_pays_at_most_s]
 
     taken: list[int] = []
     of_kind: Counter[str] = Counter()

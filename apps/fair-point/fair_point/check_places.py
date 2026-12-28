@@ -24,6 +24,7 @@ SHARE_WITH_NAMED: Mapping[str, float] = {
 SHARE_TWO_CITIES = 0.6
 """The same for pairs in two cities, counting places without a name."""
 MAX_ANSWER_P95_S = 0.25
+MAX_ANYONE_PAYS_S = 300.0
 
 
 def is_named(place: Mapping[str, Any]) -> bool:
@@ -85,6 +86,13 @@ def places_summary(
         "checks": {
             "places answered": all(row["status"] == 200 for row in rows),
             "enough places": bool(enough),
+            # A second to spare: the answer's seconds are rounded.
+            "nobody pays over five minutes": all(
+                seconds <= MAX_ANYONE_PAYS_S + 1.0
+                for row in rows
+                for place in row["places"]
+                for seconds in place["extra"]
+            ),
         },
     }
 
