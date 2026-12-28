@@ -85,6 +85,12 @@ INTERCITY_EACH = 2
 BESIDE_THE_LINE_M = 3_000.0
 LINE_PAIRS = 12
 """Pairs of each kind near the areas no meeting point may lie in."""
+CLOSE_TO_THE_LINE_M = 1_000.0
+LINE_REGIONS: Mapping[str, tuple[float, float, float, float]] = {
+    "Jerusalem": (35.150, 31.705, 35.270, 31.885),
+    "Latrun": (34.960, 31.800, 35.060, 31.950),
+}
+"""Where the line runs through places people live: west, south, east, north."""
 
 
 @dataclass(frozen=True)
@@ -154,7 +160,8 @@ def _metres_to(line: Points, points: Points) -> Seconds:
 def draw_line_pairs(data: RoutingData, seed: int) -> list[Pair]:
     """Seeded pairs of drivers beside and inside the areas, 2 to 20 km apart.
 
-    They show what the rule costs, and what it leaves people with where little is allowed.
+    They show what the rule costs, and what it leaves people with where little is allowed. In
+    ``LINE_REGIONS`` both stand within a kilometre of the line, on the allowed side.
     """
     chance = random.Random(seed)
     streets = np.asarray(data.street_points)
@@ -162,12 +169,17 @@ def draw_line_pairs(data: RoutingData, seed: int) -> list[Pair]:
     if not vertices:
         return []
     inside = data.ground.keep_out.contains(streets)
-    beside = ~inside & (_metres_to(np.concatenate(vertices), streets) <= BESIDE_THE_LINE_M)
-    kinds = (
+    away = _metres_to(np.concatenate(vertices), streets)
+    beside = ~inside & (away <= BESIDE_THE_LINE_M)
+    kinds = [
         ("both beside the line", beside, beside),
         ("one inside", beside, inside),
         ("both inside", inside, inside),
-    )
+    ]
+    for name, (west, south, east, north) in LINE_REGIONS.items():
+        there = (streets >= (west, south)).all(axis=1) & (streets <= (east, north)).all(axis=1)
+        close = ~inside & there & (away <= CLOSE_TO_THE_LINE_M)
+        kinds.append((f"close to the line, {name}", close, close))
     pairs: list[Pair] = []
     for group, one, other in kinds:
         firsts, seconds = streets[one], streets[other]

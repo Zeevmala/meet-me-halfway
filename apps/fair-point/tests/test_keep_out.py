@@ -14,18 +14,32 @@ from fair_point.keep_out import IN_FORCE, BadKeepOutFile, KeepOut, allowed_groun
 
 FIXTURES = Path(__file__).with_name("fixtures")
 
-# Well inside, whatever line is drawn between Israel and the areas.
+# Inside and outside the line in force: Jerusalem's municipal line, and Latrun's no man's land
+# allowed (the owner, 2026-12-28).
 ALWAYS_INSIDE = {
     "Ramallah": (35.2034, 31.9038),
     "Nablus": (35.2610, 32.2211),
     "Hebron": (35.0998, 31.5326),
     "Ariel": (35.1700, 32.1050),
+    "Bethlehem": (35.2024, 31.7054),
+    "Ma'ale Adumim": (35.2980, 31.7770),
+    "Abu Dis": (35.2620, 31.7620),
+    "Givat Ze'ev": (35.1680, 31.8620),
+    "Modi'in Illit": (35.0420, 31.9330),
+    "Canada Park": (34.9930, 31.8410),
     "Gaza City": (34.4668, 31.5017),
     "Rafah": (34.2500, 31.2900),
 }
 ALWAYS_OUTSIDE = {
     "Tel Aviv": (34.7818, 32.0853),
     "Jerusalem, City Hall": (35.2240, 31.7795),
+    "Jerusalem, Old City": (35.2320, 31.7767),
+    "Jerusalem, Sheikh Jarrah": (35.2300, 31.7930),
+    "Jerusalem, Pisgat Ze'ev": (35.2430, 31.8260),
+    "Jerusalem, Gilo": (35.1870, 31.7320),
+    "Shilat": (35.0190, 31.9190),
+    "Lapid": (35.0320, 31.9180),
+    "Neve Shalom": (34.9800, 31.8170),
     "Haifa": (34.9896, 32.7940),
     "Be'er Sheva": (34.7913, 31.2518),
     "Kfar Saba": (34.9070, 32.1750),
