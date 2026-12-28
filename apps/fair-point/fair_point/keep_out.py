@@ -1,12 +1,13 @@
-"""Where a meeting point must never be: areas read from a file, and the ground left without them.
+"""Where people may meet and where they may stand: areas read from files, and the ground left.
 
-The owner's rule of 2026-12-27: the midpoint must never land on the West Bank or Gaza. Which
-line that means is the file's business and not this module's. ``keep_out.geojson`` beside it is
-the file in force; replacing it is the whole change. Without a valid file nothing starts.
+The owner's rules: the midpoint must never land on the West Bank or Gaza (2026-12-27), no route
+enters Gaza (2026-12-28), and midpoints stay inside Israel and on land (2026-12-28). Which lines
+that means is the files' business and not this module's. The files beside it are in force;
+replacing one is the whole change. Without valid files nothing starts.
 
-CRS: the file is WGS84 (EPSG:4326), longitude first, as GeoJSON always is. A point is tested
-against straight edges in degrees, which between two vertices of this file differ from the
-ground by far less than its margin.
+CRS: the files are WGS84 (EPSG:4326), longitude first, as GeoJSON always is. A point is tested
+against straight edges in degrees, which between two vertices of these files differ from the
+ground by far less than their margins.
 """
 
 from __future__ import annotations
@@ -22,29 +23,35 @@ import numpy.typing as npt
 
 from .geo import LonLat, Points
 
-IN_FORCE = Path(__file__).with_name("keep_out.geojson")
+KEEP_OUT = Path(__file__).with_name("keep_out.geojson")
+"""The areas no meeting point may lie in."""
 NO_ROUTES = Path(__file__).with_name("no_routes.geojson")
 """The areas no route may enter: the owner's rule of 2026-12-28, "Never in Gaza". The build takes
 their roads out of the routing data (``closed_roads.py``), so a change here needs a new build."""
+MEETING_AREA = Path(__file__).with_name("meeting_area.geojson")
+"""The land inside the outer borders and the coast, without the large lakes. Every meeting point
+lies in it. It says nothing about the West Bank and Gaza: ``KEEP_OUT`` does."""
+PEOPLE_AREA = Path(__file__).with_name("people_area.geojson")
+"""The same outline with its lakes and 500 m more: where someone may stand to be searched for."""
 
 Mask = npt.NDArray[np.bool_]
 
 
-class BadKeepOutFile(ValueError):
-    """The file does not say clearly which areas to keep out of."""
+class BadAreaFile(ValueError):
+    """The file does not say clearly which areas it means."""
 
 
 def _ring(value: object) -> Points:
     try:
         ring: Points = np.array(value, dtype=np.float64)
     except (TypeError, ValueError) as error:
-        raise BadKeepOutFile("a ring is not a list of positions") from error
+        raise BadAreaFile("a ring is not a list of positions") from error
     if ring.ndim != 2 or ring.shape[1] != 2 or len(ring) < 4:
-        raise BadKeepOutFile("a ring needs at least four positions of longitude and latitude")
+        raise BadAreaFile("a ring needs at least four positions of longitude and latitude")
     if not np.array_equal(ring[0], ring[-1]):
-        raise BadKeepOutFile("a ring is not closed")
+        raise BadAreaFile("a ring is not closed")
     if not (np.abs(ring) <= (180.0, 90.0)).all():
-        raise BadKeepOutFile("a position is not in degrees, longitude first")
+        raise BadAreaFile("a position is not in degrees, longitude first")
     return ring
 
 
@@ -53,29 +60,29 @@ def _polygons(geometry: Mapping[str, Any]) -> list[list[Points]]:
     if kind == "Polygon":
         coordinates = [coordinates]
     elif kind != "MultiPolygon":
-        raise BadKeepOutFile(f"cannot keep out of a {kind}")
+        raise BadAreaFile(f"a {kind} is not an area")
     if not isinstance(coordinates, list) or not all(isinstance(p, list) and p for p in coordinates):
-        raise BadKeepOutFile("a polygon without rings")
+        raise BadAreaFile("a polygon without rings")
     return [[_ring(ring) for ring in polygon] for polygon in coordinates]
 
 
 @dataclass(frozen=True)
-class KeepOut:
-    """Areas that no meeting point may lie in, or that no route may enter."""
+class Areas:
+    """Areas on the map. What they mean for people is up to :class:`Rules`."""
 
     name: str
     polygons: tuple[tuple[Points, ...], ...]
 
     @classmethod
-    def read(cls, path: Path) -> KeepOut:
+    def read(cls, path: Path) -> Areas:
         """Read a GeoJSON file of areas.
 
-        :raises BadKeepOutFile: when it holds no area, or anything that is not one
+        :raises BadAreaFile: when it holds no area, or anything that is not one
         """
         value = json.loads(path.read_text(encoding="utf-8"))
         features = value.get("features") if isinstance(value, dict) else None
         if not isinstance(features, list) or not features:
-            raise BadKeepOutFile("not a collection of areas")
+            raise BadAreaFile("not a collection of areas")
         polygons: list[tuple[Points, ...]] = []
         names = []
         for feature in features:
@@ -112,18 +119,49 @@ class KeepOut:
 
 
 @dataclass(frozen=True)
-class Ground:
-    """Where people may be sent. Made by :func:`allowed_ground` only.
+class Rules:
+    """Where people may meet and where they may stand, from four sets of areas.
 
-    ``no_routes`` are the areas without roads in the data. Nobody can be routed from there.
+    A meeting point lies in ``meeting_area`` and outside ``keep_out``. Someone who is looked for
+    a point stands in ``people_area`` and outside ``no_routes``.
     """
 
+    keep_out: Areas
+    no_routes: Areas
+    meeting_area: Areas
+    people_area: Areas
+
+    @classmethod
+    def in_force(cls) -> Rules:
+        """The rules of the files beside this module.
+
+        :raises BadAreaFile: when one of them does not say clearly which areas it means
+        """
+        files = (KEEP_OUT, NO_ROUTES, MEETING_AREA, PEOPLE_AREA)
+        return cls(*(Areas.read(path) for path in files))
+
+    def may_meet(self, points: Points) -> Mask:
+        """At which of these points people may be sent to meet."""
+        return self.meeting_area.contains(points) & ~self.keep_out.contains(points)
+
+    def may_meet_at(self, place: LonLat) -> bool:
+        """Whether people may be sent to meet at one place."""
+        return bool(self.may_meet(np.array([place], dtype=np.float64))[0])
+
+    def may_start_from(self, place: LonLat) -> bool:
+        """Whether someone who stands at a place is looked for a point at all."""
+        return self.people_area.holds(place) and not self.no_routes.holds(place)
+
+
+@dataclass(frozen=True)
+class Ground:
+    """Where people may be sent, and the rules it follows. Made by :func:`allowed_ground` only."""
+
     street_points: Points
-    keep_out: KeepOut
-    no_routes: KeepOut
+    rules: Rules
 
 
-def allowed_ground(street_points: Points, keep_out: KeepOut, no_routes: KeepOut) -> Ground:
-    """The street points outside every area to keep out of."""
-    allowed: Points = np.asarray(street_points)[~keep_out.contains(street_points)]
-    return Ground(allowed, keep_out, no_routes)
+def allowed_ground(street_points: Points, rules: Rules) -> Ground:
+    """The street points where people may meet."""
+    allowed: Points = np.asarray(street_points)[rules.may_meet(street_points)]
+    return Ground(allowed, rules)

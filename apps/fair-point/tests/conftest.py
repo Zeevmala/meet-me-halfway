@@ -16,7 +16,7 @@ from fair_point.candidates import thin_to_lattice
 from fair_point.data import RoutingData, open_data
 from fair_point.engine import Table
 from fair_point.geo import LonLat, Points, distances_m
-from fair_point.keep_out import IN_FORCE, Ground, KeepOut
+from fair_point.keep_out import Areas, Ground, Rules
 from fair_point.place_merge import SourcePlace
 from fair_point.place_sources import OverturePlaces
 
@@ -166,8 +166,14 @@ def town_folder(town_pbf: Path, tmp_path_factory: pytest.TempPathFactory) -> Pat
 
 @pytest.fixture(scope="session")
 def town(town_folder: Path) -> RoutingData:
-    return open_data(town_folder, KeepOut.read(IN_FORCE))
+    return open_data(town_folder, Rules.in_force())
 
+
+NO_AREA = Areas("nowhere", ())
+_CORNERS = [(-180.0, -90.0), (180.0, -90.0), (180.0, 90.0), (-180.0, 90.0), (-180.0, -90.0)]
+WORLD = Areas("world", ((np.array(_CORNERS),),))
+EVERYWHERE = Rules(NO_AREA, NO_AREA, WORLD, WORLD)
+"""Rules that allow any place."""
 
 SPEED_M_S = {"driving": 9.0, "cycling": 4.2, "walking": 1.4}
 
@@ -196,4 +202,4 @@ def open_ground() -> Ground:
     lon = chance.uniform(34.70, 34.91, 120_000)
     lat = chance.uniform(31.95, 32.13, 120_000)
     points = thin_to_lattice(np.column_stack([lon, lat]), 100.0)
-    return Ground(points, KeepOut("none", ()), KeepOut("none", ()))
+    return Ground(points, EVERYWHERE)

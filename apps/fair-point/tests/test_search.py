@@ -12,7 +12,7 @@ from hypothesis import strategies as st
 from fair_point.engine import Table
 from fair_point.fairness import longest_trips
 from fair_point.geo import Points, distances_m
-from fair_point.keep_out import Ground, KeepOut, allowed_ground
+from fair_point.keep_out import Areas, Ground, allowed_ground
 from fair_point.search import (
     NoFairPoint,
     OutsideArea,
@@ -22,11 +22,11 @@ from fair_point.search import (
     find_fair_point,
 )
 
-from .conftest import SPEED_M_S, StraightLines
+from .conftest import EVERYWHERE, SPEED_M_S, StraightLines
 
 places = st.tuples(st.floats(34.76, 34.85), st.floats(32.00, 32.08))
 modes = st.sampled_from(sorted(SPEED_M_S))
-NOWHERE = Ground(np.empty((0, 2)), KeepOut("none", ()), KeepOut("none", ()))
+NOWHERE = Ground(np.empty((0, 2)), EVERYWHERE)
 
 
 def pair(
@@ -164,9 +164,9 @@ def test_one_person_has_no_fair_point() -> None:
         find_fair_point([Person("a", 34.8, 32.0, "driving")], NOWHERE, StraightLines())
 
 
-def square(west: float, south: float, east: float, north: float) -> KeepOut:
+def square(west: float, south: float, east: float, north: float) -> Areas:
     ring = np.array([(west, south), (east, south), (east, north), (west, north), (west, south)])
-    return KeepOut("a square", ((ring,),))
+    return Areas("a square", ((ring,),))
 
 
 SQUARE = square(34.79, 32.01, 34.82, 32.06)
@@ -175,7 +175,8 @@ SQUARE = square(34.79, 32.01, 34.82, 32.06)
 
 @pytest.fixture(scope="module")
 def ground_with_a_square(open_ground: Ground) -> Ground:
-    return allowed_ground(open_ground.street_points, SQUARE, open_ground.no_routes)
+    rules = dataclasses.replace(EVERYWHERE, keep_out=SQUARE)
+    return allowed_ground(open_ground.street_points, rules)
 
 
 @given(places, places, modes, modes, places)

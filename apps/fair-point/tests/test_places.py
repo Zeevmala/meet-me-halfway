@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -14,17 +15,16 @@ from hypothesis import strategies as st
 from fair_point.build_places import write_places
 from fair_point.data import RoutingData
 from fair_point.geo import METRES_PER_DEGREE_LAT, LonLat, distances_m
-from fair_point.keep_out import KeepOut
+from fair_point.keep_out import Areas, Rules
 from fair_point.place_kinds import GROUP_OF, KINDS
 from fair_point.place_merge import Place
 from fair_point.place_stops import Stop
 from fair_point.places import WALK_M_S, Offer, OfferRules, PlaceBook
 from fair_point.search import Person
 
-from .conftest import CAFE_DOOR, SOUTH, SPEED_M_S, WALLED_DOOR, WEST, StraightLines
+from .conftest import CAFE_DOOR, EVERYWHERE, SOUTH, SPEED_M_S, WALLED_DOOR, WEST, StraightLines
 
 POINT: LonLat = (34.80, 32.03)
-NOWHERE = KeepOut("none", ())
 RULES = OfferRules()
 modes = st.sampled_from(sorted(SPEED_M_S))
 spots = st.tuples(st.floats(34.78, 34.82), st.floats(32.01, 32.05))
@@ -35,9 +35,9 @@ def place(n: int, kind: str, at: LonLat, name: str | None = None, whole: str = "
     return Place(source_id, kind, *at, name, None, None, 1, (source_id,), whole or source_id)
 
 
-def book(folder: Path, places: list[Place], keep_out: KeepOut = NOWHERE) -> PlaceBook:
+def book(folder: Path, places: list[Place], rules: Rules = EVERYWHERE) -> PlaceBook:
     write_places(folder, [(p, Stop(p.lon, p.lat, 14.0)) for p in places], {})
-    return PlaceBook(folder, keep_out)
+    return PlaceBook(folder, rules)
 
 
 def north(metres: float) -> LonLat:
@@ -165,7 +165,7 @@ def test_no_place_is_offered_where_no_point_may_be(tmp_path: Path) -> None:
             (west - 0.01, south),
         ]
     )
-    keep_out = KeepOut("north", ((ring,),))
+    keep_out = Areas("north", ((ring,),))
     near, inside = place(1, "cafe", north(50), "Near"), place(2, "cafe", north(150), "Inside")
     across = place(3, "cafe", north(80), "Stop inside")
     write_places(
@@ -177,7 +177,7 @@ def test_no_place_is_offered_where_no_point_may_be(tmp_path: Path) -> None:
         ],
         {},
     )
-    offers = PlaceBook(tmp_path, keep_out).offers(
+    offers = PlaceBook(tmp_path, dataclasses.replace(EVERYWHERE, keep_out=keep_out)).offers(
         two(POINT, POINT, "walking", "walking"), POINT, StraightLines()
     )
     assert [offer.name for offer in offers] == ["Near"]

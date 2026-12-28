@@ -25,7 +25,7 @@ from .build_places import build_places
 from .closed_roads import open_roads
 from .data import BUILD_RULES, STREET_POINTS, Manifest, open_data, write_manifest
 from .engine import PROFILES, engine_version
-from .keep_out import IN_FORCE, NO_ROUTES, KeepOut
+from .keep_out import NO_ROUTES, Areas, Rules
 from .place_sources import OverturePlaces, fetch_overture
 from .street_points import extract_street_points
 
@@ -103,7 +103,7 @@ def build(pbf: Path, out: Path, overture: OverturePlaces | None = None) -> Manif
     print(f"places: built in {time.perf_counter() - started:.0f} s", flush=True)
     started = time.perf_counter()
     roads = out / "open_roads.osm.pbf"
-    cut = open_roads(pbf, roads, KeepOut.read(NO_ROUTES))
+    cut = open_roads(pbf, roads, Areas.read(NO_ROUTES))
     print(f"{cut}, in {time.perf_counter() - started:.0f} s", flush=True)
     for profile in PROFILES.values():
         started = time.perf_counter()
@@ -122,7 +122,7 @@ def build(pbf: Path, out: Path, overture: OverturePlaces | None = None) -> Manif
         overture_release=None if overture is None else overture.release,
     )
     write_manifest(out, manifest)
-    open_data(out, KeepOut.read(IN_FORCE))
+    open_data(out, Rules.in_force())
     return manifest
 
 

@@ -12,7 +12,7 @@ from fair_point.build_data import build_profile
 from fair_point.closed_roads import Cut, enters, open_parts, open_roads
 from fair_point.engine import PROFILES, OsrmTravelTimes
 from fair_point.geo import METRES_PER_DEGREE_LAT, LonLat, Points
-from fair_point.keep_out import KeepOut
+from fair_point.keep_out import Areas
 
 # CRS: WGS84 lon, lat, laid out in metres from a corner.
 SOUTH, WEST = 32.0, 34.8
@@ -28,7 +28,7 @@ def line(*places: tuple[float, float]) -> Points:
 
 
 # A square kilometre with its corner 1 km from the origin both ways.
-CLOSED = KeepOut(
+CLOSED = Areas(
     "square",
     ((line((1_000, 1_000), (2_000, 1_000), (2_000, 2_000), (1_000, 2_000), (1_000, 1_000)),),),
 )
