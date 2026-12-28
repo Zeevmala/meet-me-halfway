@@ -114,7 +114,8 @@ function clearedOf(state: SessionState, keepOut: KeepOut): SessionState {
   if (!meetingOut && !proposalOut && !destinationOut) return state;
   return {
     ...state,
-    // Phones tell one state from another by this number.
+    // Phones tell one state from another by this number. It is stored with the
+    // next change. Until then every reading of the record comes to the same.
     seq: state.seq + 1,
     asked: null,
     meeting: meetingOut ? null : meeting,
@@ -483,7 +484,12 @@ function answer(
       asked,
       meeting:
         middle === null || isKeptOut(keepOut, middle)
-          ? { kind: "none", reason: "not-yet", memberId: null, at: now }
+          ? {
+              kind: "none",
+              reason: middle === null ? "no-fair-point" : "not-yet",
+              memberId: null,
+              at: now,
+            }
           : {
               kind: "point",
               ...middle,

@@ -362,6 +362,18 @@ describe("where no meeting point may be", () => {
     expect(stateOf(sim).meeting).toMatchObject({ basis: "free-flow" });
   });
 
+  it("says there is none when there is no middle at all", () => {
+    const sim = placed();
+    // CRS: WGS84. The point on the globe right across from Haifa.
+    const across = { lat: -HAIFA.lat, lng: HAIFA.lng - 180, accuracyM: 20 };
+    sim.send("a", { t: "position", ...across });
+    ask(sim, null);
+    expect(stateOf(sim).meeting).toEqual({
+      ...NOT_YET,
+      reason: "no-fair-point",
+    });
+  });
+
   it("shows the stand-in when the area is somewhere else", () => {
     const sim = placed(between(32.6, 32.7));
     ask(sim, null);

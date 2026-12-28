@@ -43,7 +43,7 @@ The threshold is 10% of the farthest distance between two people, and never unde
 | 200 | The point and each person's time |
 | 422 `outside-area` | No point. "Only Israel is covered for now", and whose location it is |
 | 422 `no-fair-point` | No point. "No place you can both reach" |
-| anything else, 5 s without an answer, or no service configured | The travel-time point it already holds for these people and modes. The stand-in only if there is none |
+| anything else, 5 s without an answer, or no service configured | The travel-time point it already holds for these people and modes. The stand-in only if there is none, and only where a point may be: see "In the session" in [2026-12-27-keep-out-areas.md](2026-12-27-keep-out-areas.md) (since 2026-12-28) |
 
 **The stand-in** is the middle by distance (the spherical midpoint). It carries `basis: "straight-line"` and no times, and the screen says "Halfway by distance, not by travel time". It is there so that two people see something true when routing is down, and so the flow runs before a routing server exists. It can be agreed on like any point, and keeps its label through the question and the agreement. It never replaces a travel-time point.
 
@@ -51,7 +51,7 @@ State gains, all in the one record:
 
 ```
 meeting: { kind: "point", lat, lng, basis: "free-flow" | "straight-line", times: [{ memberId, mode, seconds }], at }
-       | { kind: "none", reason: "outside-area" | "no-fair-point", memberId: string | null, at }
+       | { kind: "none", reason: "outside-area" | "no-fair-point" | "not-yet", memberId: string | null, at }
        | null
 asked: { origins: [{ id, lat, lng, mode }], at, failed } | null    // the last question. Not sent to phones
 key: string                                                         // the link's secret. Not sent to phones
