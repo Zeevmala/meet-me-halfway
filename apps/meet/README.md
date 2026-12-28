@@ -35,6 +35,7 @@ src/map/scene.ts        people, point and camera
 src/ui/                 the screens
 test/server.ts          the session's real reducer as the tests' server, on a manual clock
 e2e/                    two phones; a hand-drawn basemap; a stand-in for the fair point service
+real/                   the same on Israel's real map and travel times, with a picture of every screen
 ```
 
 ## Rules

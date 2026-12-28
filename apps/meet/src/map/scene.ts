@@ -11,11 +11,13 @@ import {
   Marker,
   setWorkerUrl,
   AttributionControl,
+  type GeoJSONSource,
   type PaddingOptions,
 } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import type { Person, Target } from "../view";
-import { MAP_STYLE } from "./style";
+import "./scene.css";
+import { BLANK, MAP_STYLE, MARKS, townFilters } from "./style";
 
 setWorkerUrl(workerUrl);
 
@@ -27,10 +29,18 @@ const ISRAEL: [[number, number], [number, number]] = [
   [35.9, 33.35],
 ];
 const GLIDE_MS = 900;
-const FIT_MARGIN_PX = 48;
+const FIT_MARGIN_PX = 36;
 /** The credits and the buttons along the top edge. */
 const TOP_BAR_PX = 44;
 const CLOSEST_ZOOM = 15.5;
+/** A mark with its rim, and a little air. */
+const MARK_PX = 48;
+/** A name whose place is this close to the middle of a mark is covered by it. */
+const COVERED_PX = 44;
+// CRS: Web Mercator. Metres to a pixel at zoom 0 on the equator, with tiles of 512.
+const METRES_PER_PIXEL = 40_075_016.686 / 512;
+/** The credits fold into their button after this. OpenStreetMap asks for five seconds. */
+const CREDITS_MS = 6000;
 
 const lngLat = ({ lat, lng }: LatLng): [number, number] => [lng, lat];
 
@@ -120,6 +130,10 @@ export class Scene {
   private padding: PaddingOptions = { top: 0, right: 0, bottom: 0, left: 0 };
   private following = true;
   private framed = "";
+  private loaded = false;
+  private marks = "";
+  private madeWay = "";
+  private credits: ReturnType<typeof setTimeout> | undefined;
 
   /** Throws when the browser can't draw a map. */
   constructor(
@@ -147,6 +161,68 @@ export class Scene {
       });
     }
     this.map.on("resize", () => this.frame(true));
+    this.map.on("load", () => {
+      this.map.addImage(BLANK, {
+        width: MARK_PX,
+        height: MARK_PX,
+        data: new Uint8Array(MARK_PX * MARK_PX * 4),
+      });
+      this.loaded = true;
+      this.makeWay();
+      // Counted from here, so that a slow network doesn't use up the time.
+      this.credits = setTimeout(() => {
+        const credits = container.querySelector(".maplibregl-ctrl-attrib");
+        credits?.removeAttribute("open");
+        credits?.classList.remove("maplibregl-compact-show");
+      }, CREDITS_MS);
+    });
+    this.map.on("moveend", () => this.makeWay());
+  }
+
+  /** Tell the labels where the marks are, and how much ground they cover at this zoom. */
+  private makeWay(): void {
+    if (!this.loaded) return;
+    const { people, target } = this.content;
+    const places: LatLng[] = people.flatMap(({ position }) => position ?? []);
+    if (target !== null) places.push(target);
+    const zoom = Math.round(this.map.getZoom() * 10) / 10;
+    const metres =
+      (COVERED_PX *
+        METRES_PER_PIXEL *
+        Math.cos((this.map.getCenter().lat * Math.PI) / 180)) /
+      2 ** zoom;
+    // Both steps make the map lay its labels out again, which is work for a
+    // phone, so each is taken only when it changes something. 4 decimals are 10 m.
+    const marks = JSON.stringify(
+      places.map(({ lat, lng }) => [lat.toFixed(4), lng.toFixed(4)]),
+    );
+    if (marks !== this.marks) {
+      this.marks = marks;
+      this.map.getSource<GeoJSONSource>(MARKS)?.setData({
+        type: "FeatureCollection",
+        features: places.map((place) => ({
+          type: "Feature",
+          properties: {},
+          geometry: { type: "Point", coordinates: lngLat(place) },
+        })),
+      });
+    }
+    // A filter even makes it read every tile again: only when a mark has moved
+    // by a few pixels.
+    // CRS: five pixels of longitude in degrees, a little more than five of latitude.
+    const step = (5 * 360) / (512 * 2 ** zoom);
+    const key = JSON.stringify([
+      places.map(({ lat, lng }) => [
+        Math.round(lat / step),
+        Math.round(lng / step),
+      ]),
+      zoom,
+    ]);
+    if (key === this.madeWay) return;
+    this.madeWay = key;
+    for (const [layer, filter] of townFilters(places.map(lngLat), metres)) {
+      this.map.setFilter(layer, filter);
+    }
   }
 
   show(content: SceneContent): void {
@@ -168,7 +244,7 @@ export class Scene {
       pin.moveTo(person.position);
       pin.body.style.setProperty("--person", `var(--p${person.colour})`);
       pin.body.classList.toggle("is-me", person.isMe);
-      pin.body.classList.toggle("is-away", person.note !== null);
+      pin.body.classList.toggle("is-away", person.away);
     }
     for (const [id, pin] of this.people) {
       if (seen.has(id)) continue;
@@ -185,6 +261,7 @@ export class Scene {
       this.target.moveTo(target);
       this.target.body.classList.toggle("is-agreed", target.agreed);
     }
+    this.makeWay();
     this.frame(false);
   }
 
@@ -207,6 +284,7 @@ export class Scene {
   }
 
   destroy(): void {
+    clearTimeout(this.credits);
     for (const pin of this.people.values()) pin.remove();
     this.target?.remove();
     this.map.remove();

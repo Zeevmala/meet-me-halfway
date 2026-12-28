@@ -14,14 +14,20 @@ import { view, type View } from "../view";
 import { JoinSheet, StartSheet } from "./entry";
 import { FrameIcon } from "./icons";
 import { MeetSheet } from "./meet";
+import { useScreenOn } from "./screen-on";
+
+/** With no answer from the session, the map is there all the same after this. */
+const MAP_AT_LATEST_MS = 4000;
 
 const EMPTY: SceneContent = { people: [], target: null };
 
-/** The map behind everything. Its code is loaded after the sheet is on screen. */
+/** The map behind everything. Its code is large, and is loaded once the sheet says something. */
 function MapStage({
+  wanted,
   content,
   sheet,
 }: {
+  readonly wanted: boolean;
   readonly content: SceneContent;
   readonly sheet: HTMLElement | null;
 }) {
@@ -31,6 +37,7 @@ function MapStage({
   const [following, setFollowing] = useState(true);
 
   useEffect(() => {
+    if (!wanted) return;
     let gone = false;
     let made: Scene | null = null;
     import("../map/scene")
@@ -44,7 +51,7 @@ function MapStage({
       gone = true;
       made?.destroy();
     };
-  }, []);
+  }, [wanted]);
 
   useEffect(() => {
     if (scene === null || sheet === null) return;
@@ -103,7 +110,10 @@ function Over({
 }) {
   const text = {
     left: ["You left", "The others no longer see your location."],
-    ended: ["This session has ended", "Sessions last 24 hours."],
+    ended: [
+      "This session has ended",
+      "Its link no longer works, and everyone's location is deleted.",
+    ],
     "not-found": [
       "This link doesn't open a session",
       "It may have ended. Sessions last 24 hours.",
@@ -133,6 +143,24 @@ function Over({
   );
 }
 
+const TICK_MS = 15_000;
+
+/** This phone's time, moving on often enough for "3 min ago" to stay true. */
+function useClock(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const timer = setInterval(tick, TICK_MS);
+    // Compatibility: a page in the background may not be ticked for minutes.
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
+  return now;
+}
+
 function useView(session: OpenSession): View {
   const link = useSyncExternalStore(
     session.link.subscribe,
@@ -142,16 +170,20 @@ function useView(session: OpenSession): View {
     session.locator.subscribe,
     session.locator.getState,
   );
-  return useMemo(() => view(link, location), [link, location]);
+  const clock = useClock();
+  return useMemo(() => view(link, location, clock), [link, location, clock]);
 }
 
 function SessionSheet({
   session,
+  onOpened,
   onContent,
   onRestart,
   onRejoin,
 }: {
   readonly session: OpenSession;
+  /** The session has said what is in it, or that there is none. */
+  readonly onOpened: () => void;
   readonly onContent: (content: SceneContent) => void;
   readonly onRestart: () => void;
   readonly onRejoin: () => void;
@@ -159,6 +191,10 @@ function SessionSheet({
   const shown = useView(session);
   const location = session.locator.getState();
   const isIn = shown.screen === "meet";
+  const isOpen = shown.screen !== "connecting";
+  useEffect(() => {
+    if (isOpen) onOpened();
+  }, [isOpen, onOpened]);
 
   useEffect(() => {
     onContent(
@@ -173,6 +209,7 @@ function SessionSheet({
     if (isIn) session.locator.start();
     else session.locator.stop();
   }, [isIn, session]);
+  useScreenOn(isIn);
 
   switch (shown.screen) {
     case "connecting":
@@ -223,7 +260,9 @@ export function App() {
   const [session, setSession] = useState<OpenSession | null>(null);
   const [content, setContent] = useState<SceneContent>(EMPTY);
   const [sheet, setSheet] = useState<HTMLElement | null>(null);
-  const [starting, setStarting] = useState<"no" | "busy" | "failed">("no");
+  const [starting, setStarting] = useState<
+    "no" | "busy" | "failed" | "too-many"
+  >("no");
 
   useEffect(() => {
     const read = () => setAddress(readAddress(window.location));
@@ -249,11 +288,20 @@ export function App() {
     };
   }, [code, key, attempt]);
 
+  // A shared link's first screen needs an answer from the session. On a slow
+  // network the map would take the line from it.
+  const [opened, setOpened] = useState(false);
+  const onOpened = useCallback(() => setOpened(true), []);
+  useEffect(() => {
+    const timer = setTimeout(onOpened, code === null ? 0 : MAP_AT_LATEST_MS);
+    return () => clearTimeout(timer);
+  }, [code, onOpened]);
+
   const start = async (name: string, mode: TravelMode) => {
     setStarting("busy");
     const created = await createSession(name, mode);
-    if (created === null) {
-      setStarting("failed");
+    if (typeof created === "string") {
+      setStarting(created);
       return;
     }
     setStarting("no");
@@ -268,12 +316,14 @@ export function App() {
 
   return (
     <>
-      <MapStage content={content} sheet={sheet} />
+      <MapStage wanted={opened} content={content} sheet={sheet} />
       <main className="sheet" ref={setSheet}>
         {address === null ? (
           <StartSheet
             busy={starting === "busy"}
-            failed={starting === "failed"}
+            problem={
+              starting === "failed" || starting === "too-many" ? starting : null
+            }
             onStart={({ name, mode }) => void start(name, mode)}
           />
         ) : address === "broken" ? (
@@ -284,6 +334,7 @@ export function App() {
           <SessionSheet
             key={attempt}
             session={session}
+            onOpened={onOpened}
             onContent={setContent}
             onRestart={restart}
             onRejoin={rejoin}

@@ -113,6 +113,8 @@ const reached = {
   proposalOfTheCurrentPoint: 0,
   proposalWithdrawn: 0,
   proposalClearedByAModeChange: 0,
+  memberCrowdedOut: 0,
+  endedForEveryone: 0,
 };
 
 function placed(m: Model): Origin[] {
@@ -292,6 +294,8 @@ function transition(
         m.seq += 1;
       }
       return null;
+    case "end":
+      throw new Error("model: only EndCmd ends a session");
     case "leave":
       reached.left += 1;
       m.members.delete(bound);
@@ -440,35 +444,41 @@ function assertAgrees(m: Model, r: Real): void {
 
 type Cmd = fc.Command<Model, Real>;
 
+/** Nobody is turned away for want of room: the quietest connection makes way, and its member stays. */
 class OpenCmd implements Cmd {
+  constructor(private readonly quietIndex: number) {}
   check(): boolean {
     return true;
   }
   run(m: Model, r: Real): void {
     const conn = `c${m.nextConn++}`;
-    r.sim.open(conn);
-    if (m.conns.size >= LIMITS.connections) {
-      expect(r.sim.last(conn)).toEqual({
-        t: "error",
-        code: "too-many-connections",
-      });
-      expect(r.sim.closed.get(conn)?.code).toBe(CLOSE.tooManyConnections);
-    } else {
-      expect(r.sim.last(conn)).toEqual({
-        t: "hello",
-        v: 1,
-        roster: [...m.members].map(([id, member]) => ({
-          id,
-          name: member.name,
-        })),
-        full: m.members.size >= LIMITS.members,
-      });
-      m.conns.set(conn, null);
+    const quietest = pick([...m.conns.keys()], this.quietIndex) ?? null;
+    r.sim.open(conn, quietest);
+    if (m.conns.size >= LIMITS.connections && quietest !== null) {
+      const bound = m.conns.get(quietest) ?? null;
+      m.conns.delete(quietest);
+      m.abandoned.delete(quietest);
+      m.lastMessage.delete(quietest);
+      if (bound !== null && !isConnected(m, bound)) {
+        m.seq += 1;
+        reached.memberCrowdedOut += 1;
+      }
+      expect(r.sim.closed.get(quietest)?.code).toBe(CLOSE.crowdedOut);
     }
+    expect(r.sim.last(conn)).toEqual({
+      t: "hello",
+      v: 1,
+      roster: [...m.members].map(([id, member]) => ({
+        id,
+        name: member.name,
+      })),
+      full: m.members.size >= LIMITS.members,
+    });
+    m.conns.set(conn, null);
     assertAgrees(m, r);
   }
   toString(): string {
-    return "open";
+    return `open(quietest ${this.quietIndex})`;
   }
 }
 
@@ -662,6 +672,38 @@ class EvictCmd implements Cmd {
   }
   toString(): string {
     return "evict";
+  }
+}
+
+/** One member ends it: every connection is told, nothing is kept, and the run goes on in a new session. */
+class EndCmd implements Cmd {
+  constructor(private readonly connIndex: number) {}
+  check(m: Model): boolean {
+    return usable(m).some((conn) => m.conns.get(conn) != null);
+  }
+  run(m: Model, r: Real): void {
+    const bound = usable(m).filter((conn) => m.conns.get(conn) != null);
+    const conn = pick(bound, this.connIndex);
+    if (conn === undefined) return;
+    r.sim.send(conn, { t: "end" });
+    for (const each of m.conns.keys()) {
+      expect(r.sim.last(each)).toEqual({ t: "ended" });
+      expect(r.sim.closed.get(each)?.code).toBe(CLOSE.ended);
+    }
+    expect(r.sim.runtime).toEqual({ state: null, bindings: new Map() });
+    expect(r.sim.persisted).toBeNull();
+    r.sim.open("late");
+    expect(r.sim.last("late")).toEqual({
+      t: "error",
+      code: "session-not-found",
+    });
+    reached.endedForEveryone += 1;
+    const fresh = setupTwoPeople();
+    Object.assign(m, fresh.model);
+    r.sim = fresh.real.sim;
+  }
+  toString(): string {
+    return `end(conn ${this.connIndex})`;
   }
 }
 
@@ -876,7 +918,8 @@ const meetingCommands: fc.Arbitrary<Cmd>[] = [
   unlock,
   unlock,
   leave,
-  fc.constant(new OpenCmd()),
+  index.map((c) => new EndCmd(c)),
+  index.map((c) => new OpenCmd(c)),
   handshake("join"),
   handshake("resume"),
   index.map((c) => new DuplicateCmd(c)),
@@ -889,9 +932,9 @@ const meetingCommands: fc.Arbitrary<Cmd>[] = [
 // Opening and joining are listed more than once so that runs spend most of
 // their length with people in the session.
 const commands: fc.Arbitrary<Cmd>[] = [
-  fc.constant(new OpenCmd()),
-  fc.constant(new OpenCmd()),
-  fc.constant(new OpenCmd()),
+  index.map((c) => new OpenCmd(c)),
+  index.map((c) => new OpenCmd(c)),
+  index.map((c) => new OpenCmd(c)),
   handshake("join"),
   handshake("join"),
   handshake("join"),
@@ -975,6 +1018,18 @@ function setup(): { model: Model; real: Real } {
   };
 }
 
+/** Two people, and almost every connection the session may hold is open. */
+function setupCrowded(): { model: Model; real: Real } {
+  const { model, real } = setupTwoPeople();
+  while (model.conns.size < LIMITS.connections - 1) {
+    const conn = `c${model.nextConn++}`;
+    real.sim.open(conn);
+    model.conns.set(conn, null);
+  }
+  assertAgrees(model, real);
+  return { model, real };
+}
+
 /** Dana and Noa have joined and are placed. */
 function setupTwoPeople(): { model: Model; real: Real } {
   const { model, real } = setup();
@@ -995,29 +1050,34 @@ function setupTwoPeople(): { model: Model; real: Real } {
   return { model, real };
 }
 
-it("agrees with the model for every order of inputs", async () => {
-  // Compatibility: fast-check 5 reports a failed property by rejecting the
-  // promise `assert` returns. Not awaited, a failure is not this test's.
-  await fc.assert(
-    // Compatibility: fast-check 4 and later keep sequences short unless the
-    // size is given, even with maxCommands set.
-    fc.property(
-      fc.commands(commands, { maxCommands: 60, size: "max" }),
-      (cmds) => {
-        fc.modelRun(setup, cmds);
-      },
-    ),
-    { seed: 42, numRuns: 500 },
-  );
-  await fc.assert(
-    fc.property(
-      fc.commands(meetingCommands, { maxCommands: 60, size: "max" }),
-      (cmds) => {
-        fc.modelRun(setupTwoPeople, cmds);
-      },
-    ),
-    { seed: 42, numRuns: 500 },
-  );
+/** Long enough for a slow runner. A set takes two to three seconds. */
+const TIMEOUT_MS = 30_000;
+
+it.each([
+  ["from an empty session", setup, commands, 500],
+  ["with two people and a meeting point", setupTwoPeople, meetingCommands, 500],
+  ["with almost no room for another connection", setupCrowded, commands, 200],
+] as const)(
+  "agrees with the model for every order of inputs, %s",
+  async (_name, start, inputs, numRuns) => {
+    // Compatibility: fast-check 5 reports a failed property by rejecting the
+    // promise `assert` returns. Not awaited, a failure is not this test's.
+    await fc.assert(
+      // Compatibility: fast-check 4 and later keep sequences short unless the
+      // size is given, even with maxCommands set.
+      fc.property(
+        fc.commands([...inputs], { maxCommands: 60, size: "max" }),
+        (cmds) => {
+          fc.modelRun(start, cmds);
+        },
+      ),
+      { seed: 42, numRuns },
+    );
+  },
+  TIMEOUT_MS,
+);
+
+it("reached every situation those runs are for", () => {
   console.info("model test reached", reached);
   for (const [situation, times] of Object.entries(reached)) {
     expect(times, `the runs never reached: ${situation}`).toBeGreaterThan(0);
