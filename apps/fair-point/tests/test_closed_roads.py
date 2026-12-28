@@ -63,6 +63,7 @@ NODES: dict[int, tuple[float, float]] = {
     # Around the north-west corner without a position inside.
     8: (900, 1_800),
     9: (1_200, 2_100),
+    12: (2_100, 2_100),
     # Streets wholly inside.
     10: (1_300, 1_300),
     11: (1_700, 1_700),
@@ -70,7 +71,7 @@ NODES: dict[int, tuple[float, float]] = {
 WAYS: dict[int, tuple[list[int], dict[str, str]]] = {
     1: ([1, 2, 3, 4, 5], {"highway": "residential"}),
     2: ([1, 6, 7, 5], {"highway": "residential"}),
-    3: ([2, 8, 9, 4], {"highway": "residential"}),
+    3: ([2, 8, 9, 12, 4], {"highway": "residential"}),
     4: ([10, 3, 11], {"highway": "residential"}),
     5: ([1, 10], {"highway": "footway"}),
     6: ([1, 11, 5], {"highway": "cycleway"}),
@@ -108,7 +109,7 @@ def test_what_is_outside_is_copied_as_it_is(
         if isinstance(way, osmium.osm.Way)
     }
     assert ways.pop(2) == WAYS[2] and ways.pop(8) == WAYS[8]
-    assert sorted(nodes for nodes, _ in ways.values()) == [[1, 2], [2, 8], [4, 5], [9, 4]]
+    assert sorted(nodes for nodes, _ in ways.values()) == [[1, 2], [2, 8], [4, 5], [9, 12, 4]]
     assert all(tags == {"highway": "residential"} for _, tags in ways.values())
 
 
