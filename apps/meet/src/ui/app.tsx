@@ -301,6 +301,9 @@ function SessionSheet({
               className="as-is"
               onClickCapture={(event) => {
                 if (!isSettling) return;
+                // When only that button went, nothing outside its row has moved.
+                const isInRow = (event.target as Element).closest(".actions");
+                if (!hasClosed && isInRow === null) return;
                 event.preventDefault();
                 event.stopPropagation();
               }}
