@@ -10,6 +10,7 @@ import numpy as np
 
 from .engine import OsrmTravelTimes, engine_version
 from .geo import Points
+from .keep_out import Ground, KeepOut, allowed_ground
 
 MANIFEST = "manifest.json"
 STREET_POINTS = "street_points.npy"
@@ -27,10 +28,14 @@ class Manifest:
 
 @dataclass(frozen=True)
 class RoutingData:
-    """Everything a search needs, open and ready."""
+    """Everything a search needs, open and ready.
+
+    ``street_points`` holds every one the build found. Only ``ground`` may be searched.
+    """
 
     manifest: Manifest
     street_points: Points
+    ground: Ground
     times: OsrmTravelTimes
 
 
@@ -39,8 +44,11 @@ def write_manifest(folder: Path, manifest: Manifest) -> None:
     (folder / MANIFEST).write_text(json.dumps(asdict(manifest), indent=1), encoding="utf-8")
 
 
-def open_data(folder: Path) -> RoutingData:
+def open_data(folder: Path, keep_out: KeepOut) -> RoutingData:
     """Open a data folder.
+
+    The areas are applied here and not in the build, so that a change of line is in force at
+    the next start, on whatever data there is.
 
     :raises RuntimeError: when it was written by another OSRM version, whose files this
         version may misread
@@ -52,4 +60,7 @@ def open_data(folder: Path) -> RoutingData:
             f"this service runs {engine_version()}: build the data again"
         )
     street_points: Points = np.load(folder / STREET_POINTS, mmap_mode="r")
-    return RoutingData(manifest, street_points, OsrmTravelTimes(folder))
+    ground = allowed_ground(street_points, keep_out)
+    if len(ground.street_points) == 0:
+        raise RuntimeError("no street is left to meet on")
+    return RoutingData(manifest, street_points, ground, OsrmTravelTimes(folder))
