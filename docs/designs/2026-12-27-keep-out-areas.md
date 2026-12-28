@@ -1,6 +1,6 @@
 # Where a meeting point may never be
 
-Status: **proposed, 2026-12-27.** The rule is the owner's (2026-12-27): "the midpoint must never land on the West Bank, Gaza." The owner approves how it is kept by merging the pull request that carries this. **Which line is meant is not settled**, and the file in this change is a placeholder.
+Status: **proposed, 2026-12-27.** The rule is the owner's (2026-12-27): "the midpoint must never land on the West Bank, Gaza." Which line is meant is his too (2026-12-28): Jerusalem's municipal line. He approves how it is kept by merging the pull request that carries this.
 
 ## The rule, exactly
 
@@ -23,44 +23,48 @@ The test is even-odd ray casting over all street points at once (358,000 points 
 
 | | |
 | --- | --- |
-| Source | OpenStreetMap relations 12331025 (West Bank), 13950791 (no man's land around Latrun) and 1473938 (Gaza), by way of Overture Maps divisions, release 2026-12-16.0 |
-| Date | West Bank as of 2026-11-02, no man's land 2026-10-22, Gaza 2026-10-10 |
+| Source | OpenStreetMap relations 12331025 (West Bank) and 1473938 (Gaza), without 1381350 (Jerusalem), by way of Overture Maps divisions, release 2026-12-16.0 |
+| Date | West Bank as of 2026-11-02, Jerusalem 2026-11-03, Gaza 2026-10-10 |
 | Licence | ODbL 1.0, © OpenStreetMap contributors, Overture Maps Foundation |
 | CRS | WGS84 (EPSG:4326), longitude first. Merged, widened and simplified in Israeli TM (EPSG:2039), where a metre is a metre |
 | Margin | Widened by 50 m, then simplified by at most 10 m. The result contains the source everywhere, with 40 m to spare at the least |
-| Size | 2,400 positions, 54 kB, small enough for the session's Worker to carry too |
+| Size | 2,500 positions, 55 kB, small enough for the session's Worker to carry too |
 
-The margin has two jobs. It makes simplifying safe, because the simplified line can only err outwards. And it covers a line whose own position on the ground is not certain to the metre. The tests hold it: 120 places on the source's own line are inside, and 120 places 5 m beyond the file's line (43 to 62 m beyond the source's) are outside.
+The margin has two jobs. It makes simplifying safe, because the simplified line can only err outwards. And it covers a line whose own position on the ground is not certain to the metre. The tests hold it: 120 places on the source's own line are inside, and 120 places 5 m beyond the file's line (45 to 60 m beyond the source's) are outside.
 
-## The placeholder, and what is open
+## Which line
 
-The file in this change is `green-line`: the West Bank with East Jerusalem, the no man's land around Latrun, and Gaza. It is the strictest reading but for one spot, and it is not the owner's choice. The spot is the Mount Scopus enclave (0.9 km²), which was on the Israeli side of the 1949 line. It is a gap in the areas with excluded ground all around it, so a point can land there, and in the measurements below it did for people who start inside.
+Settled by the owner on 2026-12-28: "Municipal line". The file is `municipal-line`: the West Bank without Jerusalem's municipal area, and Gaza.
 
-1. **East Jerusalem** (70 km²). Green Line: out, except the Mount Scopus enclave. Jerusalem's municipal line: in, and people there get points near home. A file for each is ready.
-2. **The no man's land around Latrun** (50 km²). It belongs to neither side of the 1949 line, and Shilat, Lapid, Neve Shalom and part of Maccabim-Re'ut stand in it.
-3. **When no allowed point is good.** Proposed default: show the best allowed point like any other, with each person's trip beside it, and say nothing more. The numbers below are why. It is far only for people who are themselves inside the areas, and their own trip time already tells them so. When no allowed point can be reached at all, the service answers `no-fair-point` and the app says that it found none.
-4. **Routes through the areas.** Unchanged here. Whether a route may pass through is the owner's to say. Keeping routes out means building the routing data without those roads.
+1. **East Jerusalem** (70 km²) is allowed, and people there get points near home. The municipal area includes Kafr Aqab and the Shuafat camp, which lie beyond the barrier, so a point can land there too. The Mount Scopus enclave, a gap in the Green Line, is simply part of the city.
+2. **The no man's land around Latrun** (50 km²) is allowed. This is a default and not the owner's word. It belongs to neither side of the 1949 line, and Shilat, Lapid, Kfar Ruth, Neve Shalom and part of Maccabim-Re'ut stand in it. The West Bank side of Latrun, with the monastery and Canada Park, stays out.
+3. **When no allowed point is good,** the best allowed point is shown like any other, with each person's trip beside it, and nothing more is said. The numbers below are why. It is far only for people who are themselves inside the areas, and their own trip time already tells them so. When no allowed point can be reached at all, the service answers `no-fair-point` and the app says that it found none.
+4. **Routes through the areas.** Unchanged here. Keeping routes out means building the routing data without those roads.
+
+South of the city, two slivers of the West Bank (1.5 hectares together) lie between the municipal line and the 1949 line, near Ramat Rachel. They are kept out like the rest.
 
 ## What it costs, measured
 
-Map data of 2026-12-26, the placeholder line, through HTTP against the container. 92 seeded pairs in and between four cities, and 36 pairs of drivers drawn beside and inside the line. **No point lay inside.** "The rule adds" is the longest trip to the point against the best one if every street were allowed. "Crosses" counts pairs in which someone who starts outside is routed through an area.
+Map data of this week, the municipal line, through HTTP against the container, on 2026-12-28. 92 seeded pairs in and between four cities, 36 pairs of drivers drawn beside and inside the line, and 24 pairs of drivers within a kilometre of it on the allowed side, in Jerusalem and around Latrun. **No point lay inside.** "The rule adds" is the longest trip to the point against the best one if every street were allowed. "Crosses" counts pairs in which someone who starts outside is routed through the West Bank.
 
 | Pairs | Who starts inside | n | The rule adds, median | max | Crosses |
 | --- | --- | --- | --- | --- | --- |
-| Seeded | nobody | 73 | 0 min | 0.2 min | 3 |
-| Seeded | one person | 18 | 0 min | 24 min | 3 |
-| Seeded | both | 1 | 2.6 min | 2.6 min | |
-| Drivers near the line | nobody | 11 | 0 min | 0.2 min | 4 |
-| Drivers near the line | one person | 11 | 1.9 min | 15 min | 5 |
-| Drivers near the line | both | 12 | 16 min | 23 min | |
+| Seeded | nobody | 91 | 0 min | 0.2 min | 6 |
+| Seeded | one person | 1 | 0.2 min | 0.2 min | |
+| Drivers near the line | nobody | 7 | 0 min | 0.1 min | 2 |
+| Drivers near the line | one person | 12 | 1.3 min | 4.4 min | 5 |
+| Drivers near the line | both | 11 | 19 min | 35 min | |
+| Close to it, Jerusalem | nobody | 12 | 0.1 min | 0.8 min | 10 |
+| Close to it, Latrun | nobody | 12 | 0 min | 3.2 min | 3 |
 
-- For two people who start outside, the rule costs nothing.
-- All six seeded crossings have someone in Jerusalem. In half of them less than 5% of the way is inside.
-- Two of the 36 pairs near the line got no point. One place was more than 500 m from a road a car may use, and one had no road to any allowed place.
-- The 24 minutes are a walk from the north of East Jerusalem, which is inside this placeholder.
+- For two people who start outside, the rule costs nothing in 91 seeded pairs, and at most 3.2 minutes right beside the line.
+- The line is used and not only drawn: 7 of the 12 pairs close to it in Jerusalem meet in East Jerusalem, and 9 of the 12 around Latrun meet in the no man's land. The Green Line kept both out.
+- Choosing the municipal line took the worst case of the seeded pairs from 24 minutes to 0.2. That was a walk from the north of East Jerusalem.
+- All six seeded crossings have someone in Jerusalem.
+- Six of the 36 pairs near the line got no point. In five, someone stood more than 500 m from a road a car may use. In one, no allowed place could be reached.
 
 ## Checks
 
 - Unit tests on the file, a hole, a shared corner, overlaps, and files that must be refused.
 - A property test: with a square kept out of the middle, for any two people, any modes and any `current`, the point is never in the square and is as good as trying every allowed street point.
-- On Israel's data, in the workflow: no answer lies in K, for the 92 seeded pairs and for 36 more beside and inside the line. The workflow file is unchanged.
+- On Israel's data, in the workflow: no answer lies in K, for the 92 seeded pairs, for 36 more beside and inside the line, and for 24 within a kilometre of it in Jerusalem and around Latrun. The workflow file is unchanged.
