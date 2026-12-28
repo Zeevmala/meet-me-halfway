@@ -213,12 +213,19 @@ def _words_agree(a: Sequence[TellingWord], b: Sequence[TellingWord]) -> bool:
 def chain_of(name: str) -> str | None:
     """Which chain a name begins with, in either script, or None."""
     plain = " ".join(words(name)) + " "
+    return next((chain for start, chain in _CHAIN_STARTS if plain.startswith(start)), None)
+
+
+def _chain_starts() -> tuple[tuple[str, str], ...]:
+    found = []
     for sign, english in CHAINS:
-        for start in (sign, english):
-            if plain.startswith(" ".join(words(start)) + " "):
-                telling = telling_words(english)
-                return telling[0].text if telling else english
-    return None
+        telling = telling_words(english)
+        chain = telling[0].text if telling else english
+        found += [(" ".join(words(start)) + " ", chain) for start in (sign, english)]
+    return tuple(found)
+
+
+_CHAIN_STARTS = _chain_starts()
 
 
 def share_a_word(a: Sequence[str], b: Sequence[str], towns: AbstractSet[str]) -> bool:
