@@ -461,15 +461,8 @@ describe("where no meeting point may be", () => {
     sim.keepOut = between(lat - 0.01, lat + 0.01);
     sim.evict();
     const { seq } = stateOf(sim);
-    for (const label of [undefined, "Our place"]) {
-      sim.send("a", {
-        t: "propose",
-        lat,
-        lng,
-        ...(label === undefined ? {} : { label }),
-      });
-      expect(sim.last("a")).toEqual({ t: "error", code: "stale-proposal" });
-    }
+    sim.send("a", { t: "propose", lat, lng });
+    expect(sim.last("a")).toEqual({ t: "error", code: "stale-proposal" });
     expect(stateOf(sim)).toMatchObject({ seq, proposal: null });
     sim.send("a", { t: "propose", lat: lat + 0.02, lng });
     expect(stateOf(sim).proposal).not.toBeNull();

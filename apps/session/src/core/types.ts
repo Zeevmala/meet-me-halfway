@@ -15,7 +15,6 @@ export const LIMITS = {
   members: 5,
   rejoinTokens: 3,
   nameLength: 24,
-  labelLength: 80,
   messageBytes: 2048,
   connections: 16,
   lifetimeMs: 24 * 60 * 60 * 1000,
@@ -65,7 +64,6 @@ export interface Position {
 export interface Place {
   readonly lat: number;
   readonly lng: number;
-  readonly label: string | null;
 }
 
 /** One person's travel time to a point, in the mode it was worked out for. */
@@ -263,7 +261,6 @@ export type ClientMessage =
       readonly t: "propose";
       readonly lat: number;
       readonly lng: number;
-      readonly label?: string;
       /** The listed place this is, by its `id`. */
       readonly placeId?: string;
     }

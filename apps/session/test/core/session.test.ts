@@ -354,7 +354,7 @@ describe("positions and modes", () => {
 });
 
 describe("the destination", () => {
-  const CAFE = { lat: 32.43, lng: 34.92, label: "Café by the station" };
+  const CAFE = { lat: 32.43, lng: 34.92 };
 
   it("locks when another member accepts the proposal", () => {
     const { sim, dana, noa } = twoPeople();
@@ -398,7 +398,7 @@ describe("the destination", () => {
     expect(sim.runtime.state?.destination).toBeNull();
   });
 
-  it("holds through a new proposal, a drop and a leave, until unlocked", () => {
+  it("holds through a drop and a leave, and no suggestion is taken until it is unlocked", () => {
     const { sim } = twoPeople();
     sim.send("a", { t: "propose", ...CAFE });
     sim.send("b", {
@@ -406,12 +406,16 @@ describe("the destination", () => {
       proposalId: sim.lastSnapshot("b")?.proposal?.id ?? "",
     });
     sim.send("b", { t: "propose", lat: 32.1, lng: 34.8 });
+    expect(sim.last("b")).toEqual({ t: "error", code: "stale-proposal" });
+    expect(sim.runtime.state?.proposal).toBeNull();
     sim.close("b");
     sim.send("a", { t: "leave" });
     expect(sim.runtime.state?.destination).toMatchObject(CAFE);
     sim.join("c", 3, "Avi");
     sim.send("c", { t: "unlock" });
     expect(sim.runtime.state?.destination).toBeNull();
+    sim.send("c", { t: "propose", lat: 32.1, lng: 34.8 });
+    expect(sim.runtime.state?.proposal).not.toBeNull();
   });
 });
 

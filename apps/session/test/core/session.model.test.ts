@@ -56,7 +56,6 @@ interface ModelMember {
 interface ModelPlace {
   lat: number;
   lng: number;
-  label: string | null;
   /** The listed place it is. */
   venue: string | null;
 }
@@ -137,6 +136,7 @@ const reached = {
   endedForEveryone: 0,
   answerInAnAreaRefused: 0,
   suggestionInAnAreaRefused: 0,
+  suggestionWhileAgreedRefused: 0,
   noStandInWhereItMayNotBe: 0,
 };
 
@@ -306,6 +306,10 @@ function transition(
       }
       return null;
     case "propose": {
+      if (m.destination !== null) {
+        reached.suggestionWhileAgreedRefused += 1;
+        return "stale-proposal";
+      }
       if (inTheWest(message)) {
         reached.suggestionInAnAreaRefused += 1;
         return "stale-proposal";
@@ -333,7 +337,6 @@ function transition(
         by: bound,
         lat: message.lat,
         lng: message.lng,
-        label: message.label ?? null,
         venue: isListed ? listed.id : null,
         timed:
           (isThePoint || isListed) && m.meeting !== null && m.meeting !== "none"
@@ -350,8 +353,8 @@ function transition(
         return "stale-proposal";
       }
       if (m.proposal.by === bound && m.members.size > 1) return "own-proposal";
-      const { lat, lng, label, venue, timed } = m.proposal;
-      m.destination = { lat, lng, label, venue, timed };
+      const { lat, lng, venue, timed } = m.proposal;
+      m.destination = { lat, lng, venue, timed };
       m.proposal = null;
       reached.destinationLocked += 1;
       m.seq += 1;
@@ -490,7 +493,6 @@ function assertAgrees(m: Model, r: Real): void {
           by: state.proposal.by,
           lat: state.proposal.lat,
           lng: state.proposal.lng,
-          label: state.proposal.label,
           venue: state.proposal.venue?.mapsQuery ?? null,
           timed: timedIn(state.proposal.estimate?.times),
         },
@@ -501,7 +503,6 @@ function assertAgrees(m: Model, r: Real): void {
       : {
           lat: state.destination.lat,
           lng: state.destination.lng,
-          label: state.destination.label,
           venue: state.destination.venue?.mapsQuery ?? null,
           timed: timedIn(state.destination.estimate?.times),
         },
@@ -984,9 +985,6 @@ const ctx = fc.oneof(fc.nat({ max: 5 }), fc.nat({ max: CONTEXTS - 1 }));
 const lat = fc.double({ min: -90, max: 90, noNaN: true }).map((x) => x + 0);
 const lng = fc.double({ min: -180, max: 180, noNaN: true }).map((x) => x + 0);
 const accuracyM = fc.double({ min: 0, max: 5000, noNaN: true });
-const label = fc.option(fc.constantFrom("The bench", "Café", "Parking lot"), {
-  nil: undefined,
-});
 
 // Joins mostly come from contexts nobody has seen, so sessions fill up.
 // Rejoins mostly come from such contexts too and mostly aim at the first
@@ -1140,15 +1138,14 @@ const commands: fc.Arbitrary<Cmd>[] = [
   ),
   modeChange,
   ...[0, 1].map(() =>
-    fc.tuple(index, lat, lng, label).map(
-      ([c, la, ln, text]) =>
+    fc.tuple(index, lat, lng).map(
+      ([c, la, ln]) =>
         new MessageCmd(
           c,
           () => ({
             t: "propose",
             lat: la,
             lng: ln,
-            ...(text === undefined ? {} : { label: text }),
           }),
           "propose",
         ),

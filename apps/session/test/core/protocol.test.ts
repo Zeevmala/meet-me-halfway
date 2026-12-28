@@ -23,7 +23,6 @@ describe("parseClientMessage", () => {
       { t: "stopSharing" },
       { t: "mode", mode: "walking" },
       { t: "propose", lat: 32.08, lng: 34.78 },
-      { t: "propose", lat: 32.08, lng: 34.78, label: "The bench" },
       { t: "propose", lat: 32.08, lng: 34.78, placeId: "osm:n123" },
       { t: "accept", proposalId: "p4" },
       { t: "unlock" },
@@ -41,16 +40,12 @@ describe("parseClientMessage", () => {
     });
   });
 
-  it("normalises a name and a label", () => {
+  it("normalises a name", () => {
     expect(
       parse({ t: "join", token: token(1), name: "  Dana \t Levi " }),
     ).toEqual({
       ok: true,
       value: { t: "join", token: token(1), name: "Dana Levi" },
-    });
-    expect(parse({ t: "propose", lat: 1, lng: 2, label: "   " })).toEqual({
-      ok: true,
-      value: { t: "propose", lat: 1, lng: 2 },
     });
   });
 
@@ -96,8 +91,6 @@ describe("parseClientMessage", () => {
       { t: "position", lat: 32, lng: 34, accuracyM: -1 },
       { t: "position", lat: "32", lng: 34, accuracyM: 1 },
       { t: "position", lat: null, lng: 34, accuracyM: 1 },
-      { t: "propose", lat: 32, lng: 34, label: "x".repeat(81) },
-      { t: "propose", lat: 32, lng: 34, label: 5 },
       { t: "propose", lat: 32, lng: 34, placeId: "" },
       { t: "propose", lat: 32, lng: 34, placeId: "a b" },
       { t: "propose", lat: 32, lng: 34, placeId: "x".repeat(81) },

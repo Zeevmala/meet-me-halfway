@@ -718,6 +718,10 @@ function act(
         now,
       );
     case "propose":
+      // A late tap: a place is agreed, and a new one starts with "Change".
+      if (state.destination !== null) {
+        return refuse(live, conn, "stale-proposal");
+      }
       // Not on offer: a late tap on a point that is gone, or a place of one's own.
       if (isKeptOut(keepOut, msg)) return refuse(live, conn, "stale-proposal");
       // A place that left the list under the finger. Without its name, its street
@@ -734,7 +738,6 @@ function act(
             at: now,
             lat: msg.lat,
             lng: msg.lng,
-            label: msg.label ?? null,
             ...knownOf(state, msg),
           },
         },
@@ -758,7 +761,6 @@ function act(
           destination: {
             lat: proposal.lat,
             lng: proposal.lng,
-            label: proposal.label,
             proposedBy: proposal.by,
             acceptedBy: member.id,
             at: now,

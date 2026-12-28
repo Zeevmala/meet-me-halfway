@@ -60,16 +60,6 @@ function isInRange(value: unknown, min: number, max: number): value is number {
   );
 }
 
-function readLabel(value: unknown): Result<string | null, ParseError> {
-  if (value === undefined) return ok(null);
-  if (typeof value !== "string" || CONTROL_RE.test(value)) {
-    return err("bad-message");
-  }
-  const label = value.trim();
-  if ([...label].length > LIMITS.labelLength) return err("bad-message");
-  return ok(label === "" ? null : label);
-}
-
 export function isPlaceId(value: unknown): value is string {
   return typeof value === "string" && PLACE_ID_RE.test(value);
 }
@@ -167,15 +157,12 @@ export function parseClientMessage(
       if (!isInRange(value.lat, -90, 90) || !isInRange(value.lng, -180, 180)) {
         break;
       }
-      const label = readLabel(value.label);
-      if (!label.ok) break;
       const { placeId } = value;
       if (placeId !== undefined && !isPlaceId(placeId)) break;
       return ok({
         t: "propose",
         lat: value.lat,
         lng: value.lng,
-        ...(label.value === null ? {} : { label: label.value }),
         ...(placeId === undefined ? {} : { placeId }),
       });
     }
