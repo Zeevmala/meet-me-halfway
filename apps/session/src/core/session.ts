@@ -45,6 +45,8 @@ export interface StepEnv {
   readonly now: number;
   /** Where no meeting point may be, however it was found. */
   readonly keepOut: KeepOut;
+  /** Where nobody is given a way from. Someone standing here gets no point at all. */
+  readonly noRoutes: KeepOut;
 }
 
 export type Input =
@@ -430,7 +432,7 @@ function estimateFor(
 function answer(
   live: Live,
   input: Extract<Input, { kind: "answer" }>,
-  { now, keepOut }: StepEnv,
+  { now, keepOut, noRoutes }: StepEnv,
 ): Output {
   const { state } = live;
   if (
@@ -451,6 +453,24 @@ function answer(
   };
   if (meeting !== null) {
     return changed({ ...state, asked, meeting }, live.bindings, now);
+  }
+  // The service would name this person. Without it, no middle stands in for that.
+  const closedIn = input.origins.find((origin) => isKeptOut(noRoutes, origin));
+  if (closedIn !== undefined) {
+    return changed(
+      {
+        ...state,
+        asked,
+        meeting: {
+          kind: "none",
+          reason: "outside-area",
+          memberId: closedIn.id,
+          at: now,
+        },
+      },
+      live.bindings,
+      now,
+    );
   }
   // A travel-time point for the same people outlives a failed question.
   if (heldPoint(state.meeting, input.origins) !== null) {

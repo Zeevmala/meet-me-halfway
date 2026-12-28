@@ -16,6 +16,8 @@ A member is removed by three things only: a `leave` sent on a connection that sp
 
 No midpoint lies in the West Bank or Gaza. The areas are one file, `apps/fair-point/fair_point/keep_out.geojson`, which the fair point service keeps out of and this service reads when it starts; with a bad file it does not start. The middle by distance is not shown when it falls inside, and neither is an answer from the service that does: the phones say "No midpoint yet" and the session asks again. A stored point that a new version of the areas covers is forgotten when the session next wakes, agreed or not, and a new one is asked for. A place that someone proposes themselves is not checked.
 
+No route enters Gaza, and the fair point service names whoever stands there. When that service can't be reached, this one reads the same file, `apps/fair-point/fair_point/no_routes.geojson`, and says the same: no middle by distance, and "Only Israel is covered for now".
+
 ## The link's key
 
 It is in no address, because servers write addresses to their logs. A phone says it first on its WebSocket (`open`), and hears nothing before that. A wrong key, no key and a session that never existed get the same answer.

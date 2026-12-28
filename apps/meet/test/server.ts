@@ -73,6 +73,7 @@ export class FakeServer {
     const out = step(this.runtime, input, {
       now: this.clock.now,
       keepOut: { polygons: [] },
+      noRoutes: { polygons: [] },
     });
     this.runtime = out.runtime;
     for (const { conn, message } of out.send) {

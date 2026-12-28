@@ -398,6 +398,27 @@ describe("where no meeting point may be", () => {
     expect(stateOf(sim).meeting?.kind).not.toBe("point");
   });
 
+  it("shows nobody a stand-in while one of them stands where no route may go", () => {
+    const sim = placed();
+    ask(sim, found());
+    sim.noRoutes = between(32.9, 33);
+    sim.send("b", { t: "position", ...HAIFA, lat: 32.95 });
+    // The travel-time point there was goes too: nobody knows her way to it.
+    ask(sim, null);
+    expect(stateOf(sim).meeting).toEqual({
+      kind: "none",
+      reason: "outside-area",
+      memberId: "m2",
+      at: sim.now,
+    });
+    // It is the service that knows, so it is asked again.
+    sim.now += LIMITS.searchRetryMs;
+    expect(wanted(sim)).not.toBeNull();
+    sim.noRoutes = { polygons: [] };
+    ask(sim, null);
+    expect(stateOf(sim).meeting).toMatchObject({ basis: "straight-line" });
+  });
+
   it("forgets one that was agreed, and leaves a place of someone's own", () => {
     const point = found();
     if (point.kind !== "point") throw new Error("not a point");

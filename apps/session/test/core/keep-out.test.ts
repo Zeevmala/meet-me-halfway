@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import file from "../../../fair-point/fair_point/keep_out.geojson?raw";
+import noRoutesFile from "../../../fair-point/fair_point/no_routes.geojson?raw";
 import { isKeptOut, readKeepOut } from "../../src/core/keep-out";
 
 type Ring = readonly (readonly [number, number])[];
@@ -111,5 +112,21 @@ describe("the areas in force", () => {
     expect(places.outside.length).toBeGreaterThan(0);
     expect(places.inside.filter((place) => !kept(place))).toEqual([]);
     expect(places.outside.filter(kept)).toEqual([]);
+  });
+});
+
+describe("where no route may go", () => {
+  const noRoutes = readKeepOut(JSON.parse(noRoutesFile));
+
+  // CRS: WGS84. City centres, far from any line.
+  it.each([
+    ["Gaza City", 31.5017, 34.4668, true],
+    ["Rafah", 31.2969, 34.2436, true],
+    ["Sderot", 31.525, 34.5969, false],
+    ["Ashkelon", 31.6688, 34.5743, false],
+    ["Jerusalem", 31.7683, 35.2137, false],
+    ["Ramallah", 31.9038, 35.2034, false],
+  ])("%s", (_name, lat, lng, kept) => {
+    expect(isKeptOut(noRoutes, { lat, lng })).toBe(kept);
   });
 });

@@ -20,6 +20,7 @@ import {
   type Runtime,
 } from "./core/session";
 import keepOutAreas from "../../fair-point/fair_point/keep_out.geojson";
+import noRoutesAreas from "../../fair-point/fair_point/no_routes.geojson";
 import { Allowance } from "./core/allowance";
 import { readKeepOut } from "./core/keep-out";
 import { heldPoint, searchWanted } from "./core/meeting";
@@ -66,6 +67,7 @@ function attachmentOf(ws: WebSocket): Attachment | null {
 
 /** Read once, when the Worker starts. With a bad file it does not start. */
 const KEEP_OUT = readKeepOut(JSON.parse(keepOutAreas));
+const NO_ROUTES = readKeepOut(JSON.parse(noRoutesAreas));
 
 const pause = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -360,6 +362,7 @@ export class SessionObject extends DurableObject {
     const out = step(this.runtime, input, {
       now: Date.now(),
       keepOut: KEEP_OUT,
+      noRoutes: NO_ROUTES,
     });
     if (out.wipe) {
       await this.ctx.storage.deleteAlarm();
