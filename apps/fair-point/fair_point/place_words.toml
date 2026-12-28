@@ -13,7 +13,7 @@ common = [
   "שניצל", "אוכל",
   "מסעדות", "סנדוויץ", "פסטה", "יין", "עגלת", "בוטיק", "מול", "בשוק",
   "פיתה", "טאבון", "המושבה", "במושבה", "טורקי", "טורקיש",
-  "cafe", "caffe", "coffee", "coffe", "espresso", "bar", "pub", "restaurant",
+  "cafe", "caffe", "café", "caffè", "caffé", "coffee", "coffe", "espresso", "bar", "pub", "restaurant",
   "resturant", "rest", "pizza", "pizzeria", "hummus", "humus",
   "shawarma", "falafel", "bakery", "grill", "burger", "burgers", "hamburger", "sushi",
   "meat", "steak", "kosher", "kitchen", "food",

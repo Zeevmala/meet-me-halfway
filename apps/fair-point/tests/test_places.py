@@ -127,7 +127,8 @@ def test_a_long_trip_does_not_hide_what_the_other_pays(tmp_path: Path) -> None:
 
 
 def test_two_branches_of_a_chain_are_offered_once(tmp_path: Path) -> None:
-    near, far = place(1, "cafe", north(40), "Aroma"), place(2, "cafe", north(90), "Aroma")
+    near = place(1, "cafe", north(40), "Aroma Dizengoff")
+    far = place(2, "cafe", north(90), "Aroma Espresso Bar")
     other = place(3, "cafe", north(200), "Rimon")
     offers = book(tmp_path, [near, far, other]).offers(
         two(POINT, POINT, "walking", "walking"), POINT, StraightLines()

@@ -6,7 +6,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from fair_point.place_names import CHAINS, english_name, names_agree, sign_name, words
+from fair_point.place_names import CHAINS, chain_of, english_name, names_agree, sign_name, words
 
 TOWNS = frozenset({"חיפה", "בחיפה", "haifa", "אביב", "תל", "tel", "aviv"})
 
@@ -44,6 +44,7 @@ def test_two_spellings_of_one_place_agree(one: str, other: str) -> None:
         ("Bocca Bocca", "בוסקה בר בשר"),
         ("Burger Bar", "Sushi Bar"),
         ("ארומה", "קופיקס"),
+        ("Café Landwer", "Café Greg"),
         ("פיצה", "המבורגר"),
     ],
 )
@@ -69,6 +70,16 @@ def test_a_place_is_shown_by_names_it_really_has(
     names: list[str], english: str | None, sign: str | None
 ) -> None:
     assert (english_name(names), sign_name(names)) == (english, sign)
+
+
+def test_every_branch_of_a_chain_is_that_chain_in_either_script() -> None:
+    aroma = ["Aroma", "Aroma Espresso Bar", "Aroma Ibn Gabirol", "ארומה", "ארומה אספרסו בר הבימה"]
+    assert {chain_of(name) for name in aroma} == {"aroma"}
+    assert {chain_of(name) for name in ("Café Landwer", "Landwer Sarona", "קפה לנדוור")} == {
+        "landwer"
+    }
+    assert chain_of("Café Greg") == chain_of("קפה גרג") == "greg"
+    assert chain_of("Aromatic") is None and chain_of("Rimon") is None
 
 
 def test_chains_are_listed_longer_names_first() -> None:

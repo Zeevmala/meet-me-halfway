@@ -16,7 +16,7 @@ from .places import PlaceBook
 MANIFEST = "manifest.json"
 STREET_POINTS = "street_points.npy"
 
-BUILD_RULES = "cfff01d18877"
+BUILD_RULES = "9929bda32308"
 """A digest of the files that decide what a place is, how people walk and cycle, and where no
 route may go. ``tests/test_build_rules.py`` fails until it matches them. The workflow keeps built
 data by this file's content, among others, so a changed rule always builds new data, and a folder

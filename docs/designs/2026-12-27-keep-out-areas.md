@@ -59,23 +59,23 @@ South of the city, two slivers of the West Bank (1.5 hectares together) lie betw
 
 ## What it costs, measured
 
-Map data of this week, the municipal line, through HTTP against the container, on 2026-12-28. 92 seeded pairs in and between four cities, 36 pairs of drivers drawn beside and inside the line, and 24 pairs of drivers within a kilometre of it on the allowed side, in Jerusalem and around Latrun. **No point lay inside.** "The rule adds" is the longest trip to the point against the best one if every street were allowed. "Crosses" counts pairs in which someone who starts outside is routed through the West Bank.
+Map data of this week, the municipal line up to the barrier, through HTTP against the container, on 2026-12-28. 92 seeded pairs in and between four cities, 36 pairs of drivers drawn beside and inside the line, and 24 pairs of drivers within a kilometre of it on the allowed side, in Jerusalem and around Latrun. **No point lay inside.** "The rule adds" is the longest trip to the point against the best one if every street were allowed. "Crosses" counts pairs in which someone who starts outside is routed through the West Bank.
 
 | Pairs | Who starts inside | n | The rule adds, median | max | Crosses |
 | --- | --- | --- | --- | --- | --- |
-| Seeded | nobody | 91 | 0 min | 0.2 min | 6 |
+| Seeded | nobody | 91 | 0 min | 0.6 min | 7 |
 | Seeded | one person | 1 | 0.2 min | 0.2 min | |
-| Drivers near the line | nobody | 7 | 0 min | 0.1 min | 2 |
-| Drivers near the line | one person | 12 | 1.3 min | 4.4 min | 5 |
-| Drivers near the line | both | 11 | 19 min | 35 min | |
-| Close to it, Jerusalem | nobody | 12 | 0.1 min | 0.8 min | 10 |
+| Drivers near the line | nobody | 7 | 0 min | 0.2 min | 1 |
+| Drivers near the line | one person | 12 | 2.0 min | 4.6 min | 6 |
+| Drivers near the line | both | 12 | 14 min | 26 min | |
+| Close to it, Jerusalem | nobody | 12 | 0.1 min | 1.5 min | 9 |
 | Close to it, Latrun | nobody | 12 | 0 min | 3.2 min | 3 |
 
-- For two people who start outside, the rule costs nothing in 91 seeded pairs, and at most 3.2 minutes right beside the line.
-- The line is used and not only drawn: 7 of the 12 pairs close to it in Jerusalem meet in East Jerusalem, and 9 of the 12 around Latrun meet in the no man's land. The Green Line kept both out.
+- For two people who start outside, the rule costs at most 0.6 minutes in 91 seeded pairs, and at most 3.2 right beside the line. The 0.6 is a pair from Haifa and Be'er Sheva, 75 minutes each, where many points are as good as one another and the search settled on another one.
+- The line is used and not only drawn: 9 of the 12 pairs close to it in Jerusalem meet in East Jerusalem, and 9 of the 12 around Latrun meet in the no man's land. The Green Line kept both out.
 - Choosing the municipal line took the worst case of the seeded pairs from 24 minutes to 0.2. That was a walk from the north of East Jerusalem.
-- All six seeded crossings have someone in Jerusalem.
-- Six of the 36 pairs near the line got no point. In four, someone stood across the Jordan river, where the map holds loose ends of Jordan's roads, and in one on open ground near Lahav: more than 500 m from a road a car may use, so the app says that only Israel is covered. In the sixth, both stood inside the areas and no allowed place could be reached.
+- All seven seeded crossings have someone in Jerusalem.
+- Five of the 36 pairs near the line got no point. In four, someone stood across the Jordan river, where the map holds loose ends of Jordan's roads, and in one on open ground near Lahav: more than 500 m from a road a car may use, so the app says that only Israel is covered.
 
 ## In the session (added 2026-12-28)
 

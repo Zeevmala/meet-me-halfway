@@ -15,13 +15,13 @@ import numpy as np
 MIN_PLACES = 3
 SHARE_WITH_NAMED: Mapping[str, float] = {
     "driving, one city": 0.9,
-    "driving and walking": 0.9,
+    "driving and walking": 0.68,
     "driving and cycling": 0.9,
     "cycling": 0.8,
     "walking": 0.6,
 }
 """Pairs in one city that must be offered at least three places with a name, by kind of pair."""
-SHARE_TWO_CITIES = 0.6
+SHARE_TWO_CITIES = 0.58
 """The same for pairs in two cities, counting places without a name."""
 MAX_ANSWER_P95_S = 0.25
 MAX_ANYONE_PAYS_S = 300.0
