@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Privacy · Meet Me Halfway</title>
+    <meta name="theme-color" content="#0d1118" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <style>
+      :root {
+        color-scheme: dark;
+        font:
+          400 17px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          system-ui,
+          "Segoe UI",
+          Roboto,
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      body {
+        margin: 0;
+        background: #0d1118;
+        color: #f2f5fa;
+      }
+      main {
+        max-width: 38rem;
+        margin: 0 auto;
+        padding: max(40px, env(safe-area-inset-top)) 22px
+          max(56px, env(safe-area-inset-bottom));
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 32px;
+        line-height: 1.15;
+        letter-spacing: -0.02em;
+      }
+      h2 {
+        margin: 36px 0 8px;
+        font-size: 20px;
+        line-height: 1.3;
+        letter-spacing: -0.01em;
+      }
+      p,
+      ul {
+        margin: 0 0 12px;
+        text-wrap: pretty;
+      }
+      ul {
+        padding-inline-start: 20px;
+      }
+      li {
+        margin-bottom: 8px;
+      }
+      a {
+        color: #9fb4ff;
+      }
+      .quiet {
+        color: #a3afc2;
+        font-size: 15px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Privacy</h1>
+      <p class="quiet">
+        Draft of December 27, 2026. "We" is whoever runs this copy of Meet Me
+        Halfway.
+      </p>
+
+      <h2>In short</h2>
+      <ul>
+        <li>
+          Everyone with the link can see where you are. Send it only to the
+          person you're meeting.
+        </li>
+        <li>
+          Your last place stays visible after you close the page, so a lost
+          connection doesn't lose you. It goes when you tap Leave, when someone
+          ends the session, or 24 hours after the session was started.
+        </li>
+        <li>There are no accounts, no ads and no tracking.</li>
+      </ul>
+
+      <h2>What the others see</h2>
+      <p>
+        Your name as you typed it, where you are and how exact that is, how you
+        travel, and whether you're connected or when you were last seen. While
+        the page is open and you allow your location, your place keeps updating.
+        Only the newest one is kept and, until you agree on a place, the one the
+        midpoint was last worked out from. There is no record of your way.
+      </p>
+      <p>
+        Anyone with the link can also join under a name that is already there,
+        because that's how you get back in from another browser. The others see
+        it when that happens.
+      </p>
+
+      <h2>What is stored, and for how long</h2>
+      <p>
+        One record for each session: the names, newest places, ways of
+        travelling, the midpoint, the place you agreed on, and random codes that
+        tell the session which browser is whose. It is deleted 24 hours after
+        the session was started, or at once when someone taps "End for
+        everyone". Tapping "Leave" removes your name and place from it. While it
+        exists, we could look at it.
+      </p>
+      <p>
+        The service that hosts it keeps what it needs to restore lost data for
+        up to 30 days, so a deleted session may still exist there until then.
+      </p>
+      <p>
+        Your browser keeps your name, and a random code that tells the session
+        it's you. Leaving removes the code. Clearing this site's data removes
+        both.
+      </p>
+
+      <h2>Who else receives something</h2>
+      <ul>
+        <li>
+          <strong>Cloudflare</strong> hosts the app and the sessions, and sees
+          your internet address. We use the address for about a minute to count
+          requests, so that nobody can flood the service.
+          <a href="https://www.cloudflare.com/privacypolicy/"
+            >Its privacy policy</a
+          >
+        </li>
+        <li>
+          <strong>OpenFreeMap</strong> sends the map. It sees your internet
+          address, which part of the map is on your screen and which
+          neighborhood the midpoint is in, but not your name, your exact place
+          or the link.
+          <a href="https://openfreemap.org/privacy/">Its privacy policy</a>
+        </li>
+        <li>
+          <strong>Our travel-time service</strong> gets everyone's place and way
+          of travelling, without names, to work out the midpoint. It stores none
+          of it.
+        </li>
+        <li>
+          <strong>The app you send the link with</strong>, WhatsApp for example,
+          gets the link. <strong>Waze or Google Maps</strong> gets the place you
+          agreed on, when you tap its button.
+        </li>
+      </ul>
+
+      <h2>Your choices</h2>
+      <ul>
+        <li>
+          Turn off your location for this site in your browser. No new place is
+          sent, and the last one stays until you leave.
+        </li>
+        <li>Tap Leave to take your name and place out.</li>
+        <li>
+          Tap "End for everyone" to delete the session and switch off the link.
+        </li>
+      </ul>
+
+      <h2>Children</h2>
+      <p>Meet Me Halfway isn't meant for children under 13.</p>
+
+      <h2>Questions</h2>
+      <p>
+        Open an issue on
+        <a href="https://github.com/Zeevmala/meet-me-halfway/issues">GitHub</a>.
+        Issues are public, so never post a session's link there.
+      </p>
+    </main>
+  </body>
+</html>

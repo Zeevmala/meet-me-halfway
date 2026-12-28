@@ -62,8 +62,10 @@ function browserPorts(address: Address): LinkPorts {
   return {
     connect(events) {
       const socket = new WebSocket(
-        `${location.origin.replace(/^http/, "ws")}/api/sessions/${code}/ws?k=${key}`,
+        `${location.origin.replace(/^http/, "ws")}/api/sessions/${code}/ws`,
       );
+      // The first thing said, and never in an address: servers log those.
+      socket.onopen = () => socket.send(JSON.stringify({ t: "open", key }));
       socket.onmessage = ({ data }) => events.onMessage(String(data));
       socket.onclose = () => events.onClose();
       return {
@@ -72,14 +74,6 @@ function browserPorts(address: Address): LinkPorts {
         },
         close: () => socket.close(),
       };
-    },
-    async exists() {
-      try {
-        const { status } = await fetch(`/api/sessions/${code}?k=${key}`);
-        return status === 204 ? true : status === 404 ? false : null;
-      } catch {
-        return null;
-      }
     },
     now: () => Date.now(),
     setTimer,
@@ -112,7 +106,12 @@ export class OpenSession {
   readonly link: Link;
   readonly locator: Locator;
   private readonly wake = () => {
-    if (document.visibilityState === "visible") this.link.wake();
+    if (document.visibilityState !== "visible") {
+      this.locator.hide();
+      return;
+    }
+    this.link.wake();
+    this.locator.wake();
   };
 
   constructor(readonly address: Address) {
@@ -133,6 +132,7 @@ export class OpenSession {
   start(): void {
     document.addEventListener("visibilitychange", this.wake);
     window.addEventListener("online", this.wake);
+    window.addEventListener("offline", this.wake);
     window.addEventListener("pageshow", this.wake);
     this.link.start();
   }
@@ -140,6 +140,7 @@ export class OpenSession {
   stop(): void {
     document.removeEventListener("visibilitychange", this.wake);
     window.removeEventListener("online", this.wake);
+    window.removeEventListener("offline", this.wake);
     window.removeEventListener("pageshow", this.wake);
     this.locator.stop();
     this.link.stop();
@@ -149,21 +150,21 @@ export class OpenSession {
 /**
  * Create a session with this person as its first member. The `join` is stored
  * before it is sent, like any other, so a lost reply can't make two of them.
- * Null when it could not be created.
  */
 export async function createSession(
   name: string,
   mode: TravelMode,
-): Promise<Address | null> {
+): Promise<Address | "failed" | "too-many"> {
   try {
     const response = await fetch("/api/sessions", { method: "POST" });
-    if (response.status !== 201) return null;
+    if (response.status === 429) return "too-many";
+    if (response.status !== 201) return "failed";
     const { code, key } = (await response.json()) as Address;
     const token = newToken();
     const saved: Saved = { token, pending: { t: "join", token, name, mode } };
     storage.write(savedKey({ code, key }), JSON.stringify(saved));
     return { code, key };
   } catch {
-    return null;
+    return "failed";
   }
 }

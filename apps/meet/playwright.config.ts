@@ -32,6 +32,17 @@ export default defineConfig({
         : { executablePath, chromiumSandbox: false }),
     },
   },
+  projects: [
+    { name: "phones", testIgnore: "speed.spec.ts" },
+    {
+      // Afterwards and one at a time: a busy runner is not a slow phone.
+      name: "speed",
+      testMatch: "speed.spec.ts",
+      dependencies: ["phones"],
+      fullyParallel: false,
+      use: { trace: "off" },
+    },
+  ],
   webServer: [
     {
       command: "node e2e/fair-point-server.mjs",

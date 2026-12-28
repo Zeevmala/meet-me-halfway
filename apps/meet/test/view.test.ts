@@ -10,6 +10,8 @@ import { ago, duration, view, type MeetView } from "../src/view";
 
 const NOW = Date.UTC(2026, 11, 26, 20, 0, 0);
 const AT = { lat: 32.44, lng: 34.91 };
+/** This phone's own clock. It runs an hour fast, and nothing may depend on that. */
+const CLOCK = NOW + 60 * 60 * 1000;
 
 function member(
   id: string,
@@ -71,19 +73,23 @@ function link(change: Partial<LinkState> = {}): LinkState {
     refusal: null,
     memberId: "m1",
     snapshot: snapshot(),
+    snapshotAt: CLOCK,
+    knownRejoins: 0,
     ...change,
   };
 }
 
-/** What Dana's phone shows. */
+/** What Dana's phone shows, `later` milliseconds after the session last spoke. */
 function meet(
   change: Partial<Snapshot>,
   location: LocationState = "on",
   linkChange: Partial<LinkState> = {},
+  later = 0,
 ): MeetView {
   const shown = view(
     link({ snapshot: snapshot(change), ...linkChange }),
     location,
+    CLOCK + later,
   );
   if (shown.screen !== "meet") throw new Error(`screen ${shown.screen}`);
   return shown;
@@ -97,13 +103,15 @@ describe("before the person is in", () => {
     ["ended", { screen: "over", reason: "ended" }],
     ["not-found", { screen: "over", reason: "not-found" }],
   ] as const)("%s", (phase, expected) => {
-    expect(view(link({ phase, snapshot: null }), "off")).toEqual(expected);
+    expect(view(link({ phase, snapshot: null }), "off", CLOCK)).toEqual(
+      expected,
+    );
   });
 
   it("asks for a name, and says who is waiting", () => {
     const roster = [{ id: "m1", name: "Dana" }];
     expect(
-      view(link({ phase: "choosing", roster, snapshot: null }), "off"),
+      view(link({ phase: "choosing", roster, snapshot: null }), "off", CLOCK),
     ).toEqual({ screen: "join", roster, full: false, refusal: null });
   });
 });
@@ -367,6 +375,54 @@ describe("the people", () => {
   ])("says when a friend %s", (_name, note, change) => {
     const members = [member("m1", "Dana"), member("m2", "Noa", change)];
     expect(meet({ members }).people[1]?.note).toBe(note);
+  });
+
+  it("counts on from what the session last said, on this phone's own clock", () => {
+    const members = [
+      member("m1", "Dana"),
+      member("m2", "Noa", { connected: false }),
+    ];
+    const noteAfter = (later: number) =>
+      meet({ members }, "on", {}, later).people[1]?.note;
+    expect(noteAfter(0)).toBe("Last seen just now");
+    expect(noteAfter(5 * 60_000)).toBe("Last seen 5 min ago");
+    // A clock that was set back must not give a time in the future.
+    expect(noteAfter(-60_000)).toBe("Last seen just now");
+  });
+
+  it("doesn't believe a connection that has sent no place for a while", () => {
+    const at = (ms: number) => ({
+      position: { lat: 32, lng: 34.8, accuracyM: 10, at: NOW - ms },
+    });
+    const [me, noa] = meet({
+      members: [
+        member("m1", "Dana", at(130_000)),
+        member("m2", "Noa", at(130_000)),
+      ],
+    }).people;
+    expect(noa).toMatchObject({ note: "Last seen 2 min ago", away: true });
+    // Nobody is away from their own screen.
+    expect(me).toMatchObject({ note: null, away: false });
+    expect(
+      meet({ members: [member("m1", "Dana"), member("m2", "Noa", at(40_000))] })
+        .people[1],
+    ).toMatchObject({ note: null, away: false });
+  });
+
+  it("shows everyone when a person was taken up from another browser", () => {
+    const back = { rejoinedAt: NOW - 130_000, rejoinCount: 1 };
+    const members = [member("m1", "Dana", back), member("m2", "Noa", back)];
+    const [me, noa] = meet({ members }).people;
+    expect(noa?.rejoined).toBe("Rejoined 2 min ago");
+    expect(me?.rejoined).toBe("Also opened in another browser 2 min ago");
+    expect(
+      meet({ members }, "on", { knownRejoins: 1 }).people[0]?.rejoined,
+      "the browser that did it",
+    ).toBeNull();
+    expect(
+      meet({ members }, "on", {}, 60 * 60_000).people[1]?.rejoined,
+      "an hour later",
+    ).toBeNull();
   });
 });
 

@@ -102,8 +102,8 @@ export class Sim {
     return out;
   }
 
-  open(conn: string): Output {
-    return this.apply({ kind: "open", conn });
+  open(conn: string, quietest: string | null = null): Output {
+    return this.apply({ kind: "open", conn, quietest });
   }
 
   send(conn: string, message: ClientMessage): Output {

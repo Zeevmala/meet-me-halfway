@@ -5,6 +5,7 @@ import {
   nameKey,
   normalizeName,
   type ErrorCode,
+  type RosterEntry,
   type TravelMode,
 } from "../session/protocol";
 import { ModePicker } from "./mode-picker";
@@ -66,13 +67,32 @@ function EntryForm({
   );
 }
 
+/** The same words for the person who starts and the one who joins. */
+function WhoSees() {
+  return (
+    <p className="fine">
+      Everyone with the link sees your location until you leave, or for 24 hours
+      at most.{" "}
+      <a href="/privacy.html" target="_blank" rel="noopener">
+        Privacy
+      </a>
+    </p>
+  );
+}
+
+const NOT_STARTED = {
+  failed: "That didn't work. Check your connection, then try again.",
+  "too-many":
+    "Too many links were started from this network. Try again in a minute.",
+} as const;
+
 export function StartSheet({
   busy,
-  failed,
+  problem,
   onStart,
 }: {
   readonly busy: boolean;
-  readonly failed: boolean;
+  readonly problem: keyof typeof NOT_STARTED | null;
   readonly onStart: (entry: Entry) => void;
 }) {
   return (
@@ -85,14 +105,11 @@ export function StartSheet({
       </header>
       <EntryForm
         action={() => (busy ? "Starting…" : "Start")}
-        problem={
-          failed
-            ? "That didn't work. Check your connection, then try again."
-            : null
-        }
+        problem={problem && NOT_STARTED[problem]}
         busy={busy}
         onSubmit={onStart}
       />
+      <WhoSees />
     </>
   );
 }
@@ -114,13 +131,16 @@ export function JoinSheet({
   onJoin,
   onRejoin,
 }: {
-  readonly roster: readonly { readonly id: string; readonly name: string }[];
+  readonly roster: readonly RosterEntry[];
   readonly full: boolean;
   readonly refusal: ErrorCode | null;
   readonly onJoin: (entry: Entry) => void;
   readonly onRejoin: (memberId: string) => void;
 }) {
   const names = roster.map(({ name }) => name);
+  // With two people in, whoever opens the link in a new browser is most likely
+  // one of them. With one, it is the friend it was sent to.
+  const returning = roster.length < 2 ? [] : roster;
   const memberNamed = (name: string | null) =>
     name === null
       ? undefined
@@ -139,6 +159,23 @@ export function JoinSheet({
             : "You'll see each other on the map, and the point that's fair for you both."}
         </p>
       </header>
+      {returning.length > 0 && (
+        <div className="again" role="group" aria-label="Already in it?">
+          <p>Already in it?</p>
+          {returning.map(({ id, name }) => (
+            <button
+              key={id}
+              type="button"
+              className="secondary"
+              onClick={() => onRejoin(id)}
+            >
+              <span>
+                I'm <bdi>{name}</bdi>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
       <EntryForm
         action={(name) => {
           const member = memberNamed(name);
@@ -151,10 +188,7 @@ export function JoinSheet({
           else onRejoin(member.id);
         }}
       />
-      <p className="fine">
-        Everyone with this link sees your location until you leave, or for 24
-        hours at most.
-      </p>
+      <WhoSees />
     </>
   );
 }

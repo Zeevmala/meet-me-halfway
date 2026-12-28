@@ -1,7 +1,8 @@
 /**
  * Session state and wire protocol, version 1.
  * Design: docs/designs/2026-12-23-rebuild-session-object.md, extended by
- * docs/designs/2026-12-26-two-person-midpoint.md
+ * docs/designs/2026-12-26-two-person-midpoint.md and
+ * docs/designs/2026-12-27-ready-for-two-phones.md
  *
  * CRS: every `lat`/`lng` pair is WGS84 (EPSG:4326) decimal degrees.
  * Every time is milliseconds since the epoch on the session object's clock.
@@ -23,14 +24,28 @@ export const LIMITS = {
   moveShare: 0.1,
   moveMinM: 50,
   moveMaxM: 300,
+  /** Connections that have not shown the link's key yet, and how long they get. They never take a member's room. */
+  strangers: 8,
+  strangerMs: 10 * 1000,
+  /** Messages on one connection. An open page sends one every few seconds. */
+  messages: { burst: 30, perSecond: 1 },
+  /** A connection that goes on after this many were dropped is closed. */
+  dropped: 100,
+  /** Searches for a point in one session. */
+  searches: { burst: 5, perSecond: 0.2 },
 } as const;
 
 /** WebSocket close codes the session object uses. */
 export const CLOSE = {
   left: 4000,
   expired: 4001,
+  ended: 4002,
   notFound: 4004,
-  tooManyConnections: 4008,
+  /** Closed to make room for a newer connection. Its member stays. */
+  crowdedOut: 4008,
+  /** No key came in time, or too many others waited too. It says nothing about the session, so a phone tries again. */
+  noKey: 4006,
+  tooMuch: 4029,
 } as const;
 
 export const TRAVEL_MODES = ["driving", "cycling", "walking"] as const;
@@ -156,8 +171,14 @@ export type ErrorCode =
   | "unknown-member"
   | "stale-proposal"
   | "own-proposal"
-  | "too-many-connections"
+  | "slow-down"
   | "session-not-found";
+
+/** The first thing said on a connection: the link's key. Nothing is answered before it but `session-not-found`. */
+export interface Opening {
+  readonly t: "open";
+  readonly key: string;
+}
 
 export type ClientMessage =
   | {
@@ -185,7 +206,9 @@ export type ClientMessage =
   | { readonly t: "accept"; readonly proposalId: string }
   | { readonly t: "withdraw"; readonly proposalId: string }
   | { readonly t: "unlock" }
-  | { readonly t: "leave" };
+  | { readonly t: "leave" }
+  /** Ends the session for everyone in it. */
+  | { readonly t: "end" };
 
 export interface SnapshotMember {
   readonly id: string;
@@ -209,14 +232,17 @@ export interface Snapshot {
   readonly destination: Destination | null;
 }
 
+/** What a connection is told about each member before it speaks for one. */
+export interface RosterEntry {
+  readonly id: string;
+  readonly name: string;
+}
+
 export type ServerMessage =
   | {
       readonly t: "hello";
       readonly v: typeof PROTOCOL_VERSION;
-      readonly roster: readonly {
-        readonly id: string;
-        readonly name: string;
-      }[];
+      readonly roster: readonly RosterEntry[];
       readonly full: boolean;
     }
   | {
@@ -228,4 +254,5 @@ export type ServerMessage =
   | ({ readonly t: "snapshot" } & Snapshot)
   | { readonly t: "error"; readonly code: ErrorCode }
   | { readonly t: "left" }
-  | { readonly t: "expired" };
+  | { readonly t: "expired" }
+  | { readonly t: "ended" };
