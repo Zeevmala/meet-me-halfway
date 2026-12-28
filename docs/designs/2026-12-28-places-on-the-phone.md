@@ -12,7 +12,7 @@ When there is nothing close by, the button isn't there, and nothing says so. The
 
 A phone can't: the question carries a secret, and both phones have to see one list.
 
-- `placesWanted(state, now)` in `src/core/places.ts` is a pure function of the record. It wants places once for each travel-time point, after the point is on the screens. Never for the middle by distance, while someone is asked, or once a place is agreed. After a failure it asks again when the next message comes 30 s later or more.
+- `placesWanted(state, now)` in `src/core/places.ts` is a pure function of the record. It wants places once for each travel-time point, after the point is on the screens. Never for the middle by distance, while someone is asked, or once a place is agreed. After a failure it asks again 30 s later, by the object's own alarm while someone has the page open, or with the next message after that. A service that doesn't know the question (404) has no places, which is an answer and not a failure: it isn't asked again for that point.
 - The list is stored with the point and the people it is for. When either changes it is gone, in the same step, so a list is never beside another point. A point that was kept keeps its list, so rows don't move under a finger.
 - An answer goes through the reducer as an input (`places`). One for an earlier point, or for people as they no longer are, is dropped.
 - A session's search never waits for its places, and the point can't fail because of them. The two do share the service's workers: a question about places takes about 0.1 s there (pull request 143), and a session may ask as often as it may search.
@@ -30,7 +30,7 @@ The phone sends the place's coordinates and its `id`. The object fills in what i
 
 - The button is on the midpoint's own screen only, and only when there is something behind it.
 - The list replaces the sheet, with the first place picked. "Back to the midpoint" is always there. The map moves in to the midpoint and the places. They are dots, and the picked one is larger. The midpoint's mark never moves to a place that is only picked.
-- When the picked place is no longer offered, the list closes. For 0.6 s after that no button takes a tap, because a finger on its way to one would find another there. The same goes for "Places nearby" when it goes and "Meet here" takes its room. Only the buttons of that row wait then. Nothing else has moved, and the places go exactly when the other person changes how they travel, so a tap on "Cycle" at that moment has to count.
+- When the picked place is no longer offered, the list closes. For 0.6 s after that no button takes a tap, because a finger on its way to one would find another there. The same goes for one row of buttons when other buttons take their place: "Agree" when a suggestion comes in where "Meet here" was, and "Meet here" when "Places nearby" goes. Only the buttons of that row wait then, and a screen reader is told that they do. The rest counts: the places go exactly when the other person changes how they travel, so a tap on "Cycle" at that moment has to count.
 - A place is called by its English name. Without one it is what it is and what the sign says ("Café · קפה נחת"), or else only what it is ("Bench").
 - "No extra time" is under half a minute for everyone. Otherwise it says who pays: "+3 min for Noa". A shorter trip for one person isn't mentioned.
 - "Look it up" opens Google Maps, which has the opening hours, the photos and the opinions this app doesn't.
@@ -50,7 +50,7 @@ The midpoint's "Near Sarona Gardens" used to take the nearest name, however far.
 
 ## What it needs
 
-- Pull request 143 gives it places. Without it the service answers 404, and the app is as it was, with no button.
+- Pull request 143 gives it places. Without it the service answers 404, the session takes that as "no places", and the app is as it was, with no button.
 - Pull request 151 (areas no midpoint may be in) reads the points. The service keeps places out of the same areas, by door and by stop, and the session looks at each a second time: one that lies inside is not listed, and a stored one that a new version of the areas covers is forgotten.
 
 ## Challenges (design-skeptic, 2026-12-28)
