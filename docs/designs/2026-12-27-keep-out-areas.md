@@ -1,6 +1,6 @@
 # Where a meeting point may never be
 
-Status: **proposed, 2026-12-27.** The rule is the owner's (2026-12-27): "the midpoint must never land on the West Bank, Gaza." Which line is meant is his too (2026-12-28): Jerusalem's municipal line. He approves how it is kept by merging the pull request that carries this.
+Status: **proposed, 2026-12-27.** The rule is the owner's (2026-12-27): "the midpoint must never land on the West Bank, Gaza." Which line is meant is his too (2026-12-28): Jerusalem's municipal line, without what lies beyond the separation barrier. He approves how it is kept by merging the pull request that carries this.
 
 ## The rule, exactly
 
@@ -23,20 +23,20 @@ The test is even-odd ray casting over all street points at once (358,000 points 
 
 | | |
 | --- | --- |
-| Source | OpenStreetMap relations 12331025 (West Bank) and 1473938 (Gaza), without 1381350 (Jerusalem), by way of Overture Maps divisions, release 2026-12-16.0 |
+| Source | OpenStreetMap relations 12331025 (West Bank) and 1473938 (Gaza), without 1381350 (Jerusalem) up to the separation barrier as OpenStreetMap maps it, by way of Overture Maps divisions and base, release 2026-12-16.0 |
 | Date | West Bank as of 2026-11-02, Jerusalem 2026-11-03, Gaza 2026-10-10 |
 | Licence | ODbL 1.0, © OpenStreetMap contributors, Overture Maps Foundation |
 | CRS | WGS84 (EPSG:4326), longitude first. Merged, widened and simplified in Israeli TM (EPSG:2039), where a metre is a metre |
 | Margin | Widened by 50 m, then simplified by at most 10 m. The result contains the source everywhere, with 40 m to spare at the least |
-| Size | 2,500 positions, 55 kB, small enough for the session's Worker to carry too |
+| Size | 2,700 positions, 59 kB, small enough for the session's Worker to carry too |
 
-The margin has two jobs. It makes simplifying safe, because the simplified line can only err outwards. And it covers a line whose own position on the ground is not certain to the metre. The tests hold it: 120 places on the source's own line are inside, and 120 places 5 m beyond the file's line (45 to 60 m beyond the source's) are outside.
+The margin has two jobs. It makes simplifying safe, because the simplified line can only err outwards. And it covers a line whose own position on the ground is not certain to the metre. The tests hold it: 120 places on the source's own line are inside, and 120 places 5 m beyond the file's line (42 to 60 m beyond the source's) are outside.
 
 ## Which line
 
-Settled by the owner on 2026-12-28: "Municipal line". The file is `municipal-line`: the West Bank without Jerusalem's municipal area, and Gaza.
+Settled by the owner on 2026-12-28: "Municipal line", and for Kafr Aqab and the Shuafat camp, which are in the municipal area but beyond the separation barrier, "Keep them out". The file is `municipal-line-to-the-barrier`: the West Bank without the part of Jerusalem's municipal area on the city's side of the barrier, and Gaza.
 
-1. **East Jerusalem** (70 km²) is allowed, and people there get points near home. The municipal area includes Kafr Aqab and the Shuafat camp, which lie beyond the barrier, so a point can land there too. The Mount Scopus enclave, a gap in the Green Line, is simply part of the city.
+1. **East Jerusalem** (70 km²) is allowed, and people there get points near home. Kafr Aqab (1.9 km²) and the Shuafat camp (1.1 km²) are out, because one of the two people could face a checkpoint. For the same reason so are the strips between the barrier and the city line, 1.8 km² in all and nearly empty: that part is a default and not the owner's word. The Mount Scopus enclave, a gap in the Green Line, is simply part of the city.
 2. **The no man's land around Latrun** (50 km²) is allowed. This is a default and not the owner's word. It belongs to neither side of the 1949 line, and Shilat, Lapid, Kfar Ruth, Neve Shalom and part of Maccabim-Re'ut stand in it. The West Bank side of Latrun, with the monastery and Canada Park, stays out.
 3. **When no allowed point is good,** the best allowed point is shown like any other, with each person's trip beside it, and nothing more is said. The numbers below are why. It is far only for people who are themselves inside the areas, and their own trip time already tells them so. When no allowed point can be reached at all, the service answers `no-fair-point` and the app says that it found none.
 4. **Routes through the areas.** Unchanged here. Keeping routes out means building the routing data without those roads.
