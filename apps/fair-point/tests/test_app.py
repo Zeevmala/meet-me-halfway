@@ -8,7 +8,10 @@ import logging
 from typing import Any, cast
 from wsgiref.util import setup_testing_defaults
 
+import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from fair_point.app import create_app
 from fair_point.contract import MAX_BODY_BYTES
@@ -17,18 +20,19 @@ from fair_point.engine import Table
 from fair_point.geo import Points
 from fair_point.keep_out import IN_FORCE, KeepOut
 
-from .conftest import ISLAND, SOUTH, WEST
+from .conftest import CAFE_DOOR, ISLAND, SOUTH, WEST
 
 TOKEN = "a-test-token-of-enough-length"
 A: dict[str, Any] = {"id": "m1", "lat": SOUTH + 0.01, "lng": WEST + 0.01, "mode": "driving"}
 B: dict[str, Any] = {"id": "m2", "lat": SOUTH + 0.04, "lng": WEST + 0.04, "mode": "walking"}
+NEAR_CAFE = {"lat": CAFE_DOOR[1], "lng": CAFE_DOOR[0]}
 
 
 class Client:
     """Calls the application the way a WSGI server does."""
 
     def __init__(self, town: RoutingData) -> None:
-        self.app = create_app(town.ground, town.times, "2026-12-25", TOKEN)
+        self.app = create_app(town.ground, town.times, town.places, "2026-12-25", TOKEN)
 
     def call(
         self,
@@ -58,6 +62,9 @@ class Client:
 
     def ask(self, value: object) -> tuple[int, dict[str, Any]]:
         return self.call(json.dumps(value).encode())
+
+    def ask_places(self, value: object) -> tuple[int, dict[str, Any]]:
+        return self.call(json.dumps(value).encode(), path="/v1/places")
 
 
 @pytest.fixture(scope="module")
@@ -126,6 +133,78 @@ def test_a_valid_body_over_the_limit_is_a_bad_request(client: Client) -> None:
     assert client.call(body.ljust(MAX_BODY_BYTES + 1)) == (400, {"error": "bad-request"})
 
 
+def test_places_come_in_the_agreed_format(client: Client, town: RoutingData) -> None:
+    status, answer = client.ask_places({"people": [A, B], "point": NEAR_CAFE})
+    assert status == 200
+    assert set(answer) == {"v", "point", "places", "basis", "dataDate"}
+    assert (answer["v"], answer["basis"], answer["dataDate"]) == (1, "free-flow", "2026-12-25")
+    assert answer["point"] == NEAR_CAFE
+    cafe = next(place for place in answer["places"] if place["name"] == "Cafe Rimon")
+    assert set(cafe) == {
+        *("id", "kind", "name", "localName", "lat", "lng"),
+        *("stop", "walkSeconds", "mapsQuery", "people"),
+    }
+    assert (cafe["id"], cafe["kind"], cafe["localName"]) == ("osm:n9201", "cafe", "קפה רימון")
+    assert (cafe["lng"], cafe["lat"]) == CAFE_DOOR
+    assert cafe["mapsQuery"] == "קפה רימון, Herzl 1, Testville"
+    assert set(cafe["stop"]) == {"lat", "lng"} and type(cafe["walkSeconds"]) is int
+    assert cafe["walkSeconds"] > 0
+    stop = np.array([cafe["stop"]["lng"], cafe["stop"]["lat"]])
+    point = np.array([CAFE_DOOR[0], CAFE_DOOR[1]])
+    for asked, told in zip((A, B), cafe["people"], strict=True):
+        assert set(told) == {"id", "seconds", "extraSeconds"} and told["id"] == asked["id"]
+        assert type(told["seconds"]) is int and type(told["extraSeconds"]) is int
+        start = np.array([asked["lng"], asked["lat"]])
+        to_stop = town.times.route_seconds(asked["mode"], start, stop)
+        to_point = town.times.route_seconds(asked["mode"], start, point)
+        # The walk to the door is inside the seconds, and the extra is against the point.
+        assert told["seconds"] == pytest.approx(to_stop + cafe["walkSeconds"], abs=1.5)
+        assert told["extraSeconds"] == pytest.approx(told["seconds"] - to_point, abs=1.5)
+
+
+@settings(max_examples=60, deadline=None)
+@given(st.floats(-0.01, 0.07), st.floats(-0.01, 0.07))
+def test_the_point_asked_about_comes_back_unmoved(
+    client: Client, north: float, east: float
+) -> None:
+    point = {"lat": SOUTH + north, "lng": WEST + east}
+    status, answer = client.ask_places({"people": [A, B], "point": point})
+    assert status == 200 and answer["point"] == point
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"people": [A, B]},
+        {"point": NEAR_CAFE},
+        {"people": [A, B], "point": NEAR_CAFE, "extra": 1},
+        {"people": [A, B], "point": NEAR_CAFE, "current": NEAR_CAFE},
+        {"people": [A, B], "point": None},
+        {"people": [A, B], "point": [32.0, 34.8]},
+        {"people": [A, B], "point": {"lat": 32.0}},
+        {"people": [A, B], "point": {**NEAR_CAFE, "name": "Rimon"}},
+        {"people": [A, B], "point": {"lat": 90.1, "lng": 34.8}},
+        {"people": [A, B], "point": {"lat": 32.0, "lng": 180.1}},
+        {"people": [A, B], "point": {"lat": "32", "lng": 34.8}},
+        {"people": [A, B], "point": {"lat": float("nan"), "lng": 34.8}},
+        {"people": [A], "point": NEAR_CAFE},
+        {"people": [A, person(id="m2", name="Dana")], "point": NEAR_CAFE},
+    ],
+)
+def test_any_other_question_for_places_is_a_bad_request(client: Client, value: object) -> None:
+    assert client.ask_places(value) == (400, {"error": "bad-request"})
+
+
+def test_places_need_the_token_and_people_on_the_map(client: Client) -> None:
+    body = json.dumps({"people": [A, B], "point": NEAR_CAFE}).encode()
+    for token in (None, "wrong", TOKEN[:-1]):
+        assert client.call(body, path="/v1/places", token=token) == (401, {"error": "unauthorized"})
+    assert client.call(method="GET", path="/v1/places")[0] == 405
+    paris = person(id="m2", lat=48.85, lng=2.35)
+    asked = {"people": [A, paris], "point": NEAR_CAFE}
+    assert client.ask_places(asked) == (422, {"error": "outside-area", "id": "m2"})
+
+
 @pytest.mark.parametrize("body", [b"", b"{", b"\xff\xfe", b"[" * 4000, b" " * (MAX_BODY_BYTES + 1)])
 def test_a_body_that_is_not_json_is_a_bad_request(client: Client, body: bytes) -> None:
     assert client.call(body) == (400, {"error": "bad-request"})
@@ -161,7 +240,7 @@ def test_a_failure_is_logged_without_anyones_location(
             raise RuntimeError("engine stopped")
 
     client = Client(town)
-    client.app = create_app(town.ground, Broken(), None, TOKEN)
+    client.app = create_app(town.ground, Broken(), town.places, None, TOKEN)
     with caplog.at_level(logging.DEBUG):
         assert client.ask({"people": [A, B]}) == (500, {"error": "internal"})
     assert "engine stopped" in caplog.text
@@ -171,4 +250,4 @@ def test_a_failure_is_logged_without_anyones_location(
 
 def test_a_short_token_stops_the_service_from_starting(town: RoutingData) -> None:
     with pytest.raises(ValueError, match="token"):
-        create_app(town.ground, town.times, None, "short")
+        create_app(town.ground, town.times, town.places, None, "short")

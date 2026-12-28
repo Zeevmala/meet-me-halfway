@@ -25,6 +25,10 @@ from typing import Any
 import numpy as np
 
 from .candidates import CELL_M, thin_to_count, within_each
+from .check_places import (
+    MAX_ANSWER_P95_S as MAX_PLACES_P95_S,
+)
+from .check_places import MIN_PLACES, is_named, places_markdown, places_row, places_summary
 from .data import RoutingData, open_data
 from .fairness import Seconds, longest_trips, pick_fairest
 from .geo import METRES_PER_DEGREE_LAT, LonLat, Points, centre_of, distances_m
@@ -203,12 +207,18 @@ class Reply:
     waited_s: float
 
 
-def ask(url: str, token: str, people: Sequence[Person]) -> Reply:
-    """One request to a running service."""
-    listed = [{"id": p.id, "lat": p.lat, "lng": p.lon, "mode": p.mode} for p in people]
+def ask(
+    url: str, token: str, people: Sequence[Person], point: Mapping[str, float] | None = None
+) -> Reply:
+    """One request to a running service: for a fair point, or for places near a point."""
+    question: dict[str, Any] = {
+        "people": [{"id": p.id, "lat": p.lat, "lng": p.lon, "mode": p.mode} for p in people]
+    }
+    if point is not None:
+        question["point"] = point
     request = urllib.request.Request(
-        f"{url}/v1/fair-point",
-        data=json.dumps({"people": listed}).encode(),
+        f"{url}/v1/{'fair-point' if point is None else 'places'}",
+        data=json.dumps(question).encode(),
         headers={"content-type": "application/json", "authorization": f"Bearer {token}"},
     )
     started = time.perf_counter()
@@ -577,6 +587,36 @@ def speed_markdown(summary: Mapping[str, Any], label: str) -> str:
     )
 
 
+def ask_places(
+    url: str,
+    token: str,
+    replies: Sequence[tuple[Pair, Reply]],
+    data: RoutingData | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The places near every point that was found, as rows and as a summary.
+
+    :param data: given, a row with few places lists everything that was weighed for it
+    """
+    rows, waits = [], []
+    for pair, reply in replies:
+        if reply.status == 200:
+            places = ask(url, token, pair.people, reply.body["point"])
+            row = places_row(pair.group, pair.where, places.status, places.body)
+            if data is not None and sum(map(is_named, row["places"])) < MIN_PLACES:
+                point = (reply.body["point"]["lng"], reply.body["point"]["lat"])
+                row["weighed"] = [
+                    [kind, name, round(away), *(round(s / 60, 1) for s in extra)]
+                    for kind, name, away, extra in data.places.weighed(
+                        pair.people, point, data.times
+                    )
+                ]
+            rows.append(row)
+            waits.append(places.waited_s)
+    if not rows:
+        return [], {"groups": {}, "checks": {"places answered": False}}
+    return rows, places_summary(rows, waits, INTERCITY_GROUP)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Command line entry point. Exits 1 when a line is missed, unless told only to report."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -608,15 +648,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         text = accuracy_markdown(report, variants)
         text += "\n" + line_markdown(line, data.ground.keep_out.name)
-        report["checks"] |= line["checks"]
-        report |= {"line": line["groups"], "variants": variants, "rows": rows}
+        place_rows, near = ask_places(arguments.url, token, replies, data)
+        if place_rows:
+            text += "\n" + places_markdown(near, place_rows[::9])
+        report["checks"] |= line["checks"] | near["checks"]
+        report |= {
+            "line": line["groups"],
+            "places": near["groups"],
+            "variants": variants,
+            "rows": rows,
+        }
         for row in line_rows:
             print("KEEP_OUT_ROW", json.dumps(row))
+        for row in place_rows:
+            print("PLACES_ROW", json.dumps(row, ensure_ascii=False))
     else:
-        report = speed_summary(
-            [(pair, ask(arguments.url, token, pair.people)) for pair in pairs], first.waited_s
-        )
+        replies = [(pair, ask(arguments.url, token, pair.people)) for pair in pairs]
+        report = speed_summary(replies, first.waited_s)
         text = speed_markdown(report, arguments.label)
+        _, near = ask_places(arguments.url, token, replies)
+        waited = near.get("p95_s", math.inf)
+        report["places_p95_s"] = waited
+        report["checks"] |= {"places fast enough": waited <= MAX_PLACES_P95_S}
+        text += f"Places near the point: p95 {waited * 1000:.0f} ms.\n\n"
     arguments.out.with_suffix(".json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     arguments.out.with_suffix(".md").write_text(text, encoding="utf-8")
     # Every line goes to the log, so a reader without the artifacts can check the summary.

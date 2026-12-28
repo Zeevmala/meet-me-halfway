@@ -63,6 +63,16 @@ To get an image: run the **Fair point CI** workflow by hand on `main` with "publ
 
 `GET /healthz` answers `{"ok": true, "dataDate": "...", "keepOut": "..."}` once the data is open. It needs no token. `keepOut` is the name of the areas in force (below).
 
+## Places near the point
+
+`POST /v1/places` with `{ people, point }` answers with up to six places near the point, each with what it costs each person in time. They never move the point. The format, in full, with an example: `docs/designs/2026-12-27-places-near-the-point.md`.
+
+```json
+{ "v": 1, "point": { "lat": 32.0771, "lng": 34.7745 }, "places": [], "basis": "free-flow", "dataDate": "2026-12-25" }
+```
+
+An empty list is a normal answer. Errors are as above, without `no-fair-point`.
+
 ## Where no point may be
 
 The point never lies in the West Bank or Gaza (`docs/designs/2026-12-27-keep-out-areas.md`). `fair_point/keep_out.geojson` holds the areas, and the service does not start without a valid one. To change the line, replace that file and its `tests/fixtures/keep_out_<name>.json`, and start the service again. The routing data does not have to be built again.
@@ -107,9 +117,16 @@ fair_point/
   data.py           the data folder and its manifest
   street_points.py  candidates out of an OpenStreetMap extract (build only)
   build_data.py     extract to data folder (build only)
-  check.py          accuracy and speed of a running service on real data
+  places.py         the places a running service can suggest, and which it offers
+  build_places.py   two sources to one list of places (build only)
+  place_*.py        kinds, names, merging, sources and stops of places (build only, but for kinds)
+  check.py          accuracy and speed of a running service on real data, and its places
 ```
 
 ## Data
+
+`build_data` takes the extract from disk and downloads the newest release of Overture Places from its public bucket. A change to the rules for places changes `PLACE_RULES` in `data.py`: `tests/test_place_rules.py` says to what.
+
+Places © OpenStreetMap contributors, Overture Maps Foundation. Overture's part is under CDLA Permissive 2.0, Apache 2.0 (Foursquare) and CC0 (All The Places); merged with OpenStreetMap the list is under ODbL.
 
 Map data © OpenStreetMap contributors, available under the Open Database License (ODbL) 1.0: https://www.openstreetmap.org/copyright. The extract is Geofabrik's Israel and Palestine. The routing data in the image is a database derived from it and is under the same licence. Whatever shows a point from this service has to show the attribution. `fair_point/keep_out.geojson` is derived from OpenStreetMap by way of Overture Maps, under the same licence; the file names its source.

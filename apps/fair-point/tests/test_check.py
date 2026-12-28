@@ -9,7 +9,7 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 
 import pytest
 
-from fair_point import check
+from fair_point import check, check_places
 from fair_point.app import create_app
 from fair_point.data import RoutingData
 
@@ -32,7 +32,7 @@ class Quiet(WSGIRequestHandler):
 
 @pytest.fixture(scope="module")
 def url(town: RoutingData) -> Iterator[str]:
-    app = create_app(town.ground, town.times, None, TOKEN)
+    app = create_app(town.ground, town.times, town.places, None, TOKEN)
     with make_server("127.0.0.1", 0, app, handler_class=Quiet) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -61,6 +61,9 @@ def test_a_healthy_service_passes_its_lines(
 ) -> None:
     monkeypatch.setattr(check, "PLANS", PLANS)
     monkeypatch.setattr(check, "REGIONS", HALVES)
+    # The town has five places. What a city should have is the next test's business.
+    monkeypatch.setattr(check_places, "SHARE_WITH_NAMED", {})
+    monkeypatch.setattr(check_places, "SHARE_TWO_CITIES", 0.0)
     monkeypatch.setenv("FAIR_POINT_TOKEN", TOKEN)
     out = tmp_path / what
     command = [what, "--url", url, "--data", str(town_folder), "--out", str(out)]
@@ -70,3 +73,18 @@ def test_a_healthy_service_passes_its_lines(
     monkeypatch.setenv("FAIR_POINT_TOKEN", "wrong")
     assert check.main(command) == 1
     assert check.main([*command, "--report-only"]) == 0
+
+
+def test_lists_that_are_too_short_or_nameless_miss_the_line() -> None:
+    def row(group: str, named: int, nameless: int) -> dict[str, object]:
+        shown = [{"kind": "cafe", "name": "Rimon", "localName": None, "extra": [0, 0]}] * named
+        hidden = [{"kind": "bench", "name": None, "localName": None, "extra": [0, 0]}] * nameless
+        return {"group": group, "where": "here", "status": 200, "places": shown + hidden}
+
+    def enough(*rows: dict[str, object]) -> bool:
+        summary = check_places.places_summary(rows, [0.1] * len(rows), "two cities")
+        return bool(summary["checks"]["enough places"])
+
+    assert enough(row("walking", 3, 0), row("walking", 4, 1), row("walking", 0, 0))
+    assert not enough(row("walking", 3, 0), row("walking", 2, 4))
+    assert enough(row("two cities", 1, 2)) and not enough(row("two cities", 2, 0))

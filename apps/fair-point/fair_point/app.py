@@ -14,10 +14,18 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .contract import MAX_BODY_BYTES, BadRequest, read_request, write_answer
+from .contract import (
+    MAX_BODY_BYTES,
+    BadRequest,
+    read_places_request,
+    read_request,
+    write_answer,
+    write_places,
+)
 from .data import open_data
 from .engine import TravelTimes
 from .keep_out import IN_FORCE, Ground, KeepOut
+from .places import PlaceBook
 from .search import NoFairPoint, OutsideArea, find_fair_point
 
 if TYPE_CHECKING:
@@ -54,7 +62,7 @@ def _read_body(environ: WSGIEnvironment) -> bytes:
 
 
 def create_app(
-    ground: Ground, times: TravelTimes, data_date: str | None, token: str
+    ground: Ground, times: TravelTimes, places: PlaceBook, data_date: str | None, token: str
 ) -> WSGIApplication:
     """The application over data that is already open.
 
@@ -69,13 +77,17 @@ def create_app(
             if method != "GET":
                 return 405, {"error": "method-not-allowed"}
             return 200, {"ok": True, "dataDate": data_date, "keepOut": ground.keep_out.name}
-        if path != "/v1/fair-point":
+        if path not in {"/v1/fair-point", "/v1/places"}:
             return 404, {"error": "not-found"}
         if method != "POST":
             return 405, {"error": "method-not-allowed"}
         if not _authorized(environ, token):
             return 401, {"error": "unauthorized"}
         try:
+            if path == "/v1/places":
+                asked = read_places_request(_read_body(environ))
+                offers = places.offers(asked.people, asked.point, times)
+                return 200, write_places(asked.people, asked.point, offers, data_date)
             request = read_request(_read_body(environ))
             point = find_fair_point(request.people, ground, times, current=request.current)
         except BadRequest:
@@ -111,5 +123,9 @@ def app_from_env() -> WSGIApplication:
     """What gunicorn runs: data from ``FAIR_POINT_DATA``, the secret from ``FAIR_POINT_TOKEN``."""
     data = open_data(Path(os.environ["FAIR_POINT_DATA"]), KeepOut.read(IN_FORCE))
     return create_app(
-        data.ground, data.times, data.manifest.data_date, os.environ["FAIR_POINT_TOKEN"]
+        data.ground,
+        data.times,
+        data.places,
+        data.manifest.data_date,
+        os.environ["FAIR_POINT_TOKEN"],
     )

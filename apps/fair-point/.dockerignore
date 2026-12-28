@@ -5,5 +5,10 @@
 !data
 **/__pycache__
 fair_point/check.py
+fair_point/check_places.py
 fair_point/build_data.py
 fair_point/street_points.py
+fair_point/build_places.py
+fair_point/place_merge.py
+fair_point/place_sources.py
+fair_point/place_stops.py
