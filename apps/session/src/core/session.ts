@@ -29,6 +29,7 @@ import {
   type Meeting,
   type Member,
   type NearbyPlace,
+  type NoMeeting,
   type Origin,
   type Proposal,
   type ServerMessage,
@@ -49,8 +50,8 @@ export interface StepEnv {
   readonly now: number;
   /** Where no meeting point may be, however it was found. */
   readonly keepOut: KeepOut;
-  /** Where nobody is given a way from. Someone standing here gets no point at all. */
-  readonly noRoutes: KeepOut;
+  /** Where someone gets no point at all when they stand there: outside the covered area, or where no route may go. */
+  readonly noPeople: KeepOut;
 }
 
 export type Input =
@@ -496,10 +497,25 @@ function knownOf(
   return { estimate: isThePoint ? point : null, venue: null };
 }
 
+/** Why there is no point for these people, when one of them stands outside the covered area. */
+export function outsideArea(
+  origins: readonly Origin[],
+  { now, noPeople }: Pick<StepEnv, "now" | "noPeople">,
+): NoMeeting | null {
+  const outside = origins.find((origin) => isKeptOut(noPeople, origin));
+  if (outside === undefined) return null;
+  return {
+    kind: "none",
+    reason: "outside-area",
+    memberId: outside.id,
+    at: now,
+  };
+}
+
 function answer(
   live: Live,
   input: Extract<Input, { kind: "answer" }>,
-  { now, keepOut, noRoutes }: StepEnv,
+  env: StepEnv,
 ): Output {
   const { state } = live;
   if (
@@ -508,11 +524,13 @@ function answer(
   ) {
     return unchanged(live);
   }
+  const { now, keepOut } = env;
   // The service keeps out of the same areas. Should it ever not, that is no answer.
   const meeting =
-    input.meeting?.kind === "point" && isKeptOut(keepOut, input.meeting)
+    outsideArea(input.origins, env) ??
+    (input.meeting?.kind === "point" && isKeptOut(keepOut, input.meeting)
       ? null
-      : input.meeting;
+      : input.meeting);
   const asked = {
     origins: input.origins,
     at: now,
@@ -520,24 +538,6 @@ function answer(
   };
   if (meeting !== null) {
     return changed({ ...state, asked, meeting }, live.bindings, now);
-  }
-  // The service would name this person. Without it, no middle stands in for that.
-  const closedIn = input.origins.find((origin) => isKeptOut(noRoutes, origin));
-  if (closedIn !== undefined) {
-    return changed(
-      {
-        ...state,
-        asked,
-        meeting: {
-          kind: "none",
-          reason: "outside-area",
-          memberId: closedIn.id,
-          at: now,
-        },
-      },
-      live.bindings,
-      now,
-    );
   }
   // A travel-time point for the same people outlives a failed question.
   if (heldPoint(state.meeting, input.origins) !== null) {

@@ -79,13 +79,13 @@ Map data of this week, the municipal line up to the barrier, through HTTP agains
 
 ## In the session (added 2026-12-28)
 
-`apps/session` reads both files as they are when it starts, and does not start with a bad one. So there is one line and not two. It uses them here:
+`apps/session` reads the files as they are when it starts, and does not start with a bad one. So there is one line and not two. The two files of the covered area count too (since the review of 2026-12-28): what lies outside `meeting_area.geojson` counts as K for every point and place, and someone outside `people_area.geojson` counts as standing where no route may go. This is where it uses them:
 
 | When | What the session does |
 | --- | --- |
 | The service can't answer, and the middle by distance lies in K | No point: `{ kind: "none", reason: "not-yet" }`. The phones say "No midpoint yet", and the service is asked again after 30 s, as after any failure. The middle is never moved to the edge of K: without routing nobody can say that such a place can be reached |
 | The service answers with a point in K | The same as no answer. The service keeps to K itself, so this is a second look |
-| The service can't answer, and someone stands where no route may go | No point: `outside-area` with that person's id, which is what the service would say. This goes before a travel-time point held from earlier, because that person has no way to it any more |
+| Someone stands where no route may go, or outside the covered area | No point: `outside-area` with that person's id. The service would say the same, so it isn't asked, and where that person is goes nowhere. This goes before a travel-time point held from earlier. It is looked at again when they have moved |
 | A stored session is read back after a new line came into force | A midpoint, a suggestion or an agreed place that K now covers is forgotten, and the service is asked afresh |
 
 `not-yet` is a new reason in the snapshot. Nothing is deployed, so protocol version 1 is extended in place, as before. Two people with no middle at all, on opposite sides of the globe, still get `no-fair-point`.

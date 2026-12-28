@@ -48,7 +48,7 @@ export class Sim {
     code: string | null = "ABCDEF",
     /** A new version of the service can bring other areas. */
     public keepOut: KeepOut = { polygons: [] },
-    public noRoutes: KeepOut = { polygons: [] },
+    public noPeople: KeepOut = { polygons: [] },
   ) {
     if (code !== null) this.apply({ kind: "create", code, key: KEY });
   }
@@ -57,7 +57,7 @@ export class Sim {
     const out = step(this.runtime, input, {
       now: this.now,
       keepOut: this.keepOut,
-      noRoutes: this.noRoutes,
+      noPeople: this.noPeople,
     });
     this.runtime = out.runtime;
     if (out.wipe) this.persisted = null;

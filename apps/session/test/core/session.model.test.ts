@@ -11,7 +11,7 @@
 import * as fc from "fast-check";
 import { expect, it } from "vitest";
 import { sphericalMiddle } from "../../src/core/geo";
-import { readKeepOut } from "../../src/core/keep-out";
+import { type KeepOut, readKeepOut } from "../../src/core/keep-out";
 import { nameKey } from "../../src/core/protocol";
 import { memberForToken, snapshotOf } from "../../src/core/session";
 import {
@@ -138,25 +138,50 @@ const reached = {
   suggestionInAnAreaRefused: 0,
   suggestionWhileAgreedRefused: 0,
   noStandInWhereItMayNotBe: 0,
+  nothingForSomeoneOutside: 0,
 };
 
-/** In these runs no point may lie west of Greenwich. The poles are left out of it. */
-const WEST = {
+/**
+ * In these runs no point may lie west of Greenwich, the poles left out of it.
+ * South of the equator an area says so, and north of it the covered area ends.
+ */
+const SOUTH_WEST = {
   type: "Polygon",
   coordinates: [
     [
       [-180, -89],
       [0, -89],
-      [0, 89],
-      [-180, 89],
+      [0, 0],
+      [-180, 0],
       [-180, -89],
     ],
   ],
 };
-const KEEP_OUT = readKeepOut({
-  type: "FeatureCollection",
-  features: [{ type: "Feature", properties: {}, geometry: WEST }],
-});
+/** A ring a little larger than the globe, so that its edge is inside. */
+const upTo = (north: number): [number, number][] => [
+  [-181, -91],
+  [181, -91],
+  [181, north],
+  [-181, north],
+  [-181, -91],
+];
+const NORTH_WEST: [number, number][] = [
+  [-180, 0],
+  [0, 0],
+  [0, 89],
+  [-180, 89],
+  [-180, 0],
+];
+const KEEP_OUT: KeepOut = {
+  ...readKeepOut({
+    type: "FeatureCollection",
+    features: [{ type: "Feature", properties: {}, geometry: SOUTH_WEST }],
+  }),
+  within: [[upTo(91), NORTH_WEST]],
+};
+/** Nobody gets a point who stands this far north. */
+const NO_PEOPLE_FROM = 80;
+const NO_PEOPLE: KeepOut = { polygons: [], within: [[upTo(NO_PEOPLE_FROM)]] };
 const inTheWest = (place: { lat: number; lng: number }): boolean =>
   place.lng < 0 && place.lng >= -180 && place.lat >= -89 && place.lat < 89;
 
@@ -876,6 +901,12 @@ class AnswerCmd implements Cmd {
       reached.answerApplied += 1;
       const held = m.meeting;
       const refused = meeting?.kind === "point" && inTheWest(meeting);
+      if (origins.some(({ lat }) => lat >= NO_PEOPLE_FROM)) {
+        reached.nothingForSomeoneOutside += 1;
+        m.meeting = "none";
+        assertAgrees(m, r);
+        return;
+      }
       if (refused) reached.answerInAnAreaRefused += 1;
       if (meeting?.kind === "point" && !refused) {
         const { lat, lng, basis, times } = meeting;
@@ -1013,8 +1044,21 @@ function handshake(kind: "join" | "resume" | "rejoin"): fc.Arbitrary<Cmd> {
     );
 }
 
+// Most doubles lie close to zero, so some people are put far off: outside the
+// covered area, or west, which draws the middle by distance there.
 const position: fc.Arbitrary<Cmd> = fc
-  .tuple(index, lat, lng, accuracyM)
+  .tuple(
+    index,
+    fc.oneof(
+      { weight: 9, arbitrary: lat },
+      { weight: 1, arbitrary: fc.constant(85) },
+    ),
+    fc.oneof(
+      { weight: 4, arbitrary: lng },
+      { weight: 1, arbitrary: fc.constant(-120) },
+    ),
+    accuracyM,
+  )
   .map(
     ([c, la, ln, acc]) =>
       new MessageCmd(
@@ -1204,7 +1248,7 @@ function setup(): { model: Model; real: Real } {
       seq: 0,
       elapsed: 0,
     },
-    real: { sim: new Sim("ABCDEF", KEEP_OUT) },
+    real: { sim: new Sim("ABCDEF", KEEP_OUT, NO_PEOPLE) },
   };
 }
 

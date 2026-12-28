@@ -410,10 +410,10 @@ describe("where no meeting point may be", () => {
     expect(stateOf(sim).meeting?.kind).not.toBe("point");
   });
 
-  it("shows nobody a stand-in while one of them stands where no route may go", () => {
+  it("shows no point while one of them stands outside the area, whatever the service says", () => {
     const sim = placed();
     ask(sim, found());
-    sim.noRoutes = between(32.9, 33);
+    sim.noPeople = between(32.9, 33);
     sim.send("b", { t: "position", ...HAIFA, lat: 32.95 });
     // The travel-time point there was goes too: nobody knows her way to it.
     ask(sim, null);
@@ -423,10 +423,13 @@ describe("where no meeting point may be", () => {
       memberId: "m2",
       at: sim.now,
     });
-    // It is the service that knows, so it is asked again.
+    // Asking again would say the same, until she has moved.
     sim.now += LIMITS.searchRetryMs;
-    expect(wanted(sim)).not.toBeNull();
-    sim.noRoutes = { polygons: [] };
+    expect(wanted(sim)).toBeNull();
+    sim.send("b", { t: "position", ...HAIFA, lat: 32.955 });
+    ask(sim, found());
+    expect(stateOf(sim).meeting).toMatchObject({ reason: "outside-area" });
+    sim.send("b", { t: "position", ...HAIFA });
     ask(sim, null);
     expect(stateOf(sim).meeting).toMatchObject({ basis: "straight-line" });
   });

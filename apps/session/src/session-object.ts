@@ -13,6 +13,7 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import {
+  outsideArea,
   restore,
   step,
   type Input,
@@ -20,9 +21,11 @@ import {
   type Runtime,
 } from "./core/session";
 import keepOutAreas from "../../fair-point/fair_point/keep_out.geojson";
+import meetingArea from "../../fair-point/fair_point/meeting_area.geojson";
 import noRoutesAreas from "../../fair-point/fair_point/no_routes.geojson";
+import peopleArea from "../../fair-point/fair_point/people_area.geojson";
 import { Allowance } from "./core/allowance";
-import { readKeepOut } from "./core/keep-out";
+import { readCovered } from "./core/keep-out";
 import { heldPoint, searchDueAt, searchWanted } from "./core/meeting";
 import { placesDueAt, placesWanted } from "./core/places";
 import { parseOpening } from "./core/protocol";
@@ -67,8 +70,11 @@ function attachmentOf(ws: WebSocket): Attachment | null {
 }
 
 /** Read once, when the Worker starts. With a bad file it does not start. */
-const KEEP_OUT = readKeepOut(JSON.parse(keepOutAreas));
-const NO_ROUTES = readKeepOut(JSON.parse(noRoutesAreas));
+const KEEP_OUT = readCovered(JSON.parse(meetingArea), JSON.parse(keepOutAreas));
+const NO_PEOPLE = readCovered(
+  JSON.parse(peopleArea),
+  JSON.parse(noRoutesAreas),
+);
 
 /** An open page pings every 20 seconds. After three missed, nobody is looking at it. */
 const WATCHED_MS = 60 * 1000;
@@ -346,13 +352,16 @@ export class SessionObject extends DurableObject {
           continue;
         }
         this.searches.take(Date.now());
-        const meeting = await findMeeting(
-          origins,
-          heldPoint(state.meeting, origins),
-          Date.now(),
-          fairPointConfig(this.env),
-          (input, init) => fetch(input, init),
-        );
+        // Where someone outside the area is, is nobody else's to know.
+        const meeting =
+          outsideArea(origins, { now: Date.now(), noPeople: NO_PEOPLE }) ??
+          (await findMeeting(
+            origins,
+            heldPoint(state.meeting, origins),
+            Date.now(),
+            fairPointConfig(this.env),
+            (input, init) => fetch(input, init),
+          ));
         await this.apply({ kind: "answer", origins, meeting });
       }
     } finally {
@@ -437,7 +446,7 @@ export class SessionObject extends DurableObject {
     const out = step(this.runtime, input, {
       now: Date.now(),
       keepOut: KEEP_OUT,
-      noRoutes: NO_ROUTES,
+      noPeople: NO_PEOPLE,
     });
     if (out.wipe) {
       await this.ctx.storage.deleteAlarm();

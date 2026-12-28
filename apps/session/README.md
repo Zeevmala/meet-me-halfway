@@ -16,7 +16,9 @@ A member is removed by three things only: a `leave` sent on a connection that sp
 
 No midpoint lies in the areas of one file, `apps/fair-point/fair_point/keep_out.geojson` (Gaza, and the West Bank but for Jerusalem), which the fair point service keeps out of and this service reads when it starts; with a bad file it does not start. The middle by distance is not shown when it falls inside, and neither is an answer from the service that does: the phones say "No midpoint yet" and the session asks again. A place beside the point is left out when its door or the street in front of it falls inside. A stored point or place that a new version of the areas covers is forgotten when the session next wakes, agreed or not, and a new one is asked for. A suggestion that lies inside is refused, whoever thought of it.
 
-No route enters Gaza, and the fair point service names whoever stands there. When that service can't be reached, this one reads the same file, `apps/fair-point/fair_point/no_routes.geojson`, and says the same: no middle by distance, and "Only Israel is covered for now".
+Nor does any point or place lie outside `meeting_area.geojson` in the same folder: the land inside the outer borders. The areas above are inside that outline, so both files are always looked at together. Two people in Haifa and Ashdod have their middle by distance at sea, and it is not shown.
+
+No route enters Gaza, and nobody outside `people_area.geojson` (the same outline with its lakes, and 500 m more) gets a point. This service looks at that itself, with `no_routes.geojson`, before it asks for anything: the phones say "Only Israel is covered for now" and whose location it is.
 
 ## The link's key
 
@@ -49,7 +51,7 @@ src/core/            no I/O, no clock, nothing from Cloudflare
   session.ts         the reducer: step(runtime, input, { now }) -> what to store, send and close
   meeting.ts         when a fair point has to be looked for
   places.ts          when places beside it have to be, and whose list it is
-  keep-out.ts        the areas no meeting point may lie in
+  keep-out.ts        where no meeting point may lie, and where nobody gets one
   geo.ts             distance and the middle of some places on the sphere
   allowance.ts       how much may be done, and how soon again
   visitor.ts         whose requests count together
