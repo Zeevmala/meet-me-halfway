@@ -172,7 +172,9 @@ This table was taken on 2026-12-27, with the Green Line as a placeholder and wit
 | Driving and walking | 90% | **69%, missed** |
 | Both cycling | 80% | 81% |
 | Both walking | 60% | 69% |
-| Two cities, three places with or without a name | 60% | 67% |
+| Two cities, three places with or without a name | 60% | **58%, missed by one pair** |
+
+The two-city miss is one pair of twelve, from Haifa and Be'er Sheva. When Kafr Aqab and the Shuafat camp went out, the search settled on another point for it, 33 seconds worse on a trip of 75 minutes, with a car park and a park near it where the earlier point had Shoham's cafés.
 
 No place in the 92 lists costs anyone more than five minutes. Before the change, the first place on 4 of the lists cost someone over two minutes more than the best one did, and on 2 it cost someone more than five.
 
