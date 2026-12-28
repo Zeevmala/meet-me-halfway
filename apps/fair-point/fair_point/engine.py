@@ -97,6 +97,12 @@ class OsrmTravelTimes:
             np.array([place["distance"] for place in response["destinations"]], dtype=np.float64),
         )
 
+    def nearest_roads(self, mode: str, places: Points) -> Points:
+        """Where OSRM moves each place to, as WGS84 lon, lat: a spot on a road of its data."""
+        response = self._engines[mode].Table(_parameters(places, places[:1]))
+        roads: Points = np.array([place["location"] for place in response["sources"]], np.float64)
+        return roads
+
     def route_seconds(self, mode: str, origin: Points, target: Points) -> float:
         """The time of OSRM's own route between two places, to check a table against."""
         pair = [(float(place[0]), float(place[1])) for place in (origin, target)]

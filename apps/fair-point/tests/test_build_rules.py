@@ -10,6 +10,8 @@ from fair_point.data import BUILD_RULES
 
 RULES = (
     "build_places.py",
+    "closed_roads.py",
+    "no_routes.geojson",
     "place_kinds.py",
     "place_merge.py",
     "place_names.py",

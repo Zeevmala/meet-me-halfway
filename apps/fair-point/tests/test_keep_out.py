@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from fair_point.geo import METRES_PER_DEGREE_LAT, Points
-from fair_point.keep_out import IN_FORCE, BadKeepOutFile, KeepOut, allowed_ground
+from fair_point.keep_out import IN_FORCE, NO_ROUTES, BadKeepOutFile, KeepOut, allowed_ground
 
 FIXTURES = Path(__file__).with_name("fixtures")
 
@@ -47,6 +47,17 @@ def samples(name: str) -> dict[str, Points]:
 def test_the_file_in_force_covers_both_areas_and_no_city_of_israel(in_force: KeepOut) -> None:
     assert in_force.contains(np.array(list(ALWAYS_INSIDE.values()))).all()
     assert not in_force.contains(np.array(list(ALWAYS_OUTSIDE.values()))).any()
+
+
+def test_no_route_may_enter_gaza_and_no_point_lies_where_no_route_may_go(
+    in_force: KeepOut,
+) -> None:
+    closed = KeepOut.read(NO_ROUTES)
+    assert closed.holds(ALWAYS_INSIDE["Gaza City"]) and closed.holds(ALWAYS_INSIDE["Rafah"])
+    assert not closed.contains(np.array(list(ALWAYS_OUTSIDE.values()))).any()
+    # The same ring in both files, so the two can never disagree about where Gaza is.
+    kept_out = {ring.tobytes() for rings in in_force.polygons for ring in rings}
+    assert closed.polygons and all(rings[0].tobytes() in kept_out for rings in closed.polygons)
 
 
 def test_the_file_in_force_errs_on_the_side_of_the_rule(in_force: KeepOut) -> None:
@@ -99,7 +110,7 @@ def test_areas_that_overlap_are_both_kept_out_of(tmp_path: Path) -> None:
 def test_the_ground_left_is_every_other_street_point(in_force: KeepOut) -> None:
     chance = np.random.default_rng(3)
     points = np.column_stack([chance.uniform(34.9, 35.3, 4_000), chance.uniform(31.6, 32.3, 4_000)])
-    ground = allowed_ground(points, in_force)
+    ground = allowed_ground(points, in_force, KeepOut("none", ()))
     inside = in_force.contains(points)
     assert 0 < len(ground.street_points) < len(points)
     assert np.array_equal(ground.street_points, points[~inside])

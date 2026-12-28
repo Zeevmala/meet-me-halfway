@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import logging
 from typing import Any, cast
 from wsgiref.util import setup_testing_defaults
 
+import numpy as np
 import pytest
 
 from fair_point.app import create_app
@@ -145,8 +147,30 @@ def test_someone_outside_the_map_is_named(client: Client) -> None:
     assert client.ask({"people": [cut_off, B]}) == (422, {"error": "outside-area", "id": "m1"})
 
 
+@pytest.mark.parametrize("path", ["/v1/fair-point", "/v1/places"])
+def test_nobody_is_routed_from_where_no_route_may_go(town: RoutingData, path: str) -> None:
+    # B stands on a street of the data, so only the rule can refuse them.
+    lon, lat = B["lng"], B["lat"]
+    ring = [(lon - 1e-3, lat - 1e-3), (lon + 1e-3, lat - 1e-3), (lon, lat + 1e-3)]
+    closed = KeepOut("here", ((np.array([*ring, ring[0]]),),))
+    client = Client(town)
+    question: dict[str, Any] = {"people": [A, B]}
+    if path == "/v1/places":
+        question["point"] = {"lat": A["lat"], "lng": A["lng"]}
+    body = json.dumps(question).encode()
+    assert client.call(body, path=path)[0] == 200
+    ground = dataclasses.replace(town.ground, no_routes=closed)
+    client.app = create_app(ground, town.times, town.places, None, TOKEN)
+    assert client.call(body, path=path) == (422, {"error": "outside-area", "id": "m2"})
+
+
 def test_health_needs_no_token_and_other_routes_do_not_exist(client: Client) -> None:
-    health = {"ok": True, "dataDate": "2026-12-25", "keepOut": KeepOut.read(IN_FORCE).name}
+    health = {
+        "ok": True,
+        "dataDate": "2026-12-25",
+        "keepOut": KeepOut.read(IN_FORCE).name,
+        "noRoutes": "gaza",
+    }
     assert client.call(method="GET", path="/healthz", token=None) == (200, health)
     assert client.call(method="POST", path="/healthz")[0] == 405
     assert client.call(method="GET")[0] == 405

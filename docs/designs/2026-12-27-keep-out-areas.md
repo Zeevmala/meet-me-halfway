@@ -6,7 +6,19 @@ Status: **proposed, 2026-12-27.** The rule is the owner's (2026-12-27): "the mid
 
 Let K be the areas. No point the service returns lies in K: not a new one, and not the one on the screen when it is sent back as `current`. Suggested places, when they come, keep to it with both their door and their stop on the street. The session's fallback, the middle by distance, needs the same check in `apps/session`.
 
-It is about where the point lies. Someone who stands in K still gets a point, outside it, and a route may pass through K. How often that happens is measured below and is a question for the owner.
+It is about where the point lies. Someone who stands in the West Bank still gets a point, outside it, and a route may pass through there. How often that happens is measured below and is a question for the owner. Gaza has a stricter rule, next.
+
+## No route enters Gaza (added 2026-12-28)
+
+The owner's answer on routes that cross the areas (2026-12-28): "Never in Gaza." So no route, midpoint or suggested place is there, for any way of travelling.
+
+- **How.** `fair_point/no_routes.geojson` holds Gaza, the same ring as in K with its 50 m margin. The data build takes every road in it out of the map before OSRM reads it (`closed_roads.py`). What is not in the data cannot be routed over, whatever is asked. The other way was to mark those roads and ask OSRM to leave them out on each request, which has to be right in every call.
+- **A road that crosses the edge keeps its parts outside.** Leaving such roads out whole would have closed 113 km of road that is not in Gaza, much of it along the fence on the Israeli side. The cut is tested every 10 m along each road, so one that clips a corner between two mapped positions is cut too.
+- **Someone who starts in Gaza gets no midpoint.** The service answers `outside-area` with that person's id, as for anyone outside the map, and the app says "Only Israel is covered for now". Without this rule, a person just inside the line would be moved to the nearest road outside and given a route from there.
+- **A changed area needs a new build.** The file is part of the build's fingerprint, so the workflow builds anew and the service refuses data built with another one. This is unlike K, which is applied at start.
+- **If the owner says the same for the West Bank,** its rings go into the same file.
+
+The rule covers the times and the choice of the point. The way there is shown by the navigation app each person opens, and this service has no say in it.
 
 ## How it is kept
 
@@ -39,7 +51,7 @@ The file in this change is `green-line`: the West Bank with East Jerusalem, the 
 1. **East Jerusalem** (70 km²). Green Line: out, except the Mount Scopus enclave. Jerusalem's municipal line: in, and people there get points near home. A file for each is ready.
 2. **The no man's land around Latrun** (50 km²). It belongs to neither side of the 1949 line, and Shilat, Lapid, Neve Shalom and part of Maccabim-Re'ut stand in it.
 3. **When no allowed point is good.** Proposed default: show the best allowed point like any other, with each person's trip beside it, and say nothing more. The numbers below are why. It is far only for people who are themselves inside the areas, and their own trip time already tells them so. When no allowed point can be reached at all, the service answers `no-fair-point` and the app says that it found none.
-4. **Routes through the areas.** Unchanged here. Whether a route may pass through is the owner's to say. Keeping routes out means building the routing data without those roads.
+4. **Routes through the West Bank.** Unchanged, and the owner has not said. For Gaza he has: see "No route enters Gaza".
 
 ## What it costs, measured
 
@@ -64,3 +76,4 @@ Map data of 2026-12-26, the placeholder line, through HTTP against the container
 - Unit tests on the file, a hole, a shared corner, overlaps, and files that must be refused.
 - A property test: with a square kept out of the middle, for any two people, any modes and any `current`, the point is never in the square and is as good as trying every allowed street point.
 - On Israel's data, in the workflow: no answer lies in K, for the 92 seeded pairs and for 36 more beside and inside the line. The workflow file is unchanged.
+- For Gaza, unit tests on the cut and a small map routed by OSRM in all three modes: the way through is taken before the cut and never after it. On Israel's data, in the workflow: every street point in Gaza is given to OSRM, and none may get a road that is in Gaza; 40 pairs with Gaza between them are routed in each mode, and no route may enter; 12 people in Gaza are all refused; and no route of the 128 pairs may enter.

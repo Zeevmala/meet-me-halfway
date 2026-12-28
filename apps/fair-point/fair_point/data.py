@@ -10,15 +10,15 @@ import numpy as np
 
 from .engine import OsrmTravelTimes, engine_version
 from .geo import Points
-from .keep_out import Ground, KeepOut, allowed_ground
+from .keep_out import NO_ROUTES, Ground, KeepOut, allowed_ground
 from .places import PlaceBook
 
 MANIFEST = "manifest.json"
 STREET_POINTS = "street_points.npy"
 
-BUILD_RULES = "29c55093f4f7"
-"""A digest of the files that decide what a place is and how people walk and
-cycle. ``tests/test_build_rules.py`` fails until it matches them. The workflow keeps built
+BUILD_RULES = "13ba5eee032d"
+"""A digest of the files that decide what a place is, how people walk and cycle, and where no
+route may go. ``tests/test_build_rules.py`` fails until it matches them. The workflow keeps built
 data by this file's content, among others, so a changed rule always builds new data, and a folder
 built by other rules does not open."""
 
@@ -76,7 +76,7 @@ def open_data(folder: Path, keep_out: KeepOut) -> RoutingData:
     if manifest.build_rules != BUILD_RULES:
         raise RuntimeError("the data was built by other rules: build the data again")
     street_points: Points = np.load(folder / STREET_POINTS, mmap_mode="r")
-    ground = allowed_ground(street_points, keep_out)
+    ground = allowed_ground(street_points, keep_out, KeepOut.read(NO_ROUTES))
     if len(ground.street_points) == 0:
         raise RuntimeError("no street is left to meet on")
     return RoutingData(

@@ -25,11 +25,13 @@ from typing import Any
 import numpy as np
 
 from .candidates import CELL_M, thin_to_count, within_each
+from .check_closed import closed_markdown, closed_report
 from .check_detours import KNOWN_WAYS, detours_markdown, detours_report
 from .check_places import (
     MAX_ANSWER_P95_S as MAX_PLACES_P95_S,
 )
 from .check_places import MIN_PLACES, is_named, places_markdown, places_row, places_summary
+from .closed_roads import enters
 from .data import RoutingData, open_data
 from .fairness import Seconds, longest_trips, pick_fairest
 from .geo import METRES_PER_DEGREE_LAT, LonLat, Points, centre_of, distances_m
@@ -164,6 +166,8 @@ def draw_line_pairs(data: RoutingData, seed: int) -> list[Pair]:
     vertices = [ring for rings in data.ground.keep_out.polygons for ring in rings]
     if not vertices:
         return []
+    # Nobody is routed from where no route may go: ``check_closed.py`` has those people.
+    streets = streets[~data.ground.no_routes.contains(streets)]
     inside = data.ground.keep_out.contains(streets)
     beside = ~inside & (_metres_to(np.concatenate(vertices), streets) <= BESIDE_THE_LINE_M)
     kinds = (
@@ -284,6 +288,7 @@ def line_row(data: RoutingData, pair: Pair, reply: Reply) -> dict[str, Any]:
         "without_rule_s": float(longest_trips(every).min()),
         "point_inside": keep_out.holds(point),
         "people_inside": [keep_out.holds((p.lon, p.lat)) for p in pair.people],
+        "route_closed": any(enters(line, data.ground.no_routes) for line in lines),
         "route_inside": [round(_share_inside(line, keep_out), 3) for line in lines],
     }
 
@@ -313,7 +318,10 @@ def line_summary(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             else None,
             "through_share": sum(through) / len(good) if good else None,
         }
-    checks = {"no point inside": all(block["points_inside"] == 0 for block in groups.values())}
+    checks = {
+        "no point inside": all(block["points_inside"] == 0 for block in groups.values()),
+        "no route where none may go": not any(row.get("route_closed") for row in rows),
+    }
     return {"groups": groups, "checks": checks}
 
 
@@ -653,6 +661,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         regions = {name: _inside(data.street_points, box) for name, box in REGIONS.items()}
         detours = detours_report(data, regions, KNOWN_WAYS, SEED)
         text += "\n" + detours_markdown(detours)
+
+        def told(people: tuple[Person, Person]) -> tuple[int, dict[str, Any]]:
+            reply = ask(arguments.url, token, people)
+            return reply.status, reply.body
+
+        closed = closed_report(data, told, SEED)
+        text += "\n" + closed_markdown(closed)
+        report["closed"] = closed
+        report["checks"] |= closed["checks"]
         report["checks"] |= line["checks"] | near["checks"] | detours["checks"]
         report |= {
             "detours": detours,

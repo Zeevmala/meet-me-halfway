@@ -22,9 +22,10 @@ import osmium
 import osrm
 
 from .build_places import build_places
+from .closed_roads import open_roads
 from .data import BUILD_RULES, STREET_POINTS, Manifest, open_data, write_manifest
 from .engine import PROFILES, engine_version
-from .keep_out import IN_FORCE, KeepOut
+from .keep_out import IN_FORCE, NO_ROUTES, KeepOut
 from .place_sources import OverturePlaces, fetch_overture
 from .street_points import extract_street_points
 
@@ -100,10 +101,15 @@ def build(pbf: Path, out: Path, overture: OverturePlaces | None = None) -> Manif
             print(f"PLACES_{sample.upper()}", json.dumps(row, ensure_ascii=False))
     print("PLACES", json.dumps(said, ensure_ascii=False))
     print(f"places: built in {time.perf_counter() - started:.0f} s", flush=True)
+    started = time.perf_counter()
+    roads = out / "open_roads.osm.pbf"
+    cut = open_roads(pbf, roads, KeepOut.read(NO_ROUTES))
+    print(f"{cut}, in {time.perf_counter() - started:.0f} s", flush=True)
     for profile in PROFILES.values():
         started = time.perf_counter()
-        build_profile(pbf, out, profile)
+        build_profile(roads, out, profile)
         print(f"{profile}: prepared in {time.perf_counter() - started:.0f} s", flush=True)
+    roads.unlink()
     with pbf.open("rb") as handle:
         md5 = hashlib.file_digest(handle, "md5").hexdigest()
     manifest = Manifest(
