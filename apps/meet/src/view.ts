@@ -9,10 +9,13 @@ import type {
   Basis,
   ErrorCode,
   Estimate,
+  NearbyPlace,
+  PlaceKind,
   RosterEntry,
   Snapshot,
   SnapshotMember,
   TravelMode,
+  Venue,
 } from "./session/protocol";
 
 export interface Person {
@@ -37,6 +40,15 @@ export interface Target {
   readonly lat: number;
   readonly lng: number;
   readonly agreed: boolean;
+  /** The real place it is, or null for a point on the map. */
+  readonly venue: Venue | null;
+}
+
+/** A place offered beside the midpoint. */
+export interface Offer {
+  readonly place: NearbyPlace;
+  /** What it adds to whose trip: "+3 min for Dana", or "No extra time". */
+  readonly cost: string;
 }
 
 export type Status =
@@ -67,6 +79,8 @@ export interface MeetView {
   /** How the target was found. Null when there is none, or nothing is known about it. */
   readonly basis: Basis | null;
   readonly status: Status;
+  /** Offered while the midpoint is up for a decision. Often none, and then nothing is said about it. */
+  readonly offers: readonly Offer[];
 }
 
 export type View =
@@ -102,6 +116,53 @@ export function duration(seconds: number): string {
   const minutes = total % 60;
   if (hours === 0) return `${minutes} min`;
   return minutes === 0 ? `${hours} h` : `${hours} h ${minutes} min`;
+}
+
+const KIND: Record<PlaceKind, string> = {
+  cafe: "Café",
+  restaurant: "Restaurant",
+  bar: "Bar",
+  park: "Park",
+  beach: "Beach",
+  viewpoint: "Viewpoint",
+  square: "Square",
+  bench: "Bench",
+  parking: "Parking lot",
+  station: "Station",
+  mall: "Mall",
+  fuel: "Gas station",
+  place: "Place",
+};
+
+export function kindOf({ kind }: Pick<Venue, "kind">): string {
+  return KIND[kind];
+}
+
+/** Less than this is not a difference anyone notices, or free-flow times can tell. */
+const NOTICEABLE_S = 30;
+
+/** Who a place takes longer for, and by how much. */
+export function costOf(
+  { costs }: Pick<NearbyPlace, "costs">,
+  people: readonly Pick<Person, "id" | "name" | "isMe">[],
+): string {
+  const longer = people.flatMap(({ id, name, isMe }) => {
+    const extra = costs.find(({ memberId }) => memberId === id)?.extraSeconds;
+    return extra === undefined || extra < NOTICEABLE_S
+      ? []
+      : // Compatibility: isolated, so that a Hebrew name doesn't turn the minutes after it around.
+        [{ time: duration(extra), who: isMe ? "you" : `\u2068${name}\u2069` }];
+  });
+  const [first] = longer;
+  if (first === undefined) return "No extra time";
+  if (
+    longer.length > 1 &&
+    longer.length === people.length &&
+    longer.every(({ time }) => time === first.time)
+  ) {
+    return `+${first.time} for ${longer.length === 2 ? "both" : "everyone"}`;
+  }
+  return longer.map(({ time, who }) => `+${time} for ${who}`).join(", ");
 }
 
 export function ago(ms: number): string {
@@ -241,19 +302,29 @@ export function view(
   const people = members.map((member) =>
     personOf(member, link, shownTimes, now),
   );
+  const inOrder = [
+    ...people.filter(({ isMe }) => isMe),
+    ...people.filter(({ isMe }) => !isMe),
+  ];
+  const status = statusOf(snapshot, me, location);
   return {
     screen: "meet",
     online: link.online,
-    people: [
-      ...people.filter(({ isMe }) => isMe),
-      ...people.filter(({ isMe }) => !isMe),
-    ],
+    people: inOrder,
     target: place && {
       lat: place.lat,
       lng: place.lng,
       agreed: destination !== null,
+      venue: (destination ?? proposal)?.venue ?? null,
     },
     basis: estimate?.basis ?? null,
-    status: statusOf(snapshot, me, location),
+    status,
+    offers:
+      status.kind === "point"
+        ? snapshot.places.map((place) => ({
+            place,
+            cost: costOf(place, inOrder),
+          }))
+        : [],
   };
 }

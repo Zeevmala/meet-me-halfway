@@ -24,6 +24,7 @@ import noRoutesAreas from "../../fair-point/fair_point/no_routes.geojson";
 import { Allowance } from "./core/allowance";
 import { readKeepOut } from "./core/keep-out";
 import { heldPoint, searchWanted } from "./core/meeting";
+import { placesWanted } from "./core/places";
 import { parseOpening } from "./core/protocol";
 import {
   CLOSE,
@@ -32,7 +33,7 @@ import {
   type ServerMessage,
   type SessionState,
 } from "./core/types";
-import { fairPointConfig, findMeeting } from "./fair-point";
+import { fairPointConfig, findMeeting, findPlaces } from "./fair-point";
 
 const RECORD = "session";
 
@@ -85,7 +86,10 @@ export class SessionObject extends DurableObject {
   private runtime: Runtime = restore(null, [], KEEP_OUT);
   /** Whether a search is running. One at a time; lost with the memory, and the next input starts another. */
   private searching = false;
+  /** Whether places are being asked for. One question at a time, and never in the way of a search. */
+  private askingPlaces = false;
   private readonly searches = new Allowance(LIMITS.searches, Date.now());
+  private readonly placeSearches = new Allowance(LIMITS.searches, Date.now());
   private readonly traffic = new Map<string, Traffic>();
   /** One for each connection that has not shown the key. Cleared as soon as it has: a timer keeps the object from hibernating. */
   private readonly patience = new Map<string, ReturnType<typeof setTimeout>>();
@@ -280,7 +284,7 @@ export class SessionObject extends DurableObject {
     if (!this.mayTalk(ws, conn)) return;
     await this.apply({ kind: "message", conn, data: text });
     // Not awaited: the next message must not wait for a search.
-    this.ctx.waitUntil(this.findPoint());
+    this.ctx.waitUntil(this.findPoint().then(() => this.findPlaces()));
   }
 
   /**
@@ -313,6 +317,35 @@ export class SessionObject extends DurableObject {
       }
     } finally {
       this.searching = false;
+    }
+  }
+
+  /** Ask for the places beside the point, once it is on the screens. */
+  private async findPlaces(): Promise<void> {
+    if (this.askingPlaces) return;
+    this.askingPlaces = true;
+    try {
+      for (;;) {
+        const { state } = this.runtime;
+        const wanted = state && placesWanted(state, Date.now());
+        if (!wanted) return;
+        const wait = this.placeSearches.wait(Date.now());
+        if (wait > 0) {
+          await pause(wait);
+          continue;
+        }
+        this.placeSearches.take(Date.now());
+        const { point, origins } = wanted;
+        const list = await findPlaces(
+          origins,
+          point,
+          fairPointConfig(this.env),
+          (input, init) => fetch(input, init),
+        );
+        await this.apply({ kind: "places", point, origins, list });
+      }
+    } finally {
+      this.askingPlaces = false;
     }
   }
 

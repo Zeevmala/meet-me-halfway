@@ -1,8 +1,9 @@
 /**
  * Session state and wire protocol, version 1.
  * Design: docs/designs/2026-12-23-rebuild-session-object.md, extended by
- * docs/designs/2026-12-26-two-person-midpoint.md and
- * docs/designs/2026-12-27-ready-for-two-phones.md
+ * docs/designs/2026-12-26-two-person-midpoint.md,
+ * docs/designs/2026-12-27-ready-for-two-phones.md and
+ * docs/designs/2026-12-28-places-on-the-phone.md
  *
  * CRS: every `lat`/`lng` pair is WGS84 (EPSG:4326) decimal degrees.
  * Every time is milliseconds since the epoch on the session object's clock.
@@ -31,8 +32,10 @@ export const LIMITS = {
   messages: { burst: 30, perSecond: 1 },
   /** A connection that goes on after this many were dropped is closed. */
   dropped: 100,
-  /** Searches for a point in one session. */
+  /** Searches for a point in one session, and as many questions about places. */
   searches: { burst: 5, perSecond: 0.2 },
+  /** Places offered beside one point. */
+  places: 6,
 } as const;
 
 /** WebSocket close codes the session object uses. */
@@ -117,12 +120,68 @@ export interface Asked {
   readonly failed: boolean;
 }
 
+export const PLACE_KINDS = [
+  "cafe",
+  "restaurant",
+  "bar",
+  "park",
+  "beach",
+  "viewpoint",
+  "square",
+  "bench",
+  "parking",
+  "station",
+  "mall",
+  "fuel",
+] as const;
+/** `place` stands for a kind the service has and this version does not know. */
+export type PlaceKind = (typeof PLACE_KINDS)[number] | "place";
+
+/** What is known about a real place: a café, a bench, a car park. */
+export interface Venue {
+  readonly kind: PlaceKind;
+  /** In English. Null when it has no such name. */
+  readonly name: string | null;
+  /** As it is on the sign. */
+  readonly localName: string | null;
+  /** On the street, where a car is sent. The place's own coordinates are its door. */
+  readonly stop: { readonly lat: number; readonly lng: number };
+  /** What to look for in Google Maps. */
+  readonly mapsQuery: string;
+}
+
+/** A place offered beside the point. `id` is a key within one list, and means nothing later. */
+export interface NearbyPlace extends Venue {
+  readonly id: string;
+  readonly lat: number;
+  readonly lng: number;
+  /** How much longer each person's trip is than to the point. Can be negative. */
+  readonly costs: readonly {
+    readonly memberId: string;
+    readonly extraSeconds: number;
+  }[];
+}
+
+/** The places found beside one point, for these people. An empty list is a normal answer. */
+export interface NearPoint {
+  readonly point: { readonly lat: number; readonly lng: number };
+  readonly people: readonly {
+    readonly id: string;
+    readonly mode: TravelMode;
+  }[];
+  readonly at: number;
+  readonly failed: boolean;
+  readonly list: readonly NearbyPlace[];
+}
+
 export interface Proposal extends Place {
   readonly id: string;
   readonly by: string;
   readonly at: number;
-  /** What was known about this place when it was proposed. Null when it was not the current point. */
+  /** What was known about this place when it was proposed. Null when it was neither the current point nor a listed place. */
   readonly estimate: Estimate | null;
+  /** The listed place it is. Null for a point on the map. */
+  readonly venue: Venue | null;
 }
 
 export interface Destination extends Place {
@@ -130,6 +189,7 @@ export interface Destination extends Place {
   readonly acceptedBy: string;
   readonly at: number;
   readonly estimate: Estimate | null;
+  readonly venue: Venue | null;
 }
 
 export interface Member {
@@ -158,6 +218,7 @@ export interface SessionState {
   readonly meeting: Meeting | null;
   /** Never sent to anyone. */
   readonly asked: Asked | null;
+  readonly places: NearPoint | null;
   readonly proposal: Proposal | null;
   readonly destination: Destination | null;
 }
@@ -203,6 +264,8 @@ export type ClientMessage =
       readonly lat: number;
       readonly lng: number;
       readonly label?: string;
+      /** The listed place this is, by its `id`. */
+      readonly placeId?: string;
     }
   | { readonly t: "accept"; readonly proposalId: string }
   | { readonly t: "withdraw"; readonly proposalId: string }
@@ -229,6 +292,8 @@ export interface Snapshot {
   readonly expiresAt: number;
   readonly members: readonly SnapshotMember[];
   readonly meeting: Meeting | null;
+  /** Offered beside the point, in the order to show them. Often empty. */
+  readonly places: readonly NearbyPlace[];
   readonly proposal: Proposal | null;
   readonly destination: Destination | null;
 }

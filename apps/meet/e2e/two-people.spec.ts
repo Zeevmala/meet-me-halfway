@@ -2,7 +2,12 @@
  * Two people, one link, through the real client, Worker and session object.
  * Dana's phone is in Tel Aviv, Noa's in Haifa.
  */
-import { expect, test, type WebSocketRoute } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Browser,
+  type WebSocketRoute,
+} from "@playwright/test";
 import { WITH_SERVICE, WITHOUT_SERVICE } from "../playwright.config";
 import { MAP_STYLE } from "../src/map/style";
 import {
@@ -65,6 +70,163 @@ test("open the link, see each other, get the fair midpoint, agree on it", async 
   expect(addresses.filter((url) => url.includes(key))).toEqual([]);
 });
 
+test("pick a place beside the midpoint, and agree on it", async ({
+  browser,
+}, testInfo) => {
+  const { dana, noa } = await bothIn(browser);
+  await dana.page.getByRole("button", { name: "Places nearby" }).click();
+  const places = dana.page.getByRole("radiogroup", {
+    name: "Places near the midpoint",
+  });
+  await expect(places.getByRole("radio")).toHaveCount(3);
+  await expect(places.getByRole("radio", { name: "Café One" })).toBeChecked();
+  await expect(places.getByText("Café · No extra time")).toBeVisible();
+  await places.getByText("בר לדוגמה").click();
+  await expect(places.getByRole("radio", { name: /^Bar/ })).toBeChecked();
+  await expect(places.getByText("+3 min for you")).toBeVisible();
+  await expect(places.getByText("+1 min for both")).toBeVisible();
+  await expectAllInSight(dana.page, ["Midpoint"]);
+  await expect(dana.page.getByText("Overture Maps Foundation")).toBeAttached();
+  await testInfo.attach("places", {
+    body: await dana.page.screenshot(),
+    contentType: "image/png",
+  });
+
+  // Back and in again: the midpoint is where it was.
+  await dana.page.getByRole("button", { name: "Back to the midpoint" }).click();
+  await expect(row(dana.page, "Dana")).toContainText("40 min drive");
+  await dana.page.getByRole("button", { name: "Places nearby" }).click();
+  await places.getByText("בר לדוגמה").click();
+  await dana.page.getByRole("button", { name: "Meet here" }).click();
+
+  await expect(
+    noa.page.getByRole("heading", { name: "Dana suggests meeting here" }),
+  ).toBeVisible();
+  await expect(noa.page.getByText("בר לדוגמה")).toBeVisible();
+  await expect(row(noa.page, "Dana")).toContainText("43 min drive");
+  await expect(row(noa.page, "Noa")).toContainText("41 min drive");
+  await expect(
+    noa.page.getByRole("link", { name: "Look it up" }),
+  ).toHaveAttribute(
+    "href",
+    "https://www.google.com/maps/search/?api=1&query=place%202",
+  );
+  await noa.page.getByRole("button", { name: "Agree" }).click();
+  for (const { page } of [dana, noa]) {
+    await expect(
+      page.getByRole("heading", { name: "You're meeting here" }),
+    ).toBeVisible();
+    await expect(page.getByText("בר לדוגמה")).toBeVisible();
+    // The street it is on, and not its door.
+    await expect(
+      page.getByRole("link", { name: "Open in Waze" }),
+    ).toHaveAttribute(
+      "href",
+      "https://waze.com/ul?ll=32.440000,34.911100&navigate=yes",
+    );
+  }
+  expect([...dana.errors, ...noa.errors]).toEqual([]);
+});
+
+/** Noa's session can say at any moment that only the last `count` places are left. */
+async function bothInWithPlaces(browser: Browser) {
+  let keepPlaces = (_count: number): void => undefined;
+  const both = await bothIn(browser, {
+    onNoa: async (context) => {
+      await context.routeWebSocket(/\/api\/sessions\//, (socket) => {
+        const server = socket.connectToServer();
+        let last = "";
+        server.onMessage((message) => {
+          const text = String(message);
+          if (text.startsWith('{"t":"snapshot"')) last = text;
+          socket.send(message);
+        });
+        keepPlaces = (count) => {
+          const snapshot = JSON.parse(last) as { places: unknown[] };
+          const places = count === 0 ? [] : snapshot.places.slice(-count);
+          socket.send(JSON.stringify({ ...snapshot, places }));
+        };
+      });
+    },
+  });
+  return { ...both, keepPlaces: (count: number) => keepPlaces(count) };
+}
+
+for (const { what, isOpen, left } of [
+  { what: "when the button to them goes", isOpen: false, left: 0 },
+  // Places are left, only not the picked one, which is the first.
+  { what: "when their list closes", isOpen: true, left: 2 },
+]) {
+  test(`a tap meant for the places never sends the midpoint, ${what}`, async ({
+    browser,
+  }) => {
+    const { dana, noa, keepPlaces } = await bothInWithPlaces(browser);
+    const button = noa.page.getByRole("button", { name: "Places nearby" });
+    const list = noa.page.getByRole("radiogroup");
+    await expect(button).toBeVisible();
+    if (isOpen) {
+      await button.click();
+      await expect(list.getByRole("radio")).toHaveCount(3);
+    }
+    // The finger lands the moment they are gone, where "Meet here" is now.
+    await noa.page.evaluate((isOpen) => {
+      const labelled = (label: string) =>
+        [...document.querySelectorAll("button")].find(
+          ({ textContent }) => textContent === label,
+        );
+      new MutationObserver((_changes, observer) => {
+        const isThere = isOpen
+          ? document.querySelector("[role=radiogroup]") !== null
+          : labelled("Places nearby") !== undefined;
+        if (isThere) return;
+        observer.disconnect();
+        const meetHere = labelled("Meet here");
+        meetHere?.click();
+        document.body.dataset.tapped = String(meetHere !== undefined);
+      }).observe(document.body, { childList: true, subtree: true });
+    }, isOpen);
+    keepPlaces(left);
+    await expect(noa.page.locator("body[data-tapped=true]")).toBeAttached();
+    await expect(list).toBeHidden();
+    await expect(button).toHaveCount(left === 0 ? 0 : 1);
+    await noa.page.waitForTimeout(1000);
+    const suggested = dana.page.getByRole("heading", {
+      name: "Noa suggests meeting here",
+    });
+    await expect(suggested).toBeHidden();
+    // And then it works again.
+    await noa.page.getByRole("button", { name: "Meet here" }).click();
+    await expect(suggested).toBeVisible();
+  });
+}
+
+test("a tap on how you travel counts, also the moment the places go", async ({
+  browser,
+}) => {
+  const { dana, noa, keepPlaces } = await bothInWithPlaces(browser);
+  await expect(
+    noa.page.getByRole("button", { name: "Places nearby" }),
+  ).toBeVisible();
+  // As when the other person has just changed how they travel.
+  await noa.page.evaluate(() => {
+    const labelled = (label: string) =>
+      [...document.querySelectorAll("button")].find(
+        ({ textContent }) => textContent === label,
+      );
+    new MutationObserver((_changes, observer) => {
+      if (labelled("Places nearby") !== undefined) return;
+      observer.disconnect();
+      labelled("Cycle")?.click();
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  keepPlaces(0);
+  await expect(noa.page.getByRole("button", { name: "Cycle" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(row(dana.page, "Noa")).toContainText("ride");
+});
+
 test("without a travel-time service the middle is labelled for what it is", async ({
   browser,
 }) => {
@@ -101,6 +263,8 @@ test("a reload, and a lost connection, take nobody out", async ({
   await expect(row(dana.page, "Dana")).toContainText("(you)");
   await expect(row(dana.page, "Noa")).toContainText("41 min drive");
 
+  // There before the connection goes, so that it can be seen to stay.
+  await expect(pin(noa.page, "Midpoint")).toBeVisible();
   reachable = false;
   for (const socket of sockets) await socket.close();
   await expect(noa.page.getByText("Reconnecting…")).toBeVisible();

@@ -1,7 +1,8 @@
 /**
  * The session reducer: one session's whole behaviour as a pure function.
  * Design: docs/designs/2026-12-23-rebuild-session-object.md, extended by
- * docs/designs/2026-12-26-two-person-midpoint.md
+ * docs/designs/2026-12-26-two-person-midpoint.md and
+ * docs/designs/2026-12-28-places-on-the-phone.md
  *
  * `step` takes the session as it is, one input and the time, and returns the
  * session as it becomes, what to send, which connections to close and whether
@@ -15,6 +16,7 @@
 import { sphericalMiddle } from "./geo";
 import { isKeptOut, type KeepOut } from "./keep-out";
 import { heldPoint, originsOf, samePeople } from "./meeting";
+import { estimateAt, isForNow } from "./places";
 import { nameKey, parseClientMessage } from "./protocol";
 import {
   CLOSE,
@@ -26,11 +28,13 @@ import {
   type Estimate,
   type Meeting,
   type Member,
+  type NearbyPlace,
   type Origin,
   type Proposal,
   type ServerMessage,
   type SessionState,
   type Snapshot,
+  type Venue,
 } from "./types";
 
 /** A session in memory: the durable record, and which connection speaks for which member. */
@@ -70,6 +74,13 @@ export type Input =
       readonly origins: readonly Origin[];
       readonly meeting: Meeting | null;
     }
+  /** What came of asking for places beside this point. Null when the service could not say. */
+  | {
+      readonly kind: "places";
+      readonly point: { readonly lat: number; readonly lng: number };
+      readonly origins: readonly Origin[];
+      readonly list: readonly NearbyPlace[] | null;
+    }
   | { readonly kind: "expire" };
 
 export interface Outgoing {
@@ -97,28 +108,43 @@ export interface Output {
 
 const NO_SESSION: Runtime = { state: null, bindings: new Map() };
 
+/** Whether a place's door, or the street where a car is sent, lies in an area. */
+function isShut(keepOut: KeepOut, place: NearbyPlace): boolean {
+  return isKeptOut(keepOut, place) || isKeptOut(keepOut, place.stop);
+}
+
 /**
  * A stored session without what lies where no point may be: it was found, or
  * suggested, before the areas covered it. Forgetting the question has the point
  * asked for again.
  */
 function clearedOf(state: SessionState, keepOut: KeepOut): SessionState {
-  const { meeting, proposal, destination } = state;
-  const isOut = (place: Proposal | Destination | null): boolean =>
-    place !== null && isKeptOut(keepOut, place);
+  const { meeting, proposal, destination, places } = state;
+  const isOut = (place: Proposal | Destination | null): boolean => {
+    if (place === null) return false;
+    const stop = place.venue?.stop;
+    return (
+      isKeptOut(keepOut, place) ||
+      (stop !== undefined && isKeptOut(keepOut, stop))
+    );
+  };
   const [meetingOut, proposalOut, destinationOut] = [
     meeting?.kind === "point" && isKeptOut(keepOut, meeting),
     isOut(proposal),
     isOut(destination),
   ];
-  if (!meetingOut && !proposalOut && !destinationOut) return state;
+  const pointOut = meetingOut || proposalOut || destinationOut;
+  const placesOut =
+    meetingOut || places?.list.some((place) => isShut(keepOut, place)) === true;
+  if (!pointOut && !placesOut) return state;
   return {
     ...state,
     // Phones tell one state from another by this number. It is stored with the
     // next change. Until then every reading of the record comes to the same.
     seq: state.seq + 1,
-    asked: null,
+    asked: pointOut ? null : state.asked,
     meeting: meetingOut ? null : meeting,
+    places: placesOut ? null : places,
     proposal: proposalOut ? null : proposal,
     destination: destinationOut ? null : destination,
   };
@@ -143,7 +169,18 @@ export function restore(
       memberId !== null && ids.has(memberId) ? memberId : null,
     );
   }
-  return { state: clearedOf(state, keepOut), bindings };
+  // Compatibility: a record from before there were places has none, and no venue.
+  const { places, proposal, destination } = state;
+  const record = {
+    ...state,
+    places: places ?? null,
+    proposal: proposal && { ...proposal, venue: proposal.venue ?? null },
+    destination: destination && {
+      ...destination,
+      venue: destination.venue ?? null,
+    },
+  };
+  return { state: clearedOf(record, keepOut), bindings };
 }
 
 /** The member a token speaks for, or null. */
@@ -175,6 +212,7 @@ export function snapshotOf(runtime: Runtime, now: number): Snapshot | null {
       position: member.position,
     })),
     meeting: state.meeting,
+    places: state.places?.list ?? [],
     proposal: state.proposal,
     destination: state.destination,
   };
@@ -198,6 +236,8 @@ export function step(runtime: Runtime, input: Input, env: StepEnv): Output {
       return close(live, input.conn, env.now);
     case "answer":
       return answer(live, input, env);
+    case "places":
+      return places(live, input, env);
   }
 }
 
@@ -238,6 +278,7 @@ function create(
     members: [],
     meeting: null,
     asked: null,
+    places: null,
     proposal: null,
     destination: null,
   };
@@ -354,13 +395,17 @@ function changed(
   const gone = state.asked?.origins.some(
     ({ id }) => !origins.some((origin) => origin.id === id),
   );
+  const kept: SessionState = {
+    ...state,
+    ...(placed ? {} : { meeting: null }),
+    ...(placed && gone !== true ? {} : { asked: null }),
+    seq: state.seq + 1,
+  };
   const runtime: Runtime = {
-    state: {
-      ...state,
-      ...(placed ? {} : { meeting: null }),
-      ...(placed && gone !== true ? {} : { asked: null }),
-      seq: state.seq + 1,
-    },
+    state:
+      kept.places === null || isForNow(kept, kept.places)
+        ? kept
+        : { ...kept, places: null },
     bindings,
   };
   const snapshot = snapshotOf(runtime, now);
@@ -418,16 +463,37 @@ function message(
   return act(live, conn, member, msg, env);
 }
 
-/** What is known about a place: the current point's basis and times, if the place is that point. */
-function estimateFor(
+/**
+ * The listed place that is meant. The list may have changed under the finger:
+ * then the id alone, or the coordinates alone, would name another place.
+ */
+function listedAt(
+  { places }: SessionState,
+  { lat, lng, placeId }: Extract<ClientMessage, { t: "propose" }>,
+): NearbyPlace | undefined {
+  return places?.list.find(
+    (place) => place.id === placeId && place.lat === lat && place.lng === lng,
+  );
+}
+
+/** What is known about a proposed place: that it is the current point, or one of the places listed beside it. */
+function knownOf(
   state: SessionState,
-  lat: number,
-  lng: number,
-): Estimate | null {
+  msg: Extract<ClientMessage, { t: "propose" }>,
+): { readonly estimate: Estimate | null; readonly venue: Venue | null } {
   const { meeting } = state;
-  if (meeting === null || meeting.kind !== "point") return null;
-  if (meeting.lat !== lat || meeting.lng !== lng) return null;
-  return { basis: meeting.basis, times: meeting.times };
+  if (meeting?.kind !== "point") return { estimate: null, venue: null };
+  const point = { basis: meeting.basis, times: meeting.times };
+  const listed = listedAt(state, msg);
+  if (listed !== undefined) {
+    const { kind, name, localName, stop, mapsQuery } = listed;
+    return {
+      estimate: estimateAt(point, listed),
+      venue: { kind, name, localName, stop, mapsQuery },
+    };
+  }
+  const isThePoint = meeting.lat === msg.lat && meeting.lng === msg.lng;
+  return { estimate: isThePoint ? point : null, venue: null };
 }
 
 function answer(
@@ -497,6 +563,31 @@ function answer(
               times: [],
               at: now,
             },
+    },
+    live.bindings,
+    now,
+  );
+}
+
+/** The list for the point on the screens. One for an earlier point, or for people as they no longer are, is dropped. */
+function places(
+  live: Live,
+  { point, origins, list }: Extract<Input, { kind: "places" }>,
+  { now, keepOut }: StepEnv,
+): Output {
+  const people = origins.map(({ id, mode }) => ({ id, mode }));
+  if (!isForNow(live.state, { point, people })) return unchanged(live);
+  return changed(
+    {
+      ...live.state,
+      places: {
+        point: { lat: point.lat, lng: point.lng },
+        people,
+        at: now,
+        failed: list === null,
+        // The service keeps out of the same areas. This is the second look.
+        list: (list ?? []).filter((place) => !isShut(keepOut, place)),
+      },
     },
     live.bindings,
     now,
@@ -629,6 +720,11 @@ function act(
     case "propose":
       // Not on offer: a late tap on a point that is gone, or a place of one's own.
       if (isKeptOut(keepOut, msg)) return refuse(live, conn, "stale-proposal");
+      // A place that left the list under the finger. Without its name, its street
+      // and its minutes, the other person could not know what they agree to.
+      if (msg.placeId !== undefined && listedAt(state, msg) === undefined) {
+        return refuse(live, conn, "stale-proposal");
+      }
       return changed(
         {
           ...state,
@@ -639,7 +735,7 @@ function act(
             lat: msg.lat,
             lng: msg.lng,
             label: msg.label ?? null,
-            estimate: estimateFor(state, msg.lat, msg.lng),
+            ...knownOf(state, msg),
           },
         },
         bindings,
@@ -667,6 +763,7 @@ function act(
             acceptedBy: member.id,
             at: now,
             estimate: proposal.estimate,
+            venue: proposal.venue,
           },
         },
         bindings,

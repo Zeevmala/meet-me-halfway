@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Origin } from "../../src/core/types";
-import { findMeeting, type FairPointConfig } from "../../src/fair-point";
+import {
+  findMeeting,
+  findPlaces,
+  type FairPointConfig,
+} from "../../src/fair-point";
 
 const NOW = Date.UTC(2026, 11, 26, 20, 0, 0);
 const ORIGINS: readonly Origin[] = [
@@ -122,5 +126,115 @@ describe("asking for a fair point", () => {
     const { requests, fetchFn } = service(200, ANSWER);
     expect(await findMeeting(ORIGINS, null, NOW, null, fetchFn)).toBeNull();
     expect(requests).toHaveLength(0);
+  });
+});
+
+describe("asking for places", () => {
+  const POINT = { lat: 32.0771, lng: 34.7745 };
+  const PLACE = {
+    id: "osm:n123",
+    kind: "cafe",
+    name: null,
+    localName: "קפה נחת",
+    lat: 32.0776,
+    lng: 34.7741,
+    stop: { lat: 32.0775, lng: 34.7743 },
+    walkSeconds: 14,
+    mapsQuery: "קפה נחת, דיזנגוף 1, תל אביב",
+    people: [
+      { id: "m1", seconds: 610, extraSeconds: 45 },
+      { id: "m2", seconds: 580, extraSeconds: -20 },
+    ],
+  };
+  const NEAR = {
+    v: 1,
+    point: POINT,
+    places: [PLACE],
+    basis: "free-flow",
+    dataDate: "2026-12-25",
+  };
+  const listed = async (body: unknown, status = 200) =>
+    findPlaces(ORIGINS, POINT, CONFIG, service(status, body).fetchFn);
+
+  it("sends the contract's request: people and the point, and nothing else", async () => {
+    const { requests, fetchFn } = service(200, NEAR);
+    // The point as the session holds it has more to it than coordinates.
+    await findPlaces(ORIGINS, { ...POINT, at: NOW } as never, CONFIG, fetchFn);
+    expect(requests[0]?.url).toBe("https://fair-point.test/v1/places");
+    expect(requests[0]?.headers.get("authorization")).toBe("Bearer secret");
+    expect(await requests[0]?.json()).toEqual({
+      people: ORIGINS,
+      point: POINT,
+    });
+  });
+
+  it("returns what a phone needs of each place", async () => {
+    expect(await listed(NEAR)).toEqual([
+      {
+        id: "osm:n123",
+        kind: "cafe",
+        name: null,
+        localName: "קפה נחת",
+        lat: 32.0776,
+        lng: 34.7741,
+        stop: { lat: 32.0775, lng: 34.7743 },
+        mapsQuery: "קפה נחת, דיזנגוף 1, תל אביב",
+        costs: [
+          { memberId: "m1", extraSeconds: 45 },
+          { memberId: "m2", extraSeconds: -20 },
+        ],
+      },
+    ]);
+  });
+
+  it("takes an empty list for an answer, and anything else for none", async () => {
+    expect(await listed({ ...NEAR, places: [] })).toEqual([]);
+    for (const body of [
+      { ...NEAR, v: 2 },
+      { ...NEAR, basis: "traffic" },
+      { ...NEAR, point: { ...POINT, lat: 32.0772 } },
+      { ...NEAR, places: null },
+      [],
+    ]) {
+      expect(await listed(body)).toBeNull();
+    }
+    expect(await listed(NEAR, 503)).toBeNull();
+    expect(await listed({ error: "outside-area", id: "m1" }, 422)).toBeNull();
+    expect(
+      await findPlaces(ORIGINS, POINT, null, () => Promise.reject(new Error())),
+    ).toBeNull();
+    expect(
+      await findPlaces(ORIGINS, POINT, CONFIG, () =>
+        Promise.reject(new Error("offline")),
+      ),
+    ).toBeNull();
+  });
+
+  it("leaves out a place it can't read, or has already, and keeps the rest", async () => {
+    const places = [
+      { ...PLACE, id: "a b" },
+      { ...PLACE, id: "osm:n1", lat: 91 },
+      { ...PLACE, id: "osm:n2", stop: null },
+      { ...PLACE, id: "osm:n3", mapsQuery: " " },
+      { ...PLACE, id: "osm:n4", people: PLACE.people.slice(1) },
+      PLACE,
+      PLACE,
+      { ...PLACE, id: "osm:n5", kind: "volcano", name: "Two\n  lines" },
+      // Half of a pair, which no web address can hold.
+      { ...PLACE, id: "osm:n6", mapsQuery: "bar \ud83c" },
+    ];
+    expect(await listed({ ...NEAR, places })).toMatchObject([
+      { id: "osm:n123", kind: "cafe" },
+      { id: "osm:n5", kind: "place", name: "Two lines" },
+      { id: "osm:n6", mapsQuery: "bar \ufffd" },
+    ]);
+  });
+
+  it("never lists more than there is room for", async () => {
+    const places = Array.from({ length: 20 }, (_, n) => ({
+      ...PLACE,
+      id: `osm:n${n}`,
+    }));
+    expect(await listed({ ...NEAR, places })).toHaveLength(6);
   });
 });

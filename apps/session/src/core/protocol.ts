@@ -19,6 +19,8 @@ type ParseError = Extract<ErrorCode, "bad-message" | "too-large">;
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const ID_RE = /^[a-z][0-9]{1,12}$/;
+/** The place service's own ids: "osm:n123", "overture:" and a UUID. */
+const PLACE_ID_RE = /^[!-~]{1,80}$/;
 // Control characters, and the line and paragraph separators.
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 const encoder = new TextEncoder();
@@ -66,6 +68,10 @@ function readLabel(value: unknown): Result<string | null, ParseError> {
   const label = value.trim();
   if ([...label].length > LIMITS.labelLength) return err("bad-message");
   return ok(label === "" ? null : label);
+}
+
+export function isPlaceId(value: unknown): value is string {
+  return typeof value === "string" && PLACE_ID_RE.test(value);
 }
 
 /** The key in a connection's first text frame, or null if it isn't an `open` with one. */
@@ -163,16 +169,15 @@ export function parseClientMessage(
       }
       const label = readLabel(value.label);
       if (!label.ok) break;
-      return ok(
-        label.value === null
-          ? { t: "propose", lat: value.lat, lng: value.lng }
-          : {
-              t: "propose",
-              lat: value.lat,
-              lng: value.lng,
-              label: label.value,
-            },
-      );
+      const { placeId } = value;
+      if (placeId !== undefined && !isPlaceId(placeId)) break;
+      return ok({
+        t: "propose",
+        lat: value.lat,
+        lng: value.lng,
+        ...(label.value === null ? {} : { label: label.value }),
+        ...(placeId === undefined ? {} : { placeId }),
+      });
     }
     case "accept":
     case "withdraw": {

@@ -15,6 +15,7 @@
   --p2: #ff9f43;
   --p3: #b87bf9;
   --p4: #f472b6;
+  --spot: #ffd166;
   --round: 26px;
   font:
     400 16px/1.4 -apple-system,
@@ -60,6 +61,8 @@ body {
   bottom: 0;
   max-height: 72dvh;
   overflow-y: auto;
+  /* Clear of the buttons that stay in view below a list. */
+  scroll-padding-bottom: 84px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -89,6 +92,19 @@ h1 {
   letter-spacing: -0.018em;
   text-wrap: balance;
   overflow-wrap: anywhere;
+}
+
+h1:focus {
+  outline: none;
+}
+
+/* A wrapper that takes no part in the layout. */
+.as-is {
+  display: contents;
+}
+
+.lead a {
+  color: inherit;
 }
 
 .lead {
@@ -356,6 +372,52 @@ input.link {
   font-variant-numeric: tabular-nums;
 }
 
+/* Places beside the midpoint */
+
+.places {
+  display: grid;
+}
+
+.places label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 14px;
+  min-height: 56px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.places label + label {
+  border-top: 1px solid var(--line);
+}
+
+.places input {
+  appearance: none;
+  width: 22px;
+  min-height: 22px;
+  height: 22px;
+  padding: 0;
+  background: none;
+  border: 2px solid var(--quiet);
+  border-radius: 50%;
+}
+
+.places input:checked {
+  border: 7px solid var(--accent);
+}
+
+.place-name {
+  font-weight: 560;
+}
+
+.actions.is-sticky {
+  position: sticky;
+  bottom: calc(-1 * env(safe-area-inset-bottom));
+  padding: 10px 0;
+  background: var(--panel);
+}
+
 /* Over the map */
 
 .pill {
@@ -409,6 +471,28 @@ input.link {
 
 .person.is-away {
   filter: saturate(0.45) brightness(0.8);
+}
+
+.spot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--quiet);
+  box-shadow:
+    0 0 0 3px var(--land),
+    0 3px 10px rgb(0 0 0 / 0.5);
+  transition:
+    scale 160ms ease,
+    background 160ms ease;
+}
+
+.is-picked {
+  z-index: 1;
+}
+
+.is-picked > .spot {
+  background: var(--spot);
+  scale: 1.7;
 }
 
 .target {

@@ -14,7 +14,7 @@ A member is removed by three things only: a `leave` sent on a connection that sp
 
 ## Where no point may be
 
-No midpoint lies in the areas of one file, `apps/fair-point/fair_point/keep_out.geojson` (Gaza, and the West Bank but for Jerusalem), which the fair point service keeps out of and this service reads when it starts; with a bad file it does not start. The middle by distance is not shown when it falls inside, and neither is an answer from the service that does: the phones say "No midpoint yet" and the session asks again. A stored point that a new version of the areas covers is forgotten when the session next wakes, agreed or not, and a new one is asked for. A suggestion that lies inside is refused, whoever thought of it.
+No midpoint lies in the areas of one file, `apps/fair-point/fair_point/keep_out.geojson` (Gaza, and the West Bank but for Jerusalem), which the fair point service keeps out of and this service reads when it starts; with a bad file it does not start. The middle by distance is not shown when it falls inside, and neither is an answer from the service that does: the phones say "No midpoint yet" and the session asks again. A place beside the point is left out when its door or the street in front of it falls inside. A stored point or place that a new version of the areas covers is forgotten when the session next wakes, agreed or not, and a new one is asked for. A suggestion that lies inside is refused, whoever thought of it.
 
 No route enters Gaza, and the fair point service names whoever stands there. When that service can't be reached, this one reads the same file, `apps/fair-point/fair_point/no_routes.geojson`, and says the same: no middle by distance, and "Only Israel is covered for now".
 
@@ -48,6 +48,7 @@ src/core/            no I/O, no clock, nothing from Cloudflare
   protocol.ts        reads a client message; names
   session.ts         the reducer: step(runtime, input, { now }) -> what to store, send and close
   meeting.ts         when a fair point has to be looked for
+  places.ts          when places beside it have to be, and whose list it is
   keep-out.ts        the areas no meeting point may lie in
   geo.ts             distance and the middle of some places on the sphere
   allowance.ts       how much may be done, and how soon again
@@ -55,7 +56,7 @@ src/core/            no I/O, no clock, nothing from Cloudflare
   session-code.ts    six-character codes, ported from apps/web, and the link's key
   result.ts          Result<T, E>
 src/session-object.ts  the Durable Object: runs the reducer, stores its record, holds the sockets
-src/fair-point.ts      asks the fair point service, by its contract, version 1
+src/fair-point.ts      asks the fair point service for a point and for places, by its contracts, version 1
 src/worker.ts          POST /api/sessions, GET /api/sessions/{code}/ws, the limits on both, and the page's preview
 test/core/           sim.ts drives the reducer as the object does, with a clock stepped by hand
 test/workers/        client.ts is a phone: one WebSocket through the Worker

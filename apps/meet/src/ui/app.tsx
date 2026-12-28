@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,12 +15,16 @@ import { view, type View } from "../view";
 import { JoinSheet, StartSheet } from "./entry";
 import { FrameIcon } from "./icons";
 import { MeetSheet } from "./meet";
+import { PlacesSheet } from "./places";
 import { useScreenOn } from "./screen-on";
 
 /** With no answer from the session, the map is there all the same after this. */
 const MAP_AT_LATEST_MS = 4000;
 
-const EMPTY: SceneContent = { people: [], target: null };
+/** A list that closed by itself leaves other buttons where its own were. A tap already on its way is over by then. */
+const SETTLE_MS = 600;
+
+const EMPTY: SceneContent = { people: [], target: null, spots: [] };
 
 /** The map behind everything. Its code is large, and is loaded once the sheet says something. */
 function MapStage({
@@ -196,13 +201,63 @@ function SessionSheet({
     if (isOpen) onOpened();
   }, [isOpen, onOpened]);
 
+  // The list of places is open while one of them is picked, and closes when that
+  // one is no longer offered.
+  const [pick, setPick] = useState<string | null>(null);
+  const offers = shown.screen === "meet" ? shown.offers : [];
+  const picked = offers.find(({ place }) => place.id === pick) ?? null;
+  // It then closes under a finger that may be on its way to a button, and
+  // another button is there now. So for a moment nothing can be pressed.
+  const hasClosed = pick !== null && picked === null;
+  // The same goes for the button that opens it: "Meet here" grows into its place.
+  const isOnPoint = shown.screen === "meet" && shown.status.kind === "point";
+  const hasButton = isOnPoint && offers.length > 0;
+  const hadButton = useRef(false);
+  const [hasLostButton, setLostButton] = useState(false);
+  // Before the screen is drawn, so that no tap comes in between.
+  useLayoutEffect(() => {
+    if (hadButton.current && !hasButton && isOnPoint) setLostButton(true);
+    hadButton.current = hasButton;
+  }, [hasButton, isOnPoint]);
+  const isSettling = hasClosed || hasLostButton;
   useEffect(() => {
-    onContent(
-      shown.screen === "meet"
-        ? { people: shown.people, target: shown.target }
-        : EMPTY,
-    );
-  }, [shown, onContent]);
+    if (!isSettling) return;
+    const timer = setTimeout(() => {
+      setPick(null);
+      setLostButton(false);
+    }, SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [isSettling]);
+  const meeting = useRef<HTMLDivElement>(null);
+  const isListOpen = picked !== null;
+  const wasListOpen = useRef(false);
+  useEffect(() => {
+    // The focus was in the list. It goes to what the sheet says instead.
+    if (wasListOpen.current && !isListOpen) {
+      meeting.current?.querySelector("h1")?.focus();
+    }
+    wasListOpen.current = isListOpen;
+  }, [isListOpen]);
+
+  useEffect(() => {
+    if (shown.screen !== "meet") {
+      onContent(EMPTY);
+      return;
+    }
+    const isOpen = shown.offers.some(({ place }) => place.id === pick);
+    onContent({
+      people: shown.people,
+      target: shown.target,
+      spots: isOpen
+        ? shown.offers.map(({ place: { id, lat, lng } }) => ({
+            id,
+            lat,
+            lng,
+            picked: id === pick,
+          }))
+        : [],
+    });
+  }, [shown, pick, onContent]);
 
   // Someone who is already in was asked before: a reload picks it up again.
   useEffect(() => {
@@ -240,13 +295,41 @@ function SessionSheet({
               Reconnecting…
             </p>
           )}
-          <MeetSheet
-            view={shown}
-            url={session.url}
-            location={location}
-            onSend={(message) => session.link.send(message)}
-            onLocate={() => session.locator.start()}
-          />
+          {picked === null ? (
+            <div
+              ref={meeting}
+              className="as-is"
+              onClickCapture={(event) => {
+                if (!isSettling) return;
+                // When only that button went, nothing outside its row has moved.
+                const isInRow = (event.target as Element).closest(".actions");
+                if (!hasClosed && isInRow === null) return;
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+            >
+              <MeetSheet
+                view={shown}
+                url={session.url}
+                location={location}
+                onSend={(message) => session.link.send(message)}
+                onLocate={() => session.locator.start()}
+                onPlaces={() => setPick(offers[0]?.place.id ?? null)}
+              />
+            </div>
+          ) : (
+            <PlacesSheet
+              offers={offers}
+              picked={picked}
+              online={shown.online}
+              onPick={setPick}
+              onSuggest={() => {
+                const { id: placeId, lat, lng } = picked.place;
+                session.link.send({ t: "propose", lat, lng, placeId });
+              }}
+              onBack={() => setPick(null)}
+            />
+          )}
         </>
       );
   }
