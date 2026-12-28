@@ -72,8 +72,8 @@ def test_what_is_offered_keeps_the_rules(
     assert len(offers) <= RULES.offered
     assert len({offer.id for offer in offers}) == len(offers)
     to_point = [distances_m(np.array([point]), p.lon, p.lat)[0] / SPEED_M_S[p.mode] for p in people]
-    added = [max(offer.seconds) - max(to_point) for offer in offers]
-    assert all(value <= RULES.longest_may_grow_s + 0.01 for value in added)
+    added = [max(np.array(offer.seconds) - to_point) for offer in offers]
+    assert all(value <= RULES.anyone_pays_at_most_s + 0.01 for value in added)
     minutes = [max(0, int(value / 60 + 0.5)) for value in added]
     assert minutes == sorted(minutes)
     for kind in KINDS:
@@ -115,6 +115,15 @@ def test_each_group_gets_its_best_before_any_gets_a_second(tmp_path: Path) -> No
     )
     assert {GROUP_OF[offer.kind] for offer in offers} == set(GROUP_OF.values())
     assert len(offers) == 6
+
+
+def test_a_long_trip_does_not_hide_what_the_other_pays(tmp_path: Path) -> None:
+    # The driver has far to go whatever is picked, and the walker stands south of the point.
+    driver = (POINT[0], POINT[1] + 15_000 / METRES_PER_DEGREE_LAT)
+    people = two(driver, north(-300), "driving", "walking")
+    dear, cheap = place(1, "cafe", north(700), "Dear"), place(2, "cafe", north(-100), "Cheap")
+    offers = book(tmp_path, [dear, cheap]).offers(people, POINT, StraightLines())
+    assert [offer.name for offer in offers] == ["Cheap"]
 
 
 def test_two_branches_of_a_chain_are_offered_once(tmp_path: Path) -> None:

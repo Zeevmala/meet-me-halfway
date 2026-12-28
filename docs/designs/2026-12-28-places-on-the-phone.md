@@ -56,7 +56,7 @@ The midpoint's "Near Sarona Gardens" used to take the nearest name, however far.
 ## Challenges (design-skeptic, 2026-12-28)
 
 1. **The first place, already picked, can be the worst one for the person with the shorter trip.** The service orders places and limits them to five minutes by how much the longest trip grows (`apps/fair-point/fair_point/places.py`). With a driver at 25 minutes and a walker at 5, a café that costs the walker 16 more came first, on made-up inputs.
-   - Resolution: _open_. The rule is the service's and goes with pull request 143, which has been told. The list shows whose trip grows either way.
+   - Resolution: changed, in the service (pull request 143). Places are ordered by what they cost the person who pays most, and none costs anyone more than five minutes.
 2. **A suggestion can be agreed inside the areas no point may be in.** A late tap on a point that new areas cover was not checked.
    - Resolution: changed. The session refuses every suggestion there, and forgets a stored one (pull request 151).
 3. **A late tap on a café asks the other person to agree to a nameless spot with no minutes.** When the list had changed, the suggestion became a bare point.

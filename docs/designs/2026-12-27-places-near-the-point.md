@@ -39,8 +39,8 @@ A large park or beach has no one place. Its edge is cut into stretches of about 
 
 1. The six nearest of each kind within 2 km of the point, in a straight line. At most 72.
 2. Everyone's time to each of them **and to the point itself**, in the same table, one request per travel mode. The difference is what the place costs. Taking the point's times from an earlier answer would mix in how far people moved since.
-3. A place is dropped when it makes the longest trip more than 5 minutes longer than the point does. (The first draft said 3. That is 250 m on foot, and left four walking pairs in ten with fewer than three places.)
-4. The rest are ordered by the whole minutes they add to the longest trip. A difference under a minute is not one a person sees, or one free-flow times can support. Within a minute: a place with a name first, in any script, then one that both sources know, then the nearest to the point.
+3. A place is dropped when it makes anyone's trip more than 5 minutes longer than the point does. (The first draft said 3. That is 250 m on foot, and left four walking pairs in ten with fewer than three places.)
+4. The rest are ordered by the whole minutes they cost the one who pays most. (Until 2026-12-28 steps 3 and 4 went by the longest trip alone. That hides a cost: when one drives 25 minutes and the other walks 5, a café that is far for the walker leaves the longest trip as it was.) A difference under a minute is not one a person sees, or one free-flow times can support. Within a minute: a place with a name first, in any script, then one that both sources know, then the nearest to the point.
 5. Six are taken: the best of each group, then down the order, with at most two of a kind, at most one bench, car park or petrol station, and never two of a kind that would read the same: two without a name, or two branches of one chain. They are listed in the order of step 4.
 
 **How the trade-off shows.** Each place carries, for each person, the seconds to it and the seconds more (or less) than to the point. The client says "no extra time" under half a minute, and otherwise names the person: "+3 min for Dana".
@@ -162,6 +162,8 @@ The other seven kinds are in the workflow's log. Each stretch of a large park co
 | p95 at most 0.25 s at 0.5 CPU | 0.07 to 0.10 s | holds |
 | Wrong merges in 50 read by hand: at most 2 | none sure, one in doubt | holds, after three in the first run |
 | Lists with the same place twice: at most 2 in 50 | none in 92 | holds, after two in the first run |
+
+This table was taken with the Green Line as a placeholder. With the owner's municipal line (2026-12-28), points can lie in East Jerusalem, and two walkers get three named places in 81% of pairs, which holds. Both cycling is at 88%. A driver and a walker stay at 75%, and that is the one line still missed.
 
 **Why two are missed.** The workflow writes down everything it weighed for each short list, and all eleven short lists with a walker were read. In ten, at most one café, restaurant, bar or mall can be reached within the five minutes, and it was offered. The nearest café is 440 m to 2 km away, and seven of the ten are in Be'er Sheva. The eleventh is the Haifa walk that the walking routes themselves broke. So the lists show what there is, and the lines were set too high: the simulation behind them stood people at bus stops, and the check stands them on any street. The lines are left as they were, so the check stays red until the owner has said whether short lists are fine there.
 
