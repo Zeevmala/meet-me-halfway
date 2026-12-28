@@ -16,7 +16,5 @@ fair_point/street_points.py
 fair_point/build_places.py
 fair_point/closed_roads.py
 fair_point/place_merge.py
-fair_point/place_names.py
 fair_point/place_sources.py
 fair_point/place_stops.py
-fair_point/place_words.toml

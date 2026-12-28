@@ -21,6 +21,7 @@ from .fairness import Seconds
 from .geo import LonLat, Points, distances_m
 from .keep_out import KeepOut
 from .place_kinds import EAT, GROUP_OF, KINDS, OUTDOORS, PRACTICAL
+from .place_names import chain_of
 from .search import Person, Settings, everyones_seconds
 
 PLACES = "places.npy"
@@ -227,13 +228,14 @@ def _pick(
 
     taken: list[int] = []
     of_kind: Counter[str] = Counter()
+    reads_as = [None if label is None else chain_of(label) or label for label in labels]
     shown: set[tuple[str, str | None]] = set()
 
     def take(column: int) -> bool:
         kind = KINDS[rows["kind"][column]]
         limit = 1 if kind in rules.single_kinds else rules.per_kind
         # Two branches of a chain, and two parks without a name, would read the same.
-        said = (kind, labels[column])
+        said = (kind, reads_as[column])
         if column in taken or of_kind[kind] >= limit or said in shown:
             return False
         taken.append(column)
