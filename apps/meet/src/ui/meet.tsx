@@ -278,28 +278,8 @@ function WaysOut({
   );
 }
 
-/** The sheet's main buttons. While they are held a tap on them does nothing, and assistive technology is told so. */
-function Row({
-  isHeld,
-  children,
-}: {
-  readonly isHeld: boolean;
-  readonly children: ReactNode;
-}) {
-  return (
-    <div
-      className="actions"
-      role="group"
-      aria-disabled={isHeld ? "true" : undefined}
-    >
-      {children}
-    </div>
-  );
-}
-
 export function MeetSheet({
   view,
-  isRowHeld,
   url,
   location,
   onSend,
@@ -307,8 +287,6 @@ export function MeetSheet({
   onPlaces,
 }: {
   readonly view: MeetView;
-  /** The buttons below the people have just changed, and take no tap yet. */
-  readonly isRowHeld: boolean;
   readonly url: string;
   readonly location: LocationState;
   readonly onSend: (message: ClientMessage) => void;
@@ -335,68 +313,68 @@ export function MeetSheet({
   switch (status.kind) {
     case "invite":
       actions = (
-        <Row isHeld={isRowHeld}>
+        <div className="actions">
           <SendLink url={url} />
           <CopyLink url={url} />
-        </Row>
+        </div>
       );
       break;
     case "location-asking":
       actions =
         location === "asking" ? null : (
-          <Row isHeld={isRowHeld}>
+          <div className="actions">
             <button type="button" className="primary" onClick={onLocate}>
               Share location
             </button>
-          </Row>
+          </div>
         );
       break;
     case "location-refused":
       actions = (
-        <Row isHeld={isRowHeld}>
+        <div className="actions">
           <button type="button" className="primary" onClick={onLocate}>
             Try again
           </button>
-        </Row>
+        </div>
       );
       break;
     case "point": {
       const { lat, lng } = status;
       actions = (
-        <Row isHeld={isRowHeld}>
+        <div className="actions">
           {act("Meet here", { t: "propose", lat, lng }, true)}
           {view.offers.length > 0 && (
             <button type="button" className="secondary" onClick={onPlaces}>
               Places nearby
             </button>
           )}
-        </Row>
+        </div>
       );
       break;
     }
     case "asked-by-me": {
       const { proposalId } = status;
       actions = (
-        <Row isHeld={isRowHeld}>
+        <div className="actions">
           {act("Cancel", { t: "withdraw", proposalId })}
-        </Row>
+        </div>
       );
       break;
     }
     case "asked-by-other": {
       const { proposalId } = status;
       actions = (
-        <Row isHeld={isRowHeld}>
+        <div className="actions">
           {act("Agree", { t: "accept", proposalId }, true)}
           {act("Not here", { t: "withdraw", proposalId })}
-        </Row>
+        </div>
       );
       break;
     }
     case "agreed": {
       const directions = directionsTo(status, me?.mode ?? "driving", venue);
       actions = (
-        <Row isHeld={isRowHeld}>
+        <div className="actions">
           <a
             className="primary"
             href={directions.url}
@@ -406,7 +384,7 @@ export function MeetSheet({
             Open in {directions.app}
           </a>
           {act("Change", { t: "unlock" })}
-        </Row>
+        </div>
       );
       break;
     }

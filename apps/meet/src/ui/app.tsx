@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -178,30 +179,6 @@ function useView(session: OpenSession): View {
   return useMemo(() => view(link, location, clock), [link, location, clock]);
 }
 
-/** Which buttons the sheet's main row holds, as far as a finger could mistake one for another. */
-function rowOf(shown: View): string {
-  if (shown.screen !== "meet") return shown.screen;
-  const { status } = shown;
-  return "proposalId" in status
-    ? `${status.kind} ${status.proposalId}`
-    : status.kind;
-}
-
-/** Whether this has changed in the last moment. True from the very drawing that shows the change. */
-function useIsNew(value: string | boolean): boolean {
-  const [known, setKnown] = useState({ value, isNew: false });
-  if (known.value !== value) setKnown({ value, isNew: true });
-  useEffect(() => {
-    if (!known.isNew) return;
-    const timer = setTimeout(
-      () => setKnown({ value: known.value, isNew: false }),
-      SETTLE_MS,
-    );
-    return () => clearTimeout(timer);
-  }, [known]);
-  return known.isNew;
-}
-
 function SessionSheet({
   session,
   onOpened,
@@ -232,16 +209,25 @@ function SessionSheet({
   // It then closes under a finger that may be on its way to a button, and
   // another button is there now. So for a moment nothing can be pressed.
   const hasClosed = pick !== null && picked === null;
+  // The same goes for the button that opens it: "Meet here" grows into its place.
+  const isOnPoint = shown.screen === "meet" && shown.status.kind === "point";
+  const hasButton = isOnPoint && offers.length > 0;
+  const hadButton = useRef(false);
+  const [hasLostButton, setLostButton] = useState(false);
+  // Before the screen is drawn, so that no tap comes in between.
+  useLayoutEffect(() => {
+    if (hadButton.current && !hasButton && isOnPoint) setLostButton(true);
+    hadButton.current = hasButton;
+  }, [hasButton, isOnPoint]);
+  const isSettling = hasClosed || hasLostButton;
   useEffect(() => {
-    if (!hasClosed) return;
-    const timer = setTimeout(() => setPick(null), SETTLE_MS);
+    if (!isSettling) return;
+    const timer = setTimeout(() => {
+      setPick(null);
+      setLostButton(false);
+    }, SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [hasClosed]);
-  // The same goes for one row of buttons when others take their place: "Agree"
-  // comes where "Meet here" was, and "Meet here" grows where "Places nearby" was.
-  const isNewRow = useIsNew(rowOf(shown));
-  const hasNewOffer = useIsNew(offers.length > 0);
-  const isRowHeld = isNewRow || (hasNewOffer && offers.length === 0);
+  }, [isSettling]);
   const meeting = useRef<HTMLDivElement>(null);
   const isListOpen = picked !== null;
   const wasListOpen = useRef(false);
@@ -314,17 +300,16 @@ function SessionSheet({
               ref={meeting}
               className="as-is"
               onClickCapture={(event) => {
-                const held = (event.target as Element).closest(
-                  '[aria-disabled="true"]',
-                );
-                if (!hasClosed && held === null) return;
+                if (!isSettling) return;
+                // When only that button went, nothing outside its row has moved.
+                const isInRow = (event.target as Element).closest(".actions");
+                if (!hasClosed && isInRow === null) return;
                 event.preventDefault();
                 event.stopPropagation();
               }}
             >
               <MeetSheet
                 view={shown}
-                isRowHeld={hasClosed || isRowHeld}
                 url={session.url}
                 location={location}
                 onSend={(message) => session.link.send(message)}
