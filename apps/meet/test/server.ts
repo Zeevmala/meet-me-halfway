@@ -70,7 +70,11 @@ export class FakeServer {
   }
 
   apply(input: Parameters<typeof step>[1]): void {
-    const out = step(this.runtime, input, { now: this.clock.now });
+    const out = step(this.runtime, input, {
+      now: this.clock.now,
+      keepOut: { polygons: [] },
+      noRoutes: { polygons: [] },
+    });
     this.runtime = out.runtime;
     for (const { conn, message } of out.send) {
       const socket = this.sockets.get(conn);

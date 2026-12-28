@@ -67,7 +67,8 @@ export type Status =
     }
   | { readonly kind: "agreed"; readonly lat: number; readonly lng: number }
   | { readonly kind: "outside-area"; readonly name: string | null }
-  | { readonly kind: "no-fair-point" };
+  | { readonly kind: "no-fair-point" }
+  | { readonly kind: "not-yet" };
 
 export interface MeetView {
   readonly screen: "meet";
@@ -264,7 +265,7 @@ function statusOf(
   }
   return meeting.reason === "outside-area"
     ? { kind: "outside-area", name: nameOf(meeting.memberId) }
-    : { kind: "no-fair-point" };
+    : { kind: meeting.reason };
 }
 
 /** What to show. `clock` is this phone's time, which moves on between snapshots. */

@@ -12,6 +12,7 @@ from typing import Any
 
 from .engine import PROFILES
 from .geo import DECIMALS, LonLat
+from .places import Offer
 from .search import FairPoint, Person
 
 VERSION = 1
@@ -30,6 +31,14 @@ class Request:
 
     people: tuple[Person, ...]
     current: LonLat | None
+
+
+@dataclass(frozen=True)
+class PlacesRequest:
+    """A valid question for places near a point."""
+
+    people: tuple[Person, ...]
+    point: LonLat
 
 
 def _fields(value: object, required: frozenset[str], optional: frozenset[str]) -> dict[str, Any]:
@@ -58,27 +67,45 @@ def _person(value: object) -> Person:
     return Person(person_id, _degrees(fields["lng"], 180.0), _degrees(fields["lat"], 90.0), mode)
 
 
-def read_request(body: bytes) -> Request:
-    """Parse a request body.
-
-    :raises BadRequest: for anything the format does not allow, unknown fields included
-    """
+def _parsed(body: bytes) -> object:
     try:
-        value = json.loads(body)
+        value: object = json.loads(body)
     except (ValueError, RecursionError) as error:
         raise BadRequest from error
-    fields = _fields(value, frozenset({"people"}), frozenset({"current"}))
-    listed = fields["people"]
+    return value
+
+
+def _people(listed: object) -> tuple[Person, ...]:
     if not isinstance(listed, list) or not 2 <= len(listed) <= MAX_PEOPLE:
         raise BadRequest
     people = tuple(_person(entry) for entry in listed)
     if len({person.id for person in people}) != len(people):
         raise BadRequest
-    current: LonLat | None = None
-    if "current" in fields:
-        place = _fields(fields["current"], frozenset({"lat", "lng"}), frozenset())
-        current = (_degrees(place["lng"], 180.0), _degrees(place["lat"], 90.0))
-    return Request(people, current)
+    return people
+
+
+def _place(value: object) -> LonLat:
+    place = _fields(value, frozenset({"lat", "lng"}), frozenset())
+    return _degrees(place["lng"], 180.0), _degrees(place["lat"], 90.0)
+
+
+def read_request(body: bytes) -> Request:
+    """Parse a request body.
+
+    :raises BadRequest: for anything the format does not allow, unknown fields included
+    """
+    fields = _fields(_parsed(body), frozenset({"people"}), frozenset({"current"}))
+    current = _place(fields["current"]) if "current" in fields else None
+    return Request(_people(fields["people"]), current)
+
+
+def read_places_request(body: bytes) -> PlacesRequest:
+    """Parse a request for places.
+
+    :raises BadRequest: for anything the format does not allow, unknown fields included
+    """
+    fields = _fields(_parsed(body), frozenset({"people", "point"}), frozenset())
+    return PlacesRequest(_people(fields["people"]), _place(fields["point"]))
 
 
 def write_answer(
@@ -99,6 +126,38 @@ def write_answer(
             for person, seconds in zip(people, point.seconds, strict=True)
         ],
         "kept": point.kept,
+        "basis": "free-flow",
+        "dataDate": data_date,
+    }
+
+
+def write_places(
+    people: Sequence[Person], point: LonLat, offers: Sequence[Offer], data_date: str | None
+) -> Mapping[str, Any]:
+    """The JSON object of an answer with places. The point is echoed exactly."""
+    return {
+        "v": VERSION,
+        "point": {"lat": point[1], "lng": point[0]},
+        "places": [
+            {
+                "id": offer.id,
+                "kind": offer.kind,
+                "name": offer.name,
+                "localName": offer.local_name,
+                "lat": offer.door[1],
+                "lng": offer.door[0],
+                "stop": {"lat": offer.stop[1], "lng": offer.stop[0]},
+                "walkSeconds": round(offer.walk_s),
+                "mapsQuery": offer.maps_query,
+                "people": [
+                    {"id": person.id, "seconds": round(seconds), "extraSeconds": round(extra)}
+                    for person, seconds, extra in zip(
+                        people, offer.seconds, offer.extra_s, strict=True
+                    )
+                ],
+            }
+            for offer in offers
+        ],
         "basis": "free-flow",
         "dataDate": data_date,
     }

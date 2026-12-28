@@ -14,6 +14,7 @@ from fair_point.data import MANIFEST, RoutingData, open_data
 from fair_point.engine import PROFILES
 from fair_point.fairness import longest_trips, pick_fairest
 from fair_point.geo import distances_m
+from fair_point.keep_out import IN_FORCE, KeepOut
 from fair_point.search import (
     OutsideArea,
     Person,
@@ -38,7 +39,7 @@ EDGE = SIZE * STEP_DEG
 
 def test_the_build_leaves_no_working_files(town_folder: Path, town: RoutingData) -> None:
     assert sorted(path.name for path in town_folder.iterdir()) == sorted(
-        [*PROFILES.values(), MANIFEST, "street_points.npy"]
+        [*PROFILES.values(), MANIFEST, "street_points.npy", "places.npy", "places.jsonl"]
     )
     assert not list(town_folder.glob("*/*.pbf"))
     assert town.manifest.street_points == len(town.street_points) > 500
@@ -50,7 +51,7 @@ def test_data_from_another_engine_version_is_refused(town_folder: Path, tmp_path
     manifest["engine_version"] = "0.0.1"
     (tmp_path / MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(RuntimeError, match="build the data again"):
-        open_data(tmp_path)
+        open_data(tmp_path, KeepOut.read(IN_FORCE))
 
 
 def test_no_street_point_lies_on_a_main_road_only(town: RoutingData) -> None:
@@ -74,7 +75,7 @@ def test_the_search_is_as_good_as_trying_every_point(town: RoutingData) -> None:
             )
             for name in "ab"
         ]
-        found = find_fair_point(people, town.street_points, town.times, narrow)
+        found = find_fair_point(people, town.ground, town.times, narrow)
         several_passes += found.passes > 1
         seconds = everyones_seconds(town.times, people, town.street_points, settings)
         best = float(longest_trips(seconds).min())
@@ -85,7 +86,7 @@ def test_the_search_is_as_good_as_trying_every_point(town: RoutingData) -> None:
         roomy = dataclasses.replace(
             settings, candidates_per_pass=5_000, reach_same_mode=99.0, reach_mixed_modes=99.0
         )
-        whole = find_fair_point(people, town.street_points, town.times, roomy)
+        whole = find_fair_point(people, town.ground, town.times, roomy)
         pick = pick_fairest(seconds, settings.tolerance_s)
         assert pick is not None
         assert (whole.lon, whole.lat) == tuple(town.street_points[pick])
@@ -107,7 +108,7 @@ def test_someone_on_a_cut_off_street_is_not_given_a_wrong_time(town: RoutingData
         Person("in town", WEST + 0.03, SOUTH + 0.03, "driving"),
     ]
     with pytest.raises(OutsideArea) as caught:
-        find_fair_point(people, town.street_points, town.times)
+        find_fair_point(people, town.ground, town.times)
     assert caught.value.person_id == "on the island"
 
 
@@ -134,7 +135,7 @@ def test_a_long_straight_street_has_places_to_meet_along_it(town: RoutingData) -
         Person("south", lon, lat, "walking"),
         Person("north", lon, lat + LONG_ROAD_NORTH_DEG, "walking"),
     ]
-    found = find_fair_point(people, town.street_points, town.times)
+    found = find_fair_point(people, town.ground, town.times)
     assert abs(found.seconds[0] - found.seconds[1]) < 90
 
 

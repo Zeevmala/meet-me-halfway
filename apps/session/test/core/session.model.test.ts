@@ -11,6 +11,7 @@
 import * as fc from "fast-check";
 import { expect, it } from "vitest";
 import { sphericalMiddle } from "../../src/core/geo";
+import { readKeepOut } from "../../src/core/keep-out";
 import { nameKey } from "../../src/core/protocol";
 import { memberForToken, snapshotOf } from "../../src/core/session";
 import {
@@ -133,7 +134,29 @@ const reached = {
   proposalClearedByAModeChange: 0,
   memberCrowdedOut: 0,
   endedForEveryone: 0,
+  answerInAnAreaRefused: 0,
+  noStandInWhereItMayNotBe: 0,
 };
+
+/** In these runs no point may lie west of Greenwich. The poles are left out of it. */
+const WEST = {
+  type: "Polygon",
+  coordinates: [
+    [
+      [-180, -89],
+      [0, -89],
+      [0, 89],
+      [-180, 89],
+      [-180, -89],
+    ],
+  ],
+};
+const KEEP_OUT = readKeepOut({
+  type: "FeatureCollection",
+  features: [{ type: "Feature", properties: {}, geometry: WEST }],
+});
+const inTheWest = (place: { lat: number; lng: number }): boolean =>
+  place.lng < 0 && place.lng >= -180 && place.lat >= -89 && place.lat < 89;
 
 function placed(m: Model): Origin[] {
   return [...m.members].flatMap(([id, { mode, position }]) =>
@@ -841,10 +864,12 @@ class AnswerCmd implements Cmd {
       m.seq += 1;
       reached.answerApplied += 1;
       const held = m.meeting;
-      if (meeting?.kind === "point") {
+      const refused = meeting?.kind === "point" && inTheWest(meeting);
+      if (refused) reached.answerInAnAreaRefused += 1;
+      if (meeting?.kind === "point" && !refused) {
         const { lat, lng, basis, times } = meeting;
         m.meeting = { lat, lng, basis, timed: timedIn(times) };
-      } else if (meeting !== null) {
+      } else if (meeting?.kind === "none") {
         m.meeting = "none";
       } else if (
         held !== null &&
@@ -856,8 +881,13 @@ class AnswerCmd implements Cmd {
       } else {
         const middle = sphericalMiddle(origins);
         if (middle === null) throw new Error("model: no middle");
-        reached.standInShown += 1;
-        m.meeting = { ...middle, basis: "straight-line", timed: [] };
+        if (inTheWest(middle)) {
+          reached.noStandInWhereItMayNotBe += 1;
+          m.meeting = "none";
+        } else {
+          reached.standInShown += 1;
+          m.meeting = { ...middle, basis: "straight-line", timed: [] };
+        }
       }
     }
     assertAgrees(m, r);
@@ -921,11 +951,10 @@ class PlacesCmd implements Cmd {
     r.sim.apply({ kind: "places", point, origins, list });
     if (isShown(m, point, travellers(origins))) {
       m.seq += 1;
-      m.listed =
-        this.outcome === "found"
-          ? { point, timed: travellers(origins), place }
-          : null;
-      if (this.outcome === "found") reached.placesListed += 1;
+      // The point is outside, and its neighbour a step north may not be.
+      const isListed = this.outcome === "found" && !inTheWest(place);
+      m.listed = isListed ? { point, timed: travellers(origins), place } : null;
+      if (isListed) reached.placesListed += 1;
     } else {
       reached.placesDroppedAsTooLate += 1;
     }
@@ -1168,7 +1197,7 @@ function setup(): { model: Model; real: Real } {
       seq: 0,
       elapsed: 0,
     },
-    real: { sim: new Sim() },
+    real: { sim: new Sim("ABCDEF", KEEP_OUT) },
   };
 }
 
@@ -1204,12 +1233,24 @@ function setupTwoPeople(): { model: Model; real: Real } {
   return { model, real };
 }
 
+/** Their point is on the screens, by travel time, with a place beside it. */
+function setupWithAPlace(): { model: Model; real: Real } {
+  const { model, real } = setupTwoPeople();
+  new AskCmd().run(model);
+  new AnswerCmd("found", 32.5, 34.9).run(model, real);
+  new AskPlacesCmd().run(model);
+  new PlacesCmd("found").run(model, real);
+  return { model, real };
+}
+
 /** Long enough for a slow runner. A set takes two to three seconds. */
 const TIMEOUT_MS = 30_000;
 
 it.each([
   ["from an empty session", setup, commands, 500],
   ["with two people and a meeting point", setupTwoPeople, meetingCommands, 500],
+  // From the start above, half the world is out of bounds, and a list is rare.
+  ["with a place beside the point", setupWithAPlace, meetingCommands, 200],
   ["with almost no room for another connection", setupCrowded, commands, 200],
 ] as const)(
   "agrees with the model for every order of inputs, %s",

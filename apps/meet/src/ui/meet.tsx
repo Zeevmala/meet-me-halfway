@@ -79,6 +79,11 @@ function words(
         title: "No midpoint found",
         text: "There's no place you can all reach this way. Try another way of travelling.",
       };
+    case "not-yet":
+      return {
+        title: "No midpoint yet",
+        text: "Travel times aren't available right now. This keeps trying by itself.",
+      };
   }
 }
 

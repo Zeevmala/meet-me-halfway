@@ -11,6 +11,7 @@ import {
   type Output,
   type Runtime,
 } from "../../src/core/session";
+import type { KeepOut } from "../../src/core/keep-out";
 import type {
   ClientMessage,
   ServerMessage,
@@ -33,7 +34,7 @@ function roundTrip<T>(value: T): T {
 }
 
 export class Sim {
-  runtime: Runtime = restore(null, []);
+  runtime: Runtime = restore(null, [], { polygons: [] });
   now = T0;
   /** What storage holds: written only when a step says so. */
   persisted: SessionState | null = null;
@@ -43,12 +44,21 @@ export class Sim {
   private readonly snapshotBySeq = new Map<number, string>();
   private readonly lastSeqByConn = new Map<string, number>();
 
-  constructor(code: string | null = "ABCDEF") {
+  constructor(
+    code: string | null = "ABCDEF",
+    /** A new version of the service can bring other areas. */
+    public keepOut: KeepOut = { polygons: [] },
+    public noRoutes: KeepOut = { polygons: [] },
+  ) {
     if (code !== null) this.apply({ kind: "create", code, key: KEY });
   }
 
   apply(input: Input): Output {
-    const out = step(this.runtime, input, { now: this.now });
+    const out = step(this.runtime, input, {
+      now: this.now,
+      keepOut: this.keepOut,
+      noRoutes: this.noRoutes,
+    });
     this.runtime = out.runtime;
     if (out.wipe) this.persisted = null;
     else if (out.persist) this.persisted = roundTrip(out.runtime.state);
@@ -130,12 +140,13 @@ export class Sim {
         conn,
         memberId,
       })),
+      this.keepOut,
     );
   }
 
   /** The object crashes: memory and every socket are lost, storage is kept. */
   crash(): void {
-    this.runtime = restore(roundTrip(this.persisted), []);
+    this.runtime = restore(roundTrip(this.persisted), [], this.keepOut);
   }
 
   /** What the durable record alone, plus the sockets still open, rebuilds. */
@@ -146,6 +157,7 @@ export class Sim {
         conn,
         memberId,
       })),
+      this.keepOut,
     );
   }
 

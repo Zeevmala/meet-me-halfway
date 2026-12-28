@@ -12,6 +12,12 @@ Nothing here is deployed, and running it needs no Cloudflare account. The live a
 
 A member is removed by three things only: a `leave` sent on a connection that speaks for that member, an `end` from any member, which ends the session for everyone, and the session's expiry 24 hours after it was created. A dropped socket, a second browser, a lost reply, an evicted or crashed object and any amount of silence remove nobody.
 
+## Where no point may be
+
+No midpoint lies in the West Bank or Gaza. The areas are one file, `apps/fair-point/fair_point/keep_out.geojson`, which the fair point service keeps out of and this service reads when it starts; with a bad file it does not start. The middle by distance is not shown when it falls inside, and neither is an answer from the service that does: the phones say "No midpoint yet" and the session asks again. A place beside the point is left out when its door or the street in front of it falls inside. A stored point or place that a new version of the areas covers is forgotten when the session next wakes, agreed or not, and a new one is asked for. A place that someone proposes themselves is not checked.
+
+No route enters Gaza, and the fair point service names whoever stands there. When that service can't be reached, this one reads the same file, `apps/fair-point/fair_point/no_routes.geojson`, and says the same: no middle by distance, and "Only Israel is covered for now".
+
 ## The link's key
 
 It is in no address, because servers write addresses to their logs. A phone says it first on its WebSocket (`open`), and hears nothing before that. A wrong key, no key and a session that never existed get the same answer.
@@ -43,6 +49,7 @@ src/core/            no I/O, no clock, nothing from Cloudflare
   session.ts         the reducer: step(runtime, input, { now }) -> what to store, send and close
   meeting.ts         when a fair point has to be looked for
   places.ts          when places beside it have to be, and whose list it is
+  keep-out.ts        the areas no meeting point may lie in
   geo.ts             distance and the middle of some places on the sphere
   allowance.ts       how much may be done, and how soon again
   visitor.ts         whose requests count together

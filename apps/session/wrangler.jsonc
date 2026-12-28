@@ -26,6 +26,8 @@
       "simple": { "limit": 300, "period": 60 },
     },
   ],
+  // The areas no midpoint may lie in come from apps/fair-point as they are.
+  "rules": [{ "type": "Text", "globs": ["**/*.geojson"], "fallthrough": true }],
   "durable_objects": {
     "bindings": [{ "name": "SESSION", "class_name": "SessionObject" }],
   },

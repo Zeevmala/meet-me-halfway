@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import logging
 from typing import Any, cast
 from wsgiref.util import setup_testing_defaults
 
+import numpy as np
 import pytest
 
 from fair_point.app import create_app
@@ -15,6 +17,7 @@ from fair_point.contract import MAX_BODY_BYTES
 from fair_point.data import RoutingData
 from fair_point.engine import Table
 from fair_point.geo import Points
+from fair_point.keep_out import IN_FORCE, KeepOut
 
 from .conftest import ISLAND, SOUTH, WEST
 
@@ -27,7 +30,7 @@ class Client:
     """Calls the application the way a WSGI server does."""
 
     def __init__(self, town: RoutingData) -> None:
-        self.app = create_app(town.street_points, town.times, "2026-12-25", TOKEN)
+        self.app = create_app(town.ground, town.times, town.places, "2026-12-25", TOKEN)
 
     def call(
         self,
@@ -144,8 +147,30 @@ def test_someone_outside_the_map_is_named(client: Client) -> None:
     assert client.ask({"people": [cut_off, B]}) == (422, {"error": "outside-area", "id": "m1"})
 
 
+@pytest.mark.parametrize("path", ["/v1/fair-point", "/v1/places"])
+def test_nobody_is_routed_from_where_no_route_may_go(town: RoutingData, path: str) -> None:
+    # B stands on a street of the data, so only the rule can refuse them.
+    lon, lat = B["lng"], B["lat"]
+    ring = [(lon - 1e-3, lat - 1e-3), (lon + 1e-3, lat - 1e-3), (lon, lat + 1e-3)]
+    closed = KeepOut("here", ((np.array([*ring, ring[0]]),),))
+    client = Client(town)
+    question: dict[str, Any] = {"people": [A, B]}
+    if path == "/v1/places":
+        question["point"] = {"lat": A["lat"], "lng": A["lng"]}
+    body = json.dumps(question).encode()
+    assert client.call(body, path=path)[0] == 200
+    ground = dataclasses.replace(town.ground, no_routes=closed)
+    client.app = create_app(ground, town.times, town.places, None, TOKEN)
+    assert client.call(body, path=path) == (422, {"error": "outside-area", "id": "m2"})
+
+
 def test_health_needs_no_token_and_other_routes_do_not_exist(client: Client) -> None:
-    health = {"ok": True, "dataDate": "2026-12-25"}
+    health = {
+        "ok": True,
+        "dataDate": "2026-12-25",
+        "keepOut": KeepOut.read(IN_FORCE).name,
+        "noRoutes": "gaza",
+    }
     assert client.call(method="GET", path="/healthz", token=None) == (200, health)
     assert client.call(method="POST", path="/healthz")[0] == 405
     assert client.call(method="GET")[0] == 405
@@ -157,17 +182,19 @@ def test_a_failure_is_logged_without_anyones_location(
 ) -> None:
     class Broken:
         def table(self, mode: str, origins: Points, targets: Points) -> Table:
-            raise RuntimeError("engine stopped")
+            whole = round(float(origins[0, 0]) * 1e6)
+            raise RuntimeError(f"engine stopped at {origins.tolist()}, {whole}")
 
     client = Client(town)
-    client.app = create_app(town.street_points, Broken(), None, TOKEN)
+    client.app = create_app(town.ground, Broken(), town.places, None, TOKEN)
     with caplog.at_level(logging.DEBUG):
         assert client.ask({"people": [A, B]}) == (500, {"error": "internal"})
     assert "engine stopped" in caplog.text
-    for secret in (str(A["lat"]), str(A["lng"]), str(B["lat"]), TOKEN):
+    whole = str(round(float(str(A["lng"])) * 1e6))
+    for secret in (str(A["lat"]), str(A["lng"]), str(B["lat"]), whole, TOKEN):
         assert secret not in caplog.text
 
 
 def test_a_short_token_stops_the_service_from_starting(town: RoutingData) -> None:
     with pytest.raises(ValueError, match="token"):
-        create_app(town.street_points, town.times, None, "short")
+        create_app(town.ground, town.times, town.places, None, "short")

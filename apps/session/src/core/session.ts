@@ -14,6 +14,7 @@
  * session for everyone, or by the session's expiry.
  */
 import { sphericalMiddle } from "./geo";
+import { isKeptOut, type KeepOut } from "./keep-out";
 import { heldPoint, originsOf, samePeople } from "./meeting";
 import { estimateAt, isForNow } from "./places";
 import { nameKey, parseClientMessage } from "./protocol";
@@ -22,12 +23,14 @@ import {
   LIMITS,
   PROTOCOL_VERSION,
   type ClientMessage,
+  type Destination,
   type ErrorCode,
   type Estimate,
   type Meeting,
   type Member,
   type NearbyPlace,
   type Origin,
+  type Proposal,
   type ServerMessage,
   type SessionState,
   type Snapshot,
@@ -44,6 +47,10 @@ export interface Runtime {
 export interface StepEnv {
   /** Milliseconds since the epoch, on the session object's clock. */
   readonly now: number;
+  /** Where no meeting point may be, however it was found. */
+  readonly keepOut: KeepOut;
+  /** Where nobody is given a way from. Someone standing here gets no point at all. */
+  readonly noRoutes: KeepOut;
 }
 
 export type Input =
@@ -101,6 +108,48 @@ export interface Output {
 
 const NO_SESSION: Runtime = { state: null, bindings: new Map() };
 
+/** Whether a place's door, or the street where a car is sent, lies in an area. */
+function isShut(keepOut: KeepOut, place: NearbyPlace): boolean {
+  return isKeptOut(keepOut, place) || isKeptOut(keepOut, place.stop);
+}
+
+/**
+ * A stored session without the points of ours that lie where none may be: they
+ * were found before the areas covered them. A place someone else thought of has
+ * no estimate, and stays. Forgetting the question has the point asked for again.
+ */
+function clearedOf(state: SessionState, keepOut: KeepOut): SessionState {
+  const { meeting, proposal, destination, places } = state;
+  const isOut = (place: Proposal | Destination | null): boolean => {
+    if (place === null || place.estimate === null) return false;
+    // Compatibility: a record from before there were places has no venue.
+    const stop = place.venue?.stop;
+    return (
+      isKeptOut(keepOut, place) ||
+      (stop !== undefined && isKeptOut(keepOut, stop))
+    );
+  };
+  const [meetingOut, proposalOut, destinationOut] = [
+    meeting?.kind === "point" && isKeptOut(keepOut, meeting),
+    isOut(proposal),
+    isOut(destination),
+  ];
+  const pointOut = meetingOut || proposalOut || destinationOut;
+  const placesOut =
+    meetingOut || places?.list.some((place) => isShut(keepOut, place)) === true;
+  if (!pointOut && !placesOut) return state;
+  return {
+    ...state,
+    // Phones tell one state from another by this number.
+    seq: state.seq + 1,
+    asked: pointOut ? null : state.asked,
+    meeting: meetingOut ? null : meeting,
+    places: placesOut ? null : places,
+    proposal: proposalOut ? null : proposal,
+    destination: destinationOut ? null : destination,
+  };
+}
+
 /**
  * Rebuild a session after its memory was lost: the stored record, and the
  * connections the platform kept open with the member each was bound to. A
@@ -109,6 +158,7 @@ const NO_SESSION: Runtime = { state: null, bindings: new Map() };
 export function restore(
   state: SessionState | null,
   live: readonly { readonly conn: string; readonly memberId: string | null }[],
+  keepOut: KeepOut,
 ): Runtime {
   if (state === null) return NO_SESSION;
   const ids = new Set(state.members.map((member) => member.id));
@@ -120,7 +170,8 @@ export function restore(
     );
   }
   // Compatibility: a record from before there were places has none.
-  return { state: { ...state, places: state.places ?? null }, bindings };
+  const record = { ...state, places: state.places ?? null };
+  return { state: clearedOf(record, keepOut), bindings };
 }
 
 /** The member a token speaks for, or null. */
@@ -175,9 +226,9 @@ export function step(runtime: Runtime, input: Input, env: StepEnv): Output {
     case "close":
       return close(live, input.conn, env.now);
     case "answer":
-      return answer(live, input, env.now);
+      return answer(live, input, env);
     case "places":
-      return places(live, input, env.now);
+      return places(live, input, env);
   }
 }
 
@@ -430,7 +481,7 @@ function knownOf(
 function answer(
   live: Live,
   input: Extract<Input, { kind: "answer" }>,
-  now: number,
+  { now, keepOut, noRoutes }: StepEnv,
 ): Output {
   const { state } = live;
   if (
@@ -439,14 +490,33 @@ function answer(
   ) {
     return unchanged(live);
   }
+  // The service keeps out of the same areas. Should it ever not, that is no answer.
+  const meeting =
+    input.meeting?.kind === "point" && isKeptOut(keepOut, input.meeting)
+      ? null
+      : input.meeting;
   const asked = {
     origins: input.origins,
     at: now,
-    failed: input.meeting === null,
+    failed: meeting === null,
   };
-  if (input.meeting !== null) {
+  if (meeting !== null) {
+    return changed({ ...state, asked, meeting }, live.bindings, now);
+  }
+  // The service would name this person. Without it, no middle stands in for that.
+  const closedIn = input.origins.find((origin) => isKeptOut(noRoutes, origin));
+  if (closedIn !== undefined) {
     return changed(
-      { ...state, asked, meeting: input.meeting },
+      {
+        ...state,
+        asked,
+        meeting: {
+          kind: "none",
+          reason: "outside-area",
+          memberId: closedIn.id,
+          at: now,
+        },
+      },
       live.bindings,
       now,
     );
@@ -461,8 +531,8 @@ function answer(
       ...state,
       asked,
       meeting:
-        middle === null
-          ? { kind: "none", reason: "no-fair-point", memberId: null, at: now }
+        middle === null || isKeptOut(keepOut, middle)
+          ? { kind: "none", reason: "not-yet", memberId: null, at: now }
           : {
               kind: "point",
               ...middle,
@@ -480,7 +550,7 @@ function answer(
 function places(
   live: Live,
   { point, origins, list }: Extract<Input, { kind: "places" }>,
-  now: number,
+  { now, keepOut }: StepEnv,
 ): Output {
   const people = origins.map(({ id, mode }) => ({ id, mode }));
   if (!isForNow(live.state, { point, people })) return unchanged(live);
@@ -492,7 +562,8 @@ function places(
         people,
         at: now,
         failed: list === null,
-        list: list ?? [],
+        // The service keeps out of the same areas. This is the second look.
+        list: (list ?? []).filter((place) => !isShut(keepOut, place)),
       },
     },
     live.bindings,

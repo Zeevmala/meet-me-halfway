@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readKeepOut, type KeepOut } from "../../src/core/keep-out";
 import { searchWanted } from "../../src/core/meeting";
 import { placesWanted } from "../../src/core/places";
 import { restore, snapshotOf } from "../../src/core/session";
@@ -173,13 +174,71 @@ describe("the list", () => {
 it("is empty in a session stored before there were places", () => {
   const { places: _none, ...old } = stateOf(withPoint());
   const sim = withPoint();
-  sim.runtime = restore(old as SessionState, [
-    { conn: "a", memberId: "m1" },
-    { conn: "b", memberId: "m2" },
-  ]);
+  sim.runtime = restore(
+    old as SessionState,
+    [
+      { conn: "a", memberId: "m1" },
+      { conn: "b", memberId: "m2" },
+    ],
+    sim.keepOut,
+  );
   sim.send("a", { t: "position", ...TEL_AVIV });
   expect(shown(sim)).toEqual([]);
   expect(wanted(sim)).not.toBeNull();
+});
+
+describe("where no meeting point may be", () => {
+  // CRS: WGS84. A strip along one parallel, over the whole country.
+  const strip = (south: number, north: number): KeepOut =>
+    readKeepOut({
+      features: [
+        {
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [34, south],
+                [36, south],
+                [36, north],
+                [34, north],
+                [34, south],
+              ],
+            ],
+          },
+        },
+      ],
+    });
+  // One has its door in the strip, one only the street in front of it.
+  const shut = strip(32.45, 32.46);
+  const [door, street] = [place("door", 32.4501), place("street", 32.4499)];
+
+  it("no place is listed, by its door or by its street", () => {
+    const sim = withPoint();
+    sim.keepOut = shut;
+    tell(sim, [place("fine"), door, street]);
+    expect(shown(sim)?.map(({ id }) => id)).toEqual(["fine"]);
+  });
+
+  it("a stored list with such a place is forgotten and asked for again", () => {
+    const sim = withPlaces([place("fine"), street]);
+    const { seq } = stateOf(sim);
+    sim.keepOut = shut;
+    sim.evict();
+    expect(stateOf(sim)).toMatchObject({ seq: seq + 1, places: null });
+    expect(stateOf(sim).meeting).toMatchObject(POINT);
+    expect(wanted(sim)).not.toBeNull();
+  });
+
+  it("such a place that was suggested is forgotten, and the point stays", () => {
+    const sim = withPlaces([street]);
+    const { id: placeId, lat, lng } = street;
+    sim.send("a", { t: "propose", lat, lng, placeId });
+    expect(stateOf(sim).proposal?.venue).not.toBeNull();
+    sim.keepOut = shut;
+    sim.evict();
+    expect(stateOf(sim).proposal).toBeNull();
+    expect(stateOf(sim).meeting).toMatchObject(POINT);
+  });
 });
 
 describe("suggesting a listed place", () => {
