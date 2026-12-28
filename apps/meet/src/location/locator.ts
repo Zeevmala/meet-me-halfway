@@ -132,16 +132,17 @@ export class Locator {
     this.latest = position;
     this.become("on");
     const { sent } = this;
+    const age = this.ports.now() - this.sentAt;
     if (
       sent === null ||
-      this.repeatTimer === null ||
+      // Without a timer nothing repeats it, so this is the time to.
+      (this.repeatTimer === null && (!this.hidden || age >= REPEAT_MS)) ||
       position.accuracyM < sent.accuracyM / 2
     ) {
       this.tell(position);
     } else if (distanceM(sent, position) >= MOVED_M) {
-      const wait = this.sentAt + MOVING_MS - this.ports.now();
-      if (wait <= 0) this.tell(position);
-      else this.tellLatestIn(wait);
+      if (age >= MOVING_MS) this.tell(position);
+      else this.tellLatestIn(MOVING_MS - age);
     }
   }
 
