@@ -10,10 +10,14 @@ on:
     branches: [main]
     paths:
       - "apps/session/**"
+      - "apps/fair-point/fair_point/*.geojson"
+      - "apps/fair-point/tests/fixtures/keep_out_*.json"
       - ".github/workflows/session.yml"
   pull_request:
     paths:
       - "apps/session/**"
+      - "apps/fair-point/fair_point/*.geojson"
+      - "apps/fair-point/tests/fixtures/keep_out_*.json"
       - ".github/workflows/session.yml"
   workflow_dispatch:
 
