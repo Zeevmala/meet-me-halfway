@@ -2,7 +2,7 @@
  * A phone, as far as the session object can tell: one WebSocket through the
  * Worker, and the messages that came back on it.
  */
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { expect } from "vitest";
 import {
   CLOSE,
@@ -34,6 +34,11 @@ export interface Link {
 
 export function socketPath({ code }: Pick<Link, "code">): string {
   return `/api/sessions/${code}/ws`;
+}
+
+/** The session's object, for a look behind the front door. */
+export function stubFor({ code }: Pick<Link, "code">) {
+  return env.SESSION.get(env.SESSION.idFromName(code));
 }
 
 export async function createSession(): Promise<Link> {

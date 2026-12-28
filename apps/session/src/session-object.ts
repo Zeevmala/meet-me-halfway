@@ -23,8 +23,8 @@ import keepOutAreas from "../../fair-point/fair_point/keep_out.geojson";
 import noRoutesAreas from "../../fair-point/fair_point/no_routes.geojson";
 import { Allowance } from "./core/allowance";
 import { readKeepOut } from "./core/keep-out";
-import { heldPoint, searchWanted } from "./core/meeting";
-import { placesWanted } from "./core/places";
+import { heldPoint, searchDueAt, searchWanted } from "./core/meeting";
+import { placesDueAt, placesWanted } from "./core/places";
 import { parseOpening } from "./core/protocol";
 import {
   CLOSE,
@@ -69,6 +69,9 @@ function attachmentOf(ws: WebSocket): Attachment | null {
 /** Read once, when the Worker starts. With a bad file it does not start. */
 const KEEP_OUT = readKeepOut(JSON.parse(keepOutAreas));
 const NO_ROUTES = readKeepOut(JSON.parse(noRoutesAreas));
+
+/** An open page pings every 20 seconds. After three missed, nobody is looking at it. */
+const WATCHED_MS = 60 * 1000;
 
 const pause = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -252,18 +255,22 @@ export class SessionObject extends DurableObject {
   }
 
   /**
-   * The connection heard from longest ago. A phone whose page is open pings
-   * every 20 seconds, and the platform keeps the time of the last one it
-   * answered.
+   * When this phone was last heard. One whose page is open pings every 20
+   * seconds, and the platform keeps the time of the last one it answered.
    */
+  private heardAt(ws: WebSocket, { openedAt }: Attachment): number {
+    const pinged =
+      this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
+    return Math.max(openedAt, pinged);
+  }
+
+  /** The connection heard from longest ago. */
   private quietest(): string | null {
     let found: { conn: string; heardAt: number } | null = null;
     for (const { ws, attachment } of this.open()) {
       if (attachment.stranger) continue;
-      const { conn, openedAt } = attachment;
-      const pinged =
-        this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
-      const heardAt = Math.max(openedAt, pinged);
+      const { conn } = attachment;
+      const heardAt = this.heardAt(ws, attachment);
       if (found === null || heardAt < found.heardAt) found = { conn, heardAt };
     }
     return found?.conn ?? null;
@@ -284,7 +291,40 @@ export class SessionObject extends DurableObject {
     if (!this.mayTalk(ws, conn)) return;
     await this.apply({ kind: "message", conn, data: text });
     // Not awaited: the next message must not wait for a search.
-    this.ctx.waitUntil(this.findPoint().then(() => this.findPlaces()));
+    this.ctx.waitUntil(this.lookAround());
+  }
+
+  /** The point first, then the places beside it, then when to try again what failed. */
+  private async lookAround(): Promise<void> {
+    await this.findPoint();
+    await this.findPlaces();
+    await this.setTimer();
+  }
+
+  /**
+   * When a question that failed is to be asked again without a phone saying
+   * anything, or null. Only while someone has the page open: the next message
+   * asks again too, and nobody else waits for the answer.
+   */
+  private retryAt(state: SessionState): number | null {
+    // Whoever is asking now sets the timer afterwards.
+    if (this.searching || this.askingPlaces) return null;
+    if (fairPointConfig(this.env) === null) return null;
+    const since = Date.now() - WATCHED_MS;
+    const isWatched = this.open().some(
+      ({ ws, attachment }) =>
+        !attachment.stranger && this.heardAt(ws, attachment) >= since,
+    );
+    return isWatched ? (searchDueAt(state) ?? placesDueAt(state)) : null;
+  }
+
+  /** Set the object's one alarm: to the session's end, or sooner to the next try. */
+  private async setTimer(): Promise<void> {
+    const now = await this.ctx.storage.getAlarm();
+    const { state } = this.runtime;
+    if (state === null) return;
+    const at = Math.min(state.expiresAt, this.retryAt(state) ?? Infinity);
+    if (at !== now) await this.ctx.storage.setAlarm(at);
   }
 
   /**
@@ -368,15 +408,17 @@ export class SessionObject extends DurableObject {
     await this.closed(ws);
   }
 
-  /** Armed for the session's expiry time when the session is created. */
+  /** The session has ended, or a question that failed is due again. */
   override async alarm(): Promise<void> {
     const { state } = this.runtime;
     if (state === null) return;
-    if (Date.now() < state.expiresAt) {
-      await this.ctx.storage.setAlarm(state.expiresAt);
+    if (Date.now() >= state.expiresAt) {
+      await this.apply({ kind: "expire" });
       return;
     }
-    await this.apply({ kind: "expire" });
+    // First the end, which must not depend on how the search goes.
+    await this.ctx.storage.setAlarm(state.expiresAt);
+    if (this.retryAt(state) !== null) await this.lookAround();
   }
 
   private async closed(ws: WebSocket): Promise<void> {

@@ -68,6 +68,13 @@ function moveThresholdM(origins: readonly Origin[]): number {
   );
 }
 
+/** When a search that failed is due again, or null when nobody waits for one. */
+export function searchDueAt(state: SessionState): number | null {
+  if (state.asked?.failed !== true) return null;
+  const due = state.asked.at + LIMITS.searchRetryMs;
+  return searchWanted(state, due) === null ? null : due;
+}
+
 /** The people to find a fair point for now, or null when the one held stands. */
 export function searchWanted(
   state: SessionState,
