@@ -225,12 +225,34 @@ test("a reload, and a lost connection, take nobody out", async ({
   await expect(row(dana.page, "Dana")).toContainText("(you)");
   await expect(row(dana.page, "Noa")).toContainText("41 min drive");
 
+  const pinsBefore = await noa.page
+    .getByRole("img")
+    .evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")));
+  console.log("DIAG pins", JSON.stringify(pinsBefore));
   reachable = false;
   for (const socket of sockets) await socket.close();
   await expect(noa.page.getByText("Reconnecting…")).toBeVisible();
   await expect(row(dana.page, "Noa")).toContainText("Last seen just now");
   await expect(pin(dana.page, "Noa")).toBeVisible();
-  await expect(pin(noa.page, "Midpoint")).toBeVisible();
+  try {
+    await expect(pin(noa.page, "Midpoint")).toBeVisible();
+  } catch (error) {
+    console.log("DIAG before cut", pinsBefore);
+    console.log("DIAG errors", JSON.stringify(noa.errors));
+    console.log(
+      "DIAG heard",
+      noa.heard.length,
+      noa.heard.map((h) => h.slice(0, 900)).join("\nDIAG "),
+    );
+    console.log("DIAG page", await noa.page.locator("body").ariaSnapshot());
+    console.log(
+      "DIAG map",
+      await noa.page.evaluate(() =>
+        (document.querySelector(".map")?.innerHTML ?? "none").slice(0, 3000),
+      ),
+    );
+    throw error;
+  }
 
   reachable = true;
   await expect(noa.page.getByText("Reconnecting…")).toBeHidden({

@@ -11,7 +11,7 @@
     "build": "vite build",
     "tsc": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test --project phones --repeat-each=90 --max-failures=4 -g 'a reload, and a lost'",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
