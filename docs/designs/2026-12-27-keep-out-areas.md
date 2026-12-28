@@ -61,7 +61,7 @@ Map data of this week, the municipal line, through HTTP against the container, o
 - The line is used and not only drawn: 7 of the 12 pairs close to it in Jerusalem meet in East Jerusalem, and 9 of the 12 around Latrun meet in the no man's land. The Green Line kept both out.
 - Choosing the municipal line took the worst case of the seeded pairs from 24 minutes to 0.2. That was a walk from the north of East Jerusalem.
 - All six seeded crossings have someone in Jerusalem.
-- Six of the 36 pairs near the line got no point. In five, someone stood more than 500 m from a road a car may use. In one, no allowed place could be reached.
+- Six of the 36 pairs near the line got no point. In four, someone stood across the Jordan river, where the map holds loose ends of Jordan's roads, and in one on open ground near Lahav: more than 500 m from a road a car may use, so the app says that only Israel is covered. In the sixth, both stood inside the areas and no allowed place could be reached.
 
 ## Checks
 
