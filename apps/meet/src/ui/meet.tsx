@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { directionsTo } from "../directions";
 import type { LocationState } from "../location/locator";
-import { whatsAppUrl } from "../session/address";
+import { INVITATION, whatsAppUrl } from "../session/address";
 import type { ClientMessage } from "../session/protocol";
 import type { MeetView, Person, Status } from "../view";
 import { LinkIcon, ModeIcon } from "./icons";
@@ -82,7 +82,7 @@ function words(
 }
 
 function PersonRow({ person }: { readonly person: Person }) {
-  const { name, isMe, mode, colour, travel, note } = person;
+  const { name, isMe, mode, colour, travel, note, rejoined } = person;
   return (
     <li style={{ "--person": `var(--p${colour})` } as React.CSSProperties}>
       <span className="dot" aria-hidden="true" />
@@ -92,6 +92,7 @@ function PersonRow({ person }: { readonly person: Person }) {
           {isMe && <span className="quiet"> (you)</span>}
         </span>
         {note !== null && <span className="quiet note">{note}</span>}
+        {rejoined !== null && <span className="quiet note">{rejoined}</span>}
       </span>
       <span className="how">
         {travel === null ? (
@@ -141,6 +142,101 @@ function CopyLink({ url }: { readonly url: string }) {
   );
 }
 
+/**
+ * The phone's own share sheet, which hands the link to WhatsApp or any other
+ * app without a web page in between. Where a browser has none, WhatsApp's
+ * address, which does pass the link through its servers if the app isn't there.
+ */
+function SendLink({ url }: { readonly url: string }) {
+  const invitation = { text: INVITATION, url };
+  if (
+    typeof navigator.canShare === "function" &&
+    navigator.canShare(invitation)
+  ) {
+    return (
+      <button
+        type="button"
+        className="primary"
+        onClick={() => {
+          // Rejected when the person closes the sheet, which is an answer too.
+          navigator.share(invitation).catch(() => undefined);
+        }}
+      >
+        Send the link
+      </button>
+    );
+  }
+  return (
+    <a
+      className="primary"
+      href={whatsAppUrl(url)}
+      target="_blank"
+      rel="noopener"
+    >
+      Send on WhatsApp
+    </a>
+  );
+}
+
+/** Leaving is one tap. Ending it for the other person too takes a second. */
+function WaysOut({
+  online,
+  onSend,
+}: {
+  readonly online: boolean;
+  readonly onSend: (message: ClientMessage) => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  if (asking) {
+    return (
+      <div className="ending" role="group" aria-labelledby="ending">
+        <p id="ending">
+          End it for everyone? The link stops working and all locations are
+          deleted.
+        </p>
+        <div className="actions">
+          <button
+            type="button"
+            className="secondary is-final"
+            disabled={!online}
+            onClick={() => onSend({ t: "end" })}
+          >
+            End it
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            autoFocus
+            onClick={() => setAsking(false)}
+          >
+            Keep it
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="ways-out">
+      <button
+        type="button"
+        className="plain"
+        disabled={!online}
+        onClick={() => onSend({ t: "leave" })}
+      >
+        Leave
+      </button>
+      <button
+        type="button"
+        className="plain"
+        disabled={!online}
+        onClick={() => setAsking(true)}
+      >
+        End for everyone
+      </button>
+    </div>
+  );
+}
+
 export function MeetSheet({
   view,
   url,
@@ -157,20 +253,6 @@ export function MeetSheet({
   const { status, people, online } = view;
   const { title, text } = words(status, view);
   const me = people.find(({ isMe }) => isMe);
-  const invite = (
-    <div className="actions">
-      <a
-        className="primary"
-        href={whatsAppUrl(url)}
-        target="_blank"
-        rel="noopener"
-      >
-        Send on WhatsApp
-      </a>
-      <CopyLink url={url} />
-    </div>
-  );
-
   const act = (label: string, message: ClientMessage, main = false) => (
     <button
       type="button"
@@ -185,7 +267,12 @@ export function MeetSheet({
   let actions: ReactNode = null;
   switch (status.kind) {
     case "invite":
-      actions = invite;
+      actions = (
+        <div className="actions">
+          <SendLink url={url} />
+          <CopyLink url={url} />
+        </div>
+      );
       break;
     case "location-asking":
       actions =
@@ -274,14 +361,7 @@ export function MeetSheet({
           onPick={(mode) => onSend({ t: "mode", mode })}
         />
       )}
-      <button
-        type="button"
-        className="plain"
-        disabled={!online}
-        onClick={() => onSend({ t: "leave" })}
-      >
-        Leave
-      </button>
+      <WaysOut online={online} onSend={onSend} />
     </>
   );
 }

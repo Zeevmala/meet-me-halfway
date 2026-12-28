@@ -27,8 +27,11 @@ export function pathOf({ code, key }: Address): string {
   return `/m/${code}#${key}`;
 }
 
+export const INVITATION =
+  "Let's meet halfway. Open this and we'll see the fair point between us:";
+
 /** WhatsApp with the invitation written and nobody chosen yet. */
 export function whatsAppUrl(link: string): string {
-  const text = `Let's meet halfway. Open this and we'll see the fair point between us: ${link}`;
+  const text = `${INVITATION} ${link}`;
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }

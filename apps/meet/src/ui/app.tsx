@@ -14,6 +14,7 @@ import { view, type View } from "../view";
 import { JoinSheet, StartSheet } from "./entry";
 import { FrameIcon } from "./icons";
 import { MeetSheet } from "./meet";
+import { useScreenOn } from "./screen-on";
 
 const EMPTY: SceneContent = { people: [], target: null };
 
@@ -103,7 +104,10 @@ function Over({
 }) {
   const text = {
     left: ["You left", "The others no longer see your location."],
-    ended: ["This session has ended", "Sessions last 24 hours."],
+    ended: [
+      "This session has ended",
+      "Its link no longer works, and everyone's location is deleted.",
+    ],
     "not-found": [
       "This link doesn't open a session",
       "It may have ended. Sessions last 24 hours.",
@@ -133,6 +137,24 @@ function Over({
   );
 }
 
+const TICK_MS = 15_000;
+
+/** This phone's time, moving on often enough for "3 min ago" to stay true. */
+function useClock(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const timer = setInterval(tick, TICK_MS);
+    // Compatibility: a page in the background may not be ticked for minutes.
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
+  return now;
+}
+
 function useView(session: OpenSession): View {
   const link = useSyncExternalStore(
     session.link.subscribe,
@@ -142,7 +164,8 @@ function useView(session: OpenSession): View {
     session.locator.subscribe,
     session.locator.getState,
   );
-  return useMemo(() => view(link, location), [link, location]);
+  const clock = useClock();
+  return useMemo(() => view(link, location, clock), [link, location, clock]);
 }
 
 function SessionSheet({
@@ -173,6 +196,7 @@ function SessionSheet({
     if (isIn) session.locator.start();
     else session.locator.stop();
   }, [isIn, session]);
+  useScreenOn(isIn);
 
   switch (shown.screen) {
     case "connecting":
@@ -223,7 +247,9 @@ export function App() {
   const [session, setSession] = useState<OpenSession | null>(null);
   const [content, setContent] = useState<SceneContent>(EMPTY);
   const [sheet, setSheet] = useState<HTMLElement | null>(null);
-  const [starting, setStarting] = useState<"no" | "busy" | "failed">("no");
+  const [starting, setStarting] = useState<
+    "no" | "busy" | "failed" | "too-many"
+  >("no");
 
   useEffect(() => {
     const read = () => setAddress(readAddress(window.location));
@@ -252,8 +278,8 @@ export function App() {
   const start = async (name: string, mode: TravelMode) => {
     setStarting("busy");
     const created = await createSession(name, mode);
-    if (created === null) {
-      setStarting("failed");
+    if (typeof created === "string") {
+      setStarting(created);
       return;
     }
     setStarting("no");
@@ -273,7 +299,9 @@ export function App() {
         {address === null ? (
           <StartSheet
             busy={starting === "busy"}
-            failed={starting === "failed"}
+            problem={
+              starting === "failed" || starting === "too-many" ? starting : null
+            }
             onStart={({ name, mode }) => void start(name, mode)}
           />
         ) : address === "broken" ? (

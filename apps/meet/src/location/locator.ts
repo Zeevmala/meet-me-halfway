@@ -34,7 +34,11 @@ export interface LocatorPorts {
 }
 
 const MOVED_M = 10;
+/** The least time between two places sent because the phone moved. */
+const MOVING_MS = 3000;
 const REPEAT_MS = 30_000;
+/** Back from another app, the watch usually goes on by itself. If it says nothing for this long, start it afresh. */
+const STALLED_MS = 10_000;
 
 export class Locator {
   private state: LocationState = "off";
@@ -42,7 +46,10 @@ export class Locator {
   private unwatch: (() => void) | null = null;
   private latest: Position | null = null;
   private sent: Position | null = null;
+  private sentAt = 0;
+  private hidden = false;
   private repeatTimer: number | null = null;
+  private stalledTimer: number | null = null;
 
   constructor(private readonly ports: LocatorPorts) {}
 
@@ -57,6 +64,38 @@ export class Locator {
   start(): void {
     if (this.unwatch !== null) return;
     this.become("asking");
+    this.watch();
+  }
+
+  /**
+   * The page is out of sight. A browser gives it no new place now, though its
+   * timers may run on for minutes, and the old place must not be sent as if
+   * the person were still there.
+   */
+  hide(): void {
+    this.hidden = true;
+    this.clearTimers();
+  }
+
+  /**
+   * The page is visible again. The last place may be from before the drive, so
+   * it isn't repeated: the next fix is sent whatever the distance.
+   */
+  wake(): void {
+    this.hidden = false;
+    if (this.unwatch === null || this.state === "asking") return;
+    this.sent = null;
+    this.latest = null;
+    this.clearTimers();
+    this.stalledTimer = this.ports.setTimer(() => {
+      this.stalledTimer = null;
+      this.unwatch?.();
+      this.unwatch = null;
+      this.watch();
+    }, STALLED_MS);
+  }
+
+  private watch(): void {
     let refused = false;
     const unwatch = this.ports.geolocation.watch(
       (position) => this.fix(position),
@@ -66,7 +105,7 @@ export class Locator {
           this.release();
           this.become("denied");
         } else {
-          this.clearRepeat();
+          this.clearTimers();
           this.latest = null;
           this.become("unavailable");
         }
@@ -86,7 +125,7 @@ export class Locator {
     this.unwatch = null;
     this.latest = null;
     this.sent = null;
-    this.clearRepeat();
+    this.clearTimers();
   }
 
   private fix(position: Position): void {
@@ -96,27 +135,39 @@ export class Locator {
     if (
       sent === null ||
       this.repeatTimer === null ||
-      distanceM(sent, position) >= MOVED_M ||
       position.accuracyM < sent.accuracyM / 2
     ) {
       this.tell(position);
+    } else if (distanceM(sent, position) >= MOVED_M) {
+      const wait = this.sentAt + MOVING_MS - this.ports.now();
+      if (wait <= 0) this.tell(position);
+      else this.tellLatestIn(wait);
     }
   }
 
   private tell(position: Position): void {
     this.sent = position;
-    this.clearRepeat();
+    this.sentAt = this.ports.now();
     // Repeated while the phone is still, so that "last seen" stays true.
-    this.repeatTimer = this.ports.setTimer(() => {
-      this.repeatTimer = null;
-      if (this.latest !== null) this.tell(this.latest);
-    }, REPEAT_MS);
+    this.tellLatestIn(REPEAT_MS);
     this.ports.onPosition(position);
   }
 
-  private clearRepeat(): void {
-    if (this.repeatTimer !== null) this.ports.clearTimer(this.repeatTimer);
+  private tellLatestIn(ms: number): void {
+    this.clearTimers();
+    if (this.hidden) return;
+    this.repeatTimer = this.ports.setTimer(() => {
+      this.repeatTimer = null;
+      if (this.latest !== null) this.tell(this.latest);
+    }, ms);
+  }
+
+  private clearTimers(): void {
+    for (const timer of [this.repeatTimer, this.stalledTimer]) {
+      if (timer !== null) this.ports.clearTimer(timer);
+    }
     this.repeatTimer = null;
+    this.stalledTimer = null;
   }
 
   private become(state: LocationState): void {

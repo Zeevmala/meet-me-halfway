@@ -168,7 +168,7 @@ export class Scene {
       pin.moveTo(person.position);
       pin.body.style.setProperty("--person", `var(--p${person.colour})`);
       pin.body.classList.toggle("is-me", person.isMe);
-      pin.body.classList.toggle("is-away", person.note !== null);
+      pin.body.classList.toggle("is-away", person.away);
     }
     for (const [id, pin] of this.people) {
       if (seen.has(id)) continue;

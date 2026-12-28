@@ -108,6 +108,10 @@ h1 {
   text-wrap: pretty;
 }
 
+.fine a {
+  color: inherit;
+}
+
 .quiet {
   color: var(--quiet);
 }
@@ -180,6 +184,26 @@ button:disabled {
   flex: 1 1 auto;
 }
 
+.ways-out {
+  display: flex;
+  justify-content: center;
+}
+
+.ending {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.ending p {
+  text-wrap: pretty;
+}
+
+.is-final {
+  color: var(--problem);
+}
+
 .plain {
   align-self: center;
   min-height: 44px;
@@ -194,6 +218,22 @@ button:disabled {
 .entry {
   display: grid;
   gap: 10px;
+}
+
+.again {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.again p {
+  flex-basis: 100%;
+  font-size: 14px;
+  color: var(--quiet);
+}
+
+.again .secondary {
+  flex: 1 1 auto;
 }
 
 .entry label {

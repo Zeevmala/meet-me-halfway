@@ -10,6 +10,7 @@ export type {
   Estimate,
   Meeting,
   Proposal,
+  RosterEntry,
   ServerMessage,
   Snapshot,
   SnapshotMember,
