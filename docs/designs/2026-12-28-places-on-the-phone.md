@@ -46,9 +46,9 @@ The midpoint's "Near Sarona Gardens" used to take the nearest name, however far.
 - `apps/session/test/core/fair-point.test.ts`: the request and the answer, by the contract in pull request 143.
 - `apps/session/test/workers/meeting.test.ts`: the point reaches the phones while places are still being asked for, and stays when the service doesn't know the question.
 - `apps/meet/e2e/two-people.spec.ts`: two browsers pick, suggest and agree on a place.
-- `apps/meet/real/`: pictures on Israel's map. **The places in them are made up** until pull request 143 is in, by `places-stand-in.mjs`, which passes the real answer on as soon as there is one.
+- `apps/meet/real/`: pictures on Israel's map, with the service's own places.
 
 ## What it needs
 
 - Pull request 143 gives it places. Without it the service answers 404, and the app is as it was, with no button.
-- Pull request 151 (areas no midpoint may be in) reads the points. The service keeps places out of the same areas. The session's own second check has to cover the list too, in whichever of the two goes in last.
+- Pull request 151 (areas no midpoint may be in) reads the points. The service keeps places out of the same areas, by door and by stop, and the session looks at each a second time: one that lies inside is not listed, and a stored one that a new version of the areas covers is forgotten.

@@ -125,8 +125,9 @@ test("two people walking inside Tel Aviv @safari", async ({ browser }) => {
   );
   await expect(first.page.getByText(/^Near .*Tel Aviv/)).toBeVisible();
   await picture(first.page, "07-walking");
-  // Made up until the service has places: see places-stand-in.mjs.
   await first.page.getByRole("button", { name: "Places nearby" }).click();
+  const list = first.page.getByRole("radiogroup");
+  console.info(`  ${(await list.innerText()).replace(/\s+/g, " ")}`);
   await first.page.getByRole("radio").nth(1).check();
   await picture(first.page, "10-places");
   await first.page.getByRole("button", { name: "Meet here" }).click();
