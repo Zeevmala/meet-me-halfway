@@ -75,7 +75,7 @@ Map data of 2026-12-26, the placeholder line, through HTTP against the container
 
 ## In the session (added 2026-12-28)
 
-`apps/session` reads both files as they are when it starts, and does not start with a bad one. So there is one line and not two. It uses them in four places:
+`apps/session` reads both files as they are when it starts, and does not start with a bad one. So there is one line and not two. It uses them here:
 
 | When | What the session does |
 | --- | --- |
@@ -86,7 +86,7 @@ Map data of 2026-12-26, the placeholder line, through HTTP against the container
 
 `not-yet` is a new reason in the snapshot. Nothing is deployed, so protocol version 1 is extended in place, as before. Two people with no middle at all, on opposite sides of the globe, still get `no-fair-point`.
 
-**A place that someone thinks of themselves is not checked.** Today's screens only offer the midpoint, so it can't come up there. Whether it should be is the owner's to decide, before a screen lets people pick one.
+**Nobody can suggest a place in K,** by a late tap on a point that is gone or by naming a place of their own. The session refuses it, the phone shows what is on offer now, and nobody else sees it. Today's screens only offer the midpoint, so this takes nothing away.
 
 ## Checks
 

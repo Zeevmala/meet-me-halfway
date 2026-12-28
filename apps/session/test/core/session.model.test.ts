@@ -117,6 +117,7 @@ const reached = {
   memberCrowdedOut: 0,
   endedForEveryone: 0,
   answerInAnAreaRefused: 0,
+  suggestionInAnAreaRefused: 0,
   noStandInWhereItMayNotBe: 0,
 };
 
@@ -268,6 +269,10 @@ function transition(
       }
       return null;
     case "propose": {
+      if (inTheWest(message)) {
+        reached.suggestionInAnAreaRefused += 1;
+        return "stale-proposal";
+      }
       m.seq += 1;
       const isThePoint =
         m.meeting !== null &&

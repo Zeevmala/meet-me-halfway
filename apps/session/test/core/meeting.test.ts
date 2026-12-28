@@ -431,13 +431,14 @@ describe("where no meeting point may be", () => {
     expect(stateOf(sim).meeting).toMatchObject({ basis: "straight-line" });
   });
 
-  it("forgets one that was agreed, and leaves a place of someone's own", () => {
+  it("forgets one that was agreed, somebody's own place included", () => {
     const point = found();
     if (point.kind !== "point") throw new Error("not a point");
     const { lat, lng } = point;
-    for (const [own, place] of [
-      [false, { lat, lng }],
+    for (const [forgotten, place] of [
+      [true, { lat, lng }],
       [true, { lat: lat + 0.001, lng }],
+      [false, { lat: lat + 0.02, lng }],
     ] as const) {
       const sim = placed();
       ask(sim, found());
@@ -447,8 +448,31 @@ describe("where no meeting point may be", () => {
       expect(stateOf(sim).destination).not.toBeNull();
       sim.keepOut = between(lat - 0.01, lat + 0.01);
       sim.crash();
-      expect(stateOf(sim).destination === null).toBe(!own);
+      expect(stateOf(sim).destination === null).toBe(forgotten);
     }
+  });
+
+  it("takes no suggestion there, however late the tap", () => {
+    const sim = placed();
+    ask(sim, found());
+    const point = found();
+    if (point.kind !== "point") throw new Error("not a point");
+    const { lat, lng } = point;
+    sim.keepOut = between(lat - 0.01, lat + 0.01);
+    sim.evict();
+    const { seq } = stateOf(sim);
+    for (const label of [undefined, "Our place"]) {
+      sim.send("a", {
+        t: "propose",
+        lat,
+        lng,
+        ...(label === undefined ? {} : { label }),
+      });
+      expect(sim.last("a")).toEqual({ t: "error", code: "stale-proposal" });
+    }
+    expect(stateOf(sim)).toMatchObject({ seq, proposal: null });
+    sim.send("a", { t: "propose", lat: lat + 0.02, lng });
+    expect(stateOf(sim).proposal).not.toBeNull();
   });
 });
 
