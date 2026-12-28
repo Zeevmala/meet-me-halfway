@@ -12,11 +12,15 @@ on:
     paths:
       - "apps/meet/**"
       - "apps/session/**"
+      - "apps/fair-point/fair_point/*.geojson"
+      - "apps/fair-point/tests/fixtures/keep_out_*.json"
       - ".github/workflows/meet.yml"
   pull_request:
     paths:
       - "apps/meet/**"
       - "apps/session/**"
+      - "apps/fair-point/fair_point/*.geojson"
+      - "apps/fair-point/tests/fixtures/keep_out_*.json"
       - ".github/workflows/meet.yml"
   workflow_dispatch:
 

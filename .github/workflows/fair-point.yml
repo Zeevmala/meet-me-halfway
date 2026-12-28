@@ -108,9 +108,8 @@ jobs:
     needs: extract
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write # used by the publish step only, which runs by hand on main
+    outputs:
+      data-key: ${{ steps.data.outputs.cache-primary-key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -215,14 +214,32 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  # A job of its own, so that no other job, and no pull request, may write packages.
+  publish:
+    needs: israel
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Fetch the routing data that was checked
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: apps/fair-point/data
+          key: ${{ needs.israel.outputs.data-key }}
+          fail-on-cache-miss: true
       - name: Publish the image
-        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          tag="$(python -c 'import json; print(json.load(open("data/manifest.json"))["data_date"] or "undated")')-${GITHUB_SHA::7}"
-          docker tag "$IMAGE:candidate" "$IMAGE:$tag"
+          tag="$(python3 -c 'import json; print(json.load(open("data/manifest.json"))["data_date"] or "undated")')-${GITHUB_SHA::7}"
+          docker build -t "$IMAGE:$tag" .
           docker push "$IMAGE:$tag"
           echo "Published \`$IMAGE:$tag\`" >> "$GITHUB_STEP_SUMMARY"
