@@ -346,6 +346,37 @@ test("the browser accepts every font the map asks for", async ({ browser }) => {
   expect(new Set(sizes)).toEqual(new Set([48]));
 });
 
+test("the map's credits are read out in full, then fold into their button", async ({
+  browser,
+}) => {
+  const { page } = await phone(browser, TEL_AVIV);
+  await page.goto(WITH_SERVICE);
+  const credits = page.locator(".maplibregl-ctrl-attrib");
+  const link = credits.getByRole("link", { name: /OpenStreetMap/ });
+  await expect(link).toBeVisible();
+  // OpenStreetMap asks for five seconds in sight.
+  await page.waitForTimeout(5000);
+  await expect(link).toBeVisible({ timeout: 1 });
+  await expect(link).toBeHidden({ timeout: 10_000 });
+  await credits.locator("summary").click();
+  await expect(link).toBeVisible();
+});
+
+test("the map comes even when the session never answers", async ({
+  browser,
+}) => {
+  const { page, context } = await phone(browser, TEL_AVIV);
+  // Connected, and silent.
+  await context.routeWebSocket(/\/api\/sessions\//, () => undefined);
+  await page.goto(`${WITH_SERVICE}/m/ABCDEF#${"A".repeat(22)}`);
+  await expect(page.locator("main h1")).toBeVisible();
+  await page.waitForTimeout(1500);
+  await expect(page.locator("canvas")).toHaveCount(0);
+  // 4 seconds, and the time to load it. A silent socket is given up after 10.
+  await expect(page.locator("canvas")).toBeVisible({ timeout: 6000 });
+  await expect(page.getByLabel("Your name")).toBeHidden();
+});
+
 test("links that open nothing say so", async ({ browser }) => {
   const { page } = await phone(browser, TEL_AVIV);
   await page.goto(`${WITH_SERVICE}/m/ABCDEF`);
