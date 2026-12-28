@@ -172,7 +172,7 @@ def find_fair_point(
     if len(people) < 2:
         raise ValueError("a fair point needs at least two people")
     settings = settings or Settings()
-    if current is not None and ground.keep_out.holds(current):
+    if current is not None and not ground.rules.may_meet_at(current):
         current = None
     street_points = ground.street_points
     locations = _locations(people)

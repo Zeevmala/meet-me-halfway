@@ -26,7 +26,7 @@ from .contract import (
 )
 from .data import open_data
 from .engine import TravelTimes
-from .keep_out import IN_FORCE, Ground, KeepOut
+from .keep_out import Ground, Rules
 from .places import PlaceBook
 from .search import NoFairPoint, OutsideArea, Person, find_fair_point
 
@@ -72,13 +72,15 @@ def _read_body(environ: WSGIEnvironment) -> bytes:
     return body
 
 
-def _refuse_closed(people: Sequence[Person], ground: Ground) -> None:
-    """Nobody is routed from inside an area no route may enter, however near a road outside is.
+def _refuse_outside(people: Sequence[Person], rules: Rules) -> None:
+    """Nobody is searched for from outside the covered area, however near a road of it is.
 
-    :raises OutsideArea: naming the first person who is in one
+    It comes before the search, because one for someone far away costs as much as any other.
+
+    :raises OutsideArea: naming the first person who is
     """
     for person in people:
-        if ground.no_routes.holds((person.lon, person.lat)):
+        if not rules.may_start_from((person.lon, person.lat)):
             raise OutsideArea(person.id)
 
 
@@ -100,8 +102,9 @@ def create_app(
             return 200, {
                 "ok": True,
                 "dataDate": data_date,
-                "keepOut": ground.keep_out.name,
-                "noRoutes": ground.no_routes.name,
+                "keepOut": ground.rules.keep_out.name,
+                "noRoutes": ground.rules.no_routes.name,
+                "meetingArea": ground.rules.meeting_area.name,
             }
         if path not in {"/v1/fair-point", "/v1/places"}:
             return 404, {"error": "not-found"}
@@ -112,11 +115,11 @@ def create_app(
         try:
             if path == "/v1/places":
                 asked = read_places_request(_read_body(environ))
-                _refuse_closed(asked.people, ground)
+                _refuse_outside(asked.people, ground.rules)
                 offers = places.offers(asked.people, asked.point, times)
                 return 200, write_places(asked.people, asked.point, offers, data_date)
             request = read_request(_read_body(environ))
-            _refuse_closed(request.people, ground)
+            _refuse_outside(request.people, ground.rules)
             point = find_fair_point(request.people, ground, times, current=request.current)
         except BadRequest:
             return 400, {"error": "bad-request"}
@@ -148,7 +151,7 @@ def create_app(
 
 def app_from_env() -> WSGIApplication:
     """What gunicorn runs: data from ``FAIR_POINT_DATA``, the secret from ``FAIR_POINT_TOKEN``."""
-    data = open_data(Path(os.environ["FAIR_POINT_DATA"]), KeepOut.read(IN_FORCE))
+    data = open_data(Path(os.environ["FAIR_POINT_DATA"]), Rules.in_force())
     return create_app(
         data.ground,
         data.times,

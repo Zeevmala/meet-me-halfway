@@ -5,6 +5,7 @@
 !data
 **/__pycache__
 fair_point/check.py
+fair_point/check_area.py
 fair_point/check_closed.py
 fair_point/check_places.py
 fair_point/check_detours.py

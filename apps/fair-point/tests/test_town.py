@@ -14,7 +14,7 @@ from fair_point.data import MANIFEST, RoutingData, open_data
 from fair_point.engine import PROFILES
 from fair_point.fairness import longest_trips, pick_fairest
 from fair_point.geo import distances_m
-from fair_point.keep_out import IN_FORCE, KeepOut
+from fair_point.keep_out import Rules
 from fair_point.search import (
     OutsideArea,
     Person,
@@ -51,7 +51,7 @@ def test_data_from_another_engine_version_is_refused(town_folder: Path, tmp_path
     manifest["engine_version"] = "0.0.1"
     (tmp_path / MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(RuntimeError, match="build the data again"):
-        open_data(tmp_path, KeepOut.read(IN_FORCE))
+        open_data(tmp_path, Rules.in_force())
 
 
 def test_no_street_point_lies_on_a_main_road_only(town: RoutingData) -> None:
