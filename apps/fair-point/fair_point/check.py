@@ -25,6 +25,13 @@ from typing import Any
 import numpy as np
 
 from .candidates import CELL_M, thin_to_count, within_each
+from .check_closed import closed_markdown, closed_report
+from .check_detours import KNOWN_WAYS, detours_markdown, detours_report
+from .check_places import (
+    MAX_ANSWER_P95_S as MAX_PLACES_P95_S,
+)
+from .check_places import MIN_PLACES, is_named, places_markdown, places_row, places_summary
+from .closed_roads import enters
 from .data import RoutingData, open_data
 from .fairness import Seconds, longest_trips, pick_fairest
 from .geo import METRES_PER_DEGREE_LAT, LonLat, Points, centre_of, distances_m
@@ -40,6 +47,8 @@ from .search import (
 
 MAX_BEHIND_P95_S = 30.0
 MAX_ANSWER_P95_S = 1.0
+MAX_INTERCITY_ANSWER_P95_S = 2.0
+"""Two cities apart, a search looks through many times more points."""
 MAX_ROUTE_DIFFERENCE_S = 2.0
 MAX_POINT_MOVED_M = 100.0
 
@@ -157,6 +166,8 @@ def draw_line_pairs(data: RoutingData, seed: int) -> list[Pair]:
     vertices = [ring for rings in data.ground.keep_out.polygons for ring in rings]
     if not vertices:
         return []
+    # Nobody is routed from where no route may go: ``check_closed.py`` has those people.
+    streets = streets[~data.ground.no_routes.contains(streets)]
     inside = data.ground.keep_out.contains(streets)
     beside = ~inside & (_metres_to(np.concatenate(vertices), streets) <= BESIDE_THE_LINE_M)
     kinds = (
@@ -191,12 +202,18 @@ class Reply:
     waited_s: float
 
 
-def ask(url: str, token: str, people: Sequence[Person]) -> Reply:
-    """One request to a running service."""
-    listed = [{"id": p.id, "lat": p.lat, "lng": p.lon, "mode": p.mode} for p in people]
+def ask(
+    url: str, token: str, people: Sequence[Person], point: Mapping[str, float] | None = None
+) -> Reply:
+    """One request to a running service: for a fair point, or for places near a point."""
+    question: dict[str, Any] = {
+        "people": [{"id": p.id, "lat": p.lat, "lng": p.lon, "mode": p.mode} for p in people]
+    }
+    if point is not None:
+        question["point"] = point
     request = urllib.request.Request(
-        f"{url}/v1/fair-point",
-        data=json.dumps({"people": listed}).encode(),
+        f"{url}/v1/{'fair-point' if point is None else 'places'}",
+        data=json.dumps(question).encode(),
         headers={"content-type": "application/json", "authorization": f"Bearer {token}"},
     )
     started = time.perf_counter()
@@ -271,6 +288,7 @@ def line_row(data: RoutingData, pair: Pair, reply: Reply) -> dict[str, Any]:
         "without_rule_s": float(longest_trips(every).min()),
         "point_inside": keep_out.holds(point),
         "people_inside": [keep_out.holds((p.lon, p.lat)) for p in pair.people],
+        "route_closed": any(enters(line, data.ground.no_routes) for line in lines),
         "route_inside": [round(_share_inside(line, keep_out), 3) for line in lines],
     }
 
@@ -300,7 +318,10 @@ def line_summary(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             else None,
             "through_share": sum(through) / len(good) if good else None,
         }
-    checks = {"no point inside": all(block["points_inside"] == 0 for block in groups.values())}
+    checks = {
+        "no point inside": all(block["points_inside"] == 0 for block in groups.values()),
+        "no route where none may go": not any(row.get("route_closed") for row in rows),
+    }
     return {"groups": groups, "checks": checks}
 
 
@@ -477,9 +498,10 @@ def speed_summary(replies: Sequence[tuple[Pair, Reply]], first_s: float) -> dict
         waits.setdefault(pair.group, []).append(reply.waited_s)
     everything = [reply.waited_s for _, reply in replies]
     errors = sum(reply.status != 200 for _, reply in replies)
+    slowest = {group: percentile(values, 95) for group, values in waits.items()}
     return {
         "groups": {
-            group: {"p50_s": statistics.median(values), "p95_s": percentile(values, 95)}
+            group: {"p50_s": statistics.median(values), "p95_s": slowest[group]}
             for group, values in waits.items()
         },
         "requests": len(replies),
@@ -489,6 +511,11 @@ def speed_summary(replies: Sequence[tuple[Pair, Reply]], first_s: float) -> dict
         "first_s": first_s,
         "checks": {
             "fast enough": percentile(everything, 95) <= MAX_ANSWER_P95_S,
+            "fast enough for every kind of pair": all(
+                waited
+                <= (MAX_INTERCITY_ANSWER_P95_S if group == INTERCITY_GROUP else MAX_ANSWER_P95_S)
+                for group, waited in slowest.items()
+            ),
             "no errors": errors == 0,
         },
     }
@@ -561,6 +588,42 @@ def speed_markdown(summary: Mapping[str, Any], label: str) -> str:
     )
 
 
+def ask_places(
+    url: str,
+    token: str,
+    replies: Sequence[tuple[Pair, Reply]],
+    data: RoutingData | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The places near every point that was found, as rows and as a summary.
+
+    :param data: given, a row with few places lists everything that was weighed for it
+    """
+    rows, waits = [], []
+    for pair, reply in replies:
+        if reply.status == 200:
+            places = ask(url, token, pair.people, reply.body["point"])
+            row = places_row(pair.group, pair.where, places.status, places.body)
+            if data is not None:
+                row["inside"] = sum(
+                    data.ground.keep_out.holds((spot["lng"], spot["lat"]))
+                    for place in places.body.get("places", [])
+                    for spot in (place, place["stop"])
+                )
+            if data is not None and sum(map(is_named, row["places"])) < MIN_PLACES:
+                point = (reply.body["point"]["lng"], reply.body["point"]["lat"])
+                row["weighed"] = [
+                    [kind, name, round(away), *(round(s / 60, 1) for s in extra)]
+                    for kind, name, away, extra in data.places.weighed(
+                        pair.people, point, data.times
+                    )
+                ]
+            rows.append(row)
+            waits.append(places.waited_s)
+    if not rows:
+        return [], {"groups": {}, "checks": {"places answered": False}}
+    return rows, places_summary(rows, waits, INTERCITY_GROUP)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Command line entry point. Exits 1 when a line is missed, unless told only to report."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -573,7 +636,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     token = os.environ["FAIR_POINT_TOKEN"]
     data = open_data(arguments.data, KeepOut.read(IN_FORCE))
-    pairs = draw_pairs(data.street_points, REGIONS, SEED)
+    routable = ~data.ground.no_routes.contains(data.street_points)
+    pairs = draw_pairs(np.asarray(data.street_points)[routable], REGIONS, SEED)
     first = ask(arguments.url, token, pairs[0].people)
     if arguments.what == "accuracy":
         replies = [(pair, ask(arguments.url, token, pair.people)) for pair in pairs]
@@ -592,15 +656,42 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         text = accuracy_markdown(report, variants)
         text += "\n" + line_markdown(line, data.ground.keep_out.name)
-        report["checks"] |= line["checks"]
-        report |= {"line": line["groups"], "variants": variants, "rows": rows}
+        place_rows, near = ask_places(arguments.url, token, replies, data)
+        if place_rows:
+            text += "\n" + places_markdown(near, place_rows[::9])
+        regions = {name: _inside(data.street_points, box) for name, box in REGIONS.items()}
+        detours = detours_report(data, regions, KNOWN_WAYS, SEED)
+        text += "\n" + detours_markdown(detours)
+
+        def told(people: tuple[Person, Person]) -> tuple[int, dict[str, Any]]:
+            reply = ask(arguments.url, token, people)
+            return reply.status, reply.body
+
+        closed = closed_report(data, told, SEED)
+        text += "\n" + closed_markdown(closed)
+        report["closed"] = closed
+        report["checks"] |= closed["checks"]
+        report["checks"] |= line["checks"] | near["checks"] | detours["checks"]
+        report |= {
+            "detours": detours,
+            "line": line["groups"],
+            "places": near["groups"],
+            "variants": variants,
+            "rows": rows,
+        }
         for row in line_rows:
             print("KEEP_OUT_ROW", json.dumps(row))
+        for row in place_rows:
+            print("PLACES_ROW", json.dumps(row, ensure_ascii=False))
     else:
-        report = speed_summary(
-            [(pair, ask(arguments.url, token, pair.people)) for pair in pairs], first.waited_s
-        )
+        replies = [(pair, ask(arguments.url, token, pair.people)) for pair in pairs]
+        report = speed_summary(replies, first.waited_s)
         text = speed_markdown(report, arguments.label)
+        _, near = ask_places(arguments.url, token, replies)
+        waited = near.get("p95_s", math.inf)
+        report["places_p95_s"] = waited
+        report["checks"] |= {"places fast enough": waited <= MAX_PLACES_P95_S}
+        text += f"Places near the point: p95 {waited * 1000:.0f} ms.\n\n"
     arguments.out.with_suffix(".json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     arguments.out.with_suffix(".md").write_text(text, encoding="utf-8")
     # Every line goes to the log, so a reader without the artifacts can check the summary.

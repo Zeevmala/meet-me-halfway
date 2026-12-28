@@ -77,7 +77,7 @@ Lines, fixed before the first run, for two people:
 | Measurement | Go when |
 | --- | --- |
 | Longest trip, against trying every point that could be better | at most 30 s worse at p95, in every mode group |
-| Time to answer, measured by the caller, container held to 0.5 CPU and 4 GB | p95 at most 1.0 s |
+| Time to answer, measured by the caller, container held to 0.5 CPU and 4 GB | p95 at most 1.0 s over all pairs. Since 2026-12-27 also for each kind of pair, with 2.0 s for two cities |
 | Reported time against OSRM's own route to the returned point | within 2 s for every person |
 | How far OSRM moved the returned point, in each person's mode | at most 100 m |
 | Errors | none |
@@ -106,7 +106,48 @@ The longest trip was shorter than at the straight-line middle in all 92 pairs. R
 
 Looking only at the middle, as the first version did, would have been 82 s worse at p95 and an hour and a half at most.
 
-**Open finding: walking.** One walking pair in 16, 1.9 km apart in Haifa, got a two-hour walk to its fair point, and trying every point finds nothing better. The answer is right for the map data and useless for people: something in the walking data nearly cuts one of them off. Both places are in the port and industrial area of Haifa Bay (read from the coordinates, not checked on the ground), where a river, railways and fenced yards lie between them, so it may be a real barrier or a missing crossing in the map. `spikes/phase-0` left a similar walking disagreement between two engines unexplained.
+Pairs in two cities are judged against a thinned reference: their zones hold more than 100,000 street points, so the best of 100,000 spread evenly stands in for the best of all. For them "worse than the best possible" can be understated by what a point between two of those would have saved. Every other group is judged against every point.
+
+One walking pair in 16, 1.9 km apart in Haifa Bay, got a two-hour walk to its fair point. The section on walking and cycling below has the cause.
+
+## Walking and cycling (added 2026-12-27)
+
+**Cause.** The walking pair is 218 minutes apart by OSRM's stock foot profile, 18 km around for 1.9 km. That profile walks on no way tagged `highway=cycleway` or `highway=trunk` unless a mapper added `foot=yes`. The shortest real way crosses the Kishon on shared paths that are mapped as cycleways, or along a main street mapped as a trunk road. With both allowed it is 6.5 km. The rest is a real river.
+
+The stock bicycle profile leaves trunk roads out as well. In Haifa that takes away HaAtzmaut Street: a ride of 1.1 km into downtown takes 22 minutes instead of 8.
+
+**Elsewhere.** Measured on Overture's copy of the OpenStreetMap roads, with a model of each profile. The walking model gives the Haifa pair OSRM's own answer. Walks are 0.4 to 3 km apart, rides 1 to 8 km.
+
+| Trips that get shorter with the ways below | Haifa | Be'er Sheva | Jerusalem | Gush Dan |
+| --- | --- | --- | --- | --- |
+| Walks, by more than 5 minutes | 2% | 3% | 4% | 1% |
+| Rides, by more than 3 minutes | 45% | 8% | 8% | under 1% |
+| Rides, if every trunk road were allowed | 50% | 29% | 12% | 5% |
+
+So it is not one odd pair. It probably explains part of the walks on which OSRM and Valhalla disagreed in `spikes/phase-0`; that was not checked.
+
+**Fix.** `walk.lua` and `cycle.lua` are the stock profiles with these ways added.
+
+- On foot: a cycleway, unless it is tagged `foot=no`.
+- On foot: a trunk road that is a street. It has a pavement, or nothing says it has none and its limit is at most 70 km/h. Roads between towns have 80 or more.
+- By bicycle: a trunk road with a limit of at most 70 km/h.
+
+A fast trunk road, or one of unknown limit, stays closed to both. For Be'er Sheva that has a price: many of its rides would be shorter on trunk roads with a limit of 80 or 90. Suggesting those to people who are only going to meet is a safety choice, and this is the careful side of it. A limit is a stand-in for how a road feels, so a trip can still lead along an unpleasant one. The stock profiles do that already on primary roads of any speed.
+
+**Result on Israel's data.** The Haifa pair is 74 minutes apart instead of 218, and each of the two now walks 38 instead of 87 and 128. The Haifa ride takes 9 minutes. Of the 92 pairs, seven have a longest trip at least a minute shorter, five of them in Haifa.
+
+2,000 trips for each mode and region, as a multiple of what the straight line would take:
+
+| | Walking, median | over 3 times | Cycling, median | over 3 times |
+| --- | --- | --- | --- | --- |
+| Gush Dan | 1.3 | 2.2% | 1.5 | 1.4% |
+| Jerusalem | 1.4 | 1.9% | 1.6 | 1.2% |
+| Haifa | 1.4 | 1.8% | 1.9 | 5.2% |
+| Be'er Sheva | 1.3 | 2.2% | 1.5 | 2.9% |
+
+What is left over 3 times was not looked into one by one. Motorways, railways and streams with few crossings do that for real.
+
+**Held by.** A small map with one way of each kind, routed by OSRM itself in both modes. On the real data: the Haifa walk at most 100 minutes, the Haifa ride at most 14, and the table above in every run, so that the next gap shows.
 
 ## Defaults
 
@@ -116,6 +157,7 @@ Each is mine, not the owner's, and each is one constant.
 - Candidate cell **100 m**, moved at most **100 m**; a person moved at most **500 m**. Zone reach **1.6** and **2.0**, at least 300 m wide for people who stand close together.
 - Up to **400** candidates a pass, following the best **4**. The workflow reports other numbers beside it.
 - Top speeds for the bound: 110, 21 and 5 km/h, above anything the three OSRM profiles use, and the search uses **60%** of them. The full speeds are a proof, and the reference in the workflow uses them. Nobody averages them in a straight line, and at 60% the search took two thirds of the time and lost nothing on the measured pairs.
+- A later pass may ask about a point again. Leaving out those already asked was tried on 2026-12-27: it saved 8 ms at the median and put one pair of 92 half a minute further from the best, because the thinning then falls on other points.
 - Two worker processes.
 - Two to five people accepted, because a session holds five.
 - The image is published only when someone runs the workflow by hand on `main` and ticks "publish". A schedule comes with the first deployment; until then nothing would use it.

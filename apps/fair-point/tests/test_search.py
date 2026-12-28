@@ -26,7 +26,7 @@ from .conftest import SPEED_M_S, StraightLines
 
 places = st.tuples(st.floats(34.76, 34.85), st.floats(32.00, 32.08))
 modes = st.sampled_from(sorted(SPEED_M_S))
-NOWHERE = Ground(np.empty((0, 2)), KeepOut("none", ()))
+NOWHERE = Ground(np.empty((0, 2)), KeepOut("none", ()), KeepOut("none", ()))
 
 
 def pair(
@@ -175,7 +175,7 @@ SQUARE = square(34.79, 32.01, 34.82, 32.06)
 
 @pytest.fixture(scope="module")
 def ground_with_a_square(open_ground: Ground) -> Ground:
-    return allowed_ground(open_ground.street_points, SQUARE)
+    return allowed_ground(open_ground.street_points, SQUARE, open_ground.no_routes)
 
 
 @given(places, places, modes, modes, places)
