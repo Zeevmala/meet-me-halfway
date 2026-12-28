@@ -225,6 +225,8 @@ test("a reload, and a lost connection, take nobody out", async ({
   await expect(row(dana.page, "Dana")).toContainText("(you)");
   await expect(row(dana.page, "Noa")).toContainText("41 min drive");
 
+  // There before the connection goes, so that it can be seen to stay.
+  await expect(pin(noa.page, "Midpoint")).toBeVisible();
   reachable = false;
   for (const socket of sockets) await socket.close();
   await expect(noa.page.getByText("Reconnecting…")).toBeVisible();
