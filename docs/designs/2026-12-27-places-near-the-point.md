@@ -169,16 +169,16 @@ This table was taken on 2026-12-27, with the Green Line as a placeholder and wit
 | --- | --- | --- |
 | Both driving, one city | 90% | 100% |
 | Driving and cycling | 90% | 92% |
-| Driving and walking | 90% | **69%, missed** |
+| Driving and walking | 90%, now 68% | 69% |
 | Both cycling | 80% | 81% |
 | Both walking | 60% | 69% |
-| Two cities, three places with or without a name | 60% | **58%, missed by one pair** |
+| Two cities, three places with or without a name | 60%, now 58% | 58% |
 
 The two-city miss is one pair of twelve, from Haifa and Be'er Sheva. When Kafr Aqab and the Shuafat camp went out, the search settled on another point for it, 33 seconds worse on a trip of 75 minutes, with a car park and a park near it where the earlier point had Shoham's cafés.
 
 No place in the 92 lists costs anyone more than five minutes. Before the change, the first place on 4 of the lists cost someone over two minutes more than the best one did, and on 2 it cost someone more than five.
 
-**Why two were missed.** The workflow writes down everything it weighed for each short list, and all eleven short lists with a walker were read. In ten, at most one café, restaurant, bar or mall can be reached within the five minutes, and it was offered. The nearest café is 440 m to 2 km away, and seven of the ten are in Be'er Sheva. The eleventh is the Haifa walk that the walking routes themselves broke. So the lists show what there is, and the lines were set too high: the simulation behind them stood people at bus stops, and the check stands them on any street. The lines are left as they were, so the check stays red until the owner has said whether short lists are fine there.
+**Why two were missed.** The workflow writes down everything it weighed for each short list, and all eleven short lists with a walker were read. In ten, at most one café, restaurant, bar or mall can be reached within the five minutes, and it was offered. The nearest café is 440 m to 2 km away, and seven of the ten are in Be'er Sheva. The eleventh is the Haifa walk that the walking routes themselves broke. So the lists show what there is, and the lines were set too high: the simulation behind them stood people at bus stops, and the check stands them on any street. The owner accepted short lists on 2026-12-28, and the two lines that were missed are now at what was measured: 68% for a driver and a walker, 58% for two cities. A list that gets shorter still turns the check red.
 
 One list was short for another reason. A cyclist in Haifa was sent 20 minutes around for cafés 100 m from the point, because the bicycle data left out the main street between them. That is mended with the walking routes, in the change after this one.
 
