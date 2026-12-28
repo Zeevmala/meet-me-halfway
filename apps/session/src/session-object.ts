@@ -19,7 +19,10 @@ import {
   type Output,
   type Runtime,
 } from "./core/session";
+import keepOutAreas from "../../fair-point/fair_point/keep_out.geojson";
+import noRoutesAreas from "../../fair-point/fair_point/no_routes.geojson";
 import { Allowance } from "./core/allowance";
+import { readKeepOut } from "./core/keep-out";
 import { heldPoint, searchWanted } from "./core/meeting";
 import { parseOpening } from "./core/protocol";
 import {
@@ -62,6 +65,10 @@ function attachmentOf(ws: WebSocket): Attachment | null {
   };
 }
 
+/** Read once, when the Worker starts. With a bad file it does not start. */
+const KEEP_OUT = readKeepOut(JSON.parse(keepOutAreas));
+const NO_ROUTES = readKeepOut(JSON.parse(noRoutesAreas));
+
 const pause = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -75,7 +82,7 @@ interface Traffic {
 }
 
 export class SessionObject extends DurableObject {
-  private runtime: Runtime = restore(null, []);
+  private runtime: Runtime = restore(null, [], KEEP_OUT);
   /** Whether a search is running. One at a time; lost with the memory, and the next input starts another. */
   private searching = false;
   private readonly searches = new Allowance(LIMITS.searches, Date.now());
@@ -95,7 +102,7 @@ export class SessionObject extends DurableObject {
       const live = this.open()
         .map(({ attachment }) => attachment)
         .filter(({ stranger }) => !stranger);
-      this.runtime = restore(state, live);
+      this.runtime = restore(state, live, KEEP_OUT);
     });
   }
 
@@ -352,7 +359,11 @@ export class SessionObject extends DurableObject {
    * order: write or delete the record, then send, then close.
    */
   private async apply(input: Input): Promise<Output> {
-    const out = step(this.runtime, input, { now: Date.now() });
+    const out = step(this.runtime, input, {
+      now: Date.now(),
+      keepOut: KEEP_OUT,
+      noRoutes: NO_ROUTES,
+    });
     if (out.wipe) {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();

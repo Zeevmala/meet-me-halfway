@@ -13,6 +13,7 @@
  * session for everyone, or by the session's expiry.
  */
 import { sphericalMiddle } from "./geo";
+import { isKeptOut, type KeepOut } from "./keep-out";
 import { heldPoint, originsOf, samePeople } from "./meeting";
 import { nameKey, parseClientMessage } from "./protocol";
 import {
@@ -20,11 +21,13 @@ import {
   LIMITS,
   PROTOCOL_VERSION,
   type ClientMessage,
+  type Destination,
   type ErrorCode,
   type Estimate,
   type Meeting,
   type Member,
   type Origin,
+  type Proposal,
   type ServerMessage,
   type SessionState,
   type Snapshot,
@@ -40,6 +43,10 @@ export interface Runtime {
 export interface StepEnv {
   /** Milliseconds since the epoch, on the session object's clock. */
   readonly now: number;
+  /** Where no meeting point may be, however it was found. */
+  readonly keepOut: KeepOut;
+  /** Where nobody is given a way from. Someone standing here gets no point at all. */
+  readonly noRoutes: KeepOut;
 }
 
 export type Input =
@@ -91,6 +98,33 @@ export interface Output {
 const NO_SESSION: Runtime = { state: null, bindings: new Map() };
 
 /**
+ * A stored session without what lies where no point may be: it was found, or
+ * suggested, before the areas covered it. Forgetting the question has the point
+ * asked for again.
+ */
+function clearedOf(state: SessionState, keepOut: KeepOut): SessionState {
+  const { meeting, proposal, destination } = state;
+  const isOut = (place: Proposal | Destination | null): boolean =>
+    place !== null && isKeptOut(keepOut, place);
+  const [meetingOut, proposalOut, destinationOut] = [
+    meeting?.kind === "point" && isKeptOut(keepOut, meeting),
+    isOut(proposal),
+    isOut(destination),
+  ];
+  if (!meetingOut && !proposalOut && !destinationOut) return state;
+  return {
+    ...state,
+    // Phones tell one state from another by this number. It is stored with the
+    // next change. Until then every reading of the record comes to the same.
+    seq: state.seq + 1,
+    asked: null,
+    meeting: meetingOut ? null : meeting,
+    proposal: proposalOut ? null : proposal,
+    destination: destinationOut ? null : destination,
+  };
+}
+
+/**
  * Rebuild a session after its memory was lost: the stored record, and the
  * connections the platform kept open with the member each was bound to. A
  * binding to a member the record does not have comes back unbound.
@@ -98,6 +132,7 @@ const NO_SESSION: Runtime = { state: null, bindings: new Map() };
 export function restore(
   state: SessionState | null,
   live: readonly { readonly conn: string; readonly memberId: string | null }[],
+  keepOut: KeepOut,
 ): Runtime {
   if (state === null) return NO_SESSION;
   const ids = new Set(state.members.map((member) => member.id));
@@ -108,7 +143,7 @@ export function restore(
       memberId !== null && ids.has(memberId) ? memberId : null,
     );
   }
-  return { state, bindings };
+  return { state: clearedOf(state, keepOut), bindings };
 }
 
 /** The member a token speaks for, or null. */
@@ -158,11 +193,11 @@ export function step(runtime: Runtime, input: Input, env: StepEnv): Output {
     case "open":
       return open(live, input.conn, input.quietest ?? null, env.now);
     case "message":
-      return message(live, input.conn, input.data, env.now);
+      return message(live, input.conn, input.data, env);
     case "close":
       return close(live, input.conn, env.now);
     case "answer":
-      return answer(live, input, env.now);
+      return answer(live, input, env);
   }
 }
 
@@ -366,21 +401,21 @@ function message(
   live: Live,
   conn: string,
   data: string | null,
-  now: number,
+  env: StepEnv,
 ): Output {
   if (!live.bindings.has(conn)) return unchanged(live);
   const parsed = parseClientMessage(data);
   if (!parsed.ok) return refuse(live, conn, parsed.error);
   const msg = parsed.value;
   if (msg.t === "join" || msg.t === "resume" || msg.t === "rejoin") {
-    return handshake(live, conn, msg, now);
+    return handshake(live, conn, msg, env.now);
   }
   const memberId = live.bindings.get(conn) ?? null;
   const member = live.state.members.find((m) => m.id === memberId);
   if (memberId === null || member === undefined) {
     return refuse(live, conn, "not-joined");
   }
-  return act(live, conn, member, msg, now);
+  return act(live, conn, member, msg, env);
 }
 
 /** What is known about a place: the current point's basis and times, if the place is that point. */
@@ -398,7 +433,7 @@ function estimateFor(
 function answer(
   live: Live,
   input: Extract<Input, { kind: "answer" }>,
-  now: number,
+  { now, keepOut, noRoutes }: StepEnv,
 ): Output {
   const { state } = live;
   if (
@@ -407,14 +442,33 @@ function answer(
   ) {
     return unchanged(live);
   }
+  // The service keeps out of the same areas. Should it ever not, that is no answer.
+  const meeting =
+    input.meeting?.kind === "point" && isKeptOut(keepOut, input.meeting)
+      ? null
+      : input.meeting;
   const asked = {
     origins: input.origins,
     at: now,
-    failed: input.meeting === null,
+    failed: meeting === null,
   };
-  if (input.meeting !== null) {
+  if (meeting !== null) {
+    return changed({ ...state, asked, meeting }, live.bindings, now);
+  }
+  // The service would name this person. Without it, no middle stands in for that.
+  const closedIn = input.origins.find((origin) => isKeptOut(noRoutes, origin));
+  if (closedIn !== undefined) {
     return changed(
-      { ...state, asked, meeting: input.meeting },
+      {
+        ...state,
+        asked,
+        meeting: {
+          kind: "none",
+          reason: "outside-area",
+          memberId: closedIn.id,
+          at: now,
+        },
+      },
       live.bindings,
       now,
     );
@@ -429,8 +483,13 @@ function answer(
       ...state,
       asked,
       meeting:
-        middle === null
-          ? { kind: "none", reason: "no-fair-point", memberId: null, at: now }
+        middle === null || isKeptOut(keepOut, middle)
+          ? {
+              kind: "none",
+              reason: middle === null ? "no-fair-point" : "not-yet",
+              memberId: null,
+              at: now,
+            }
           : {
               kind: "point",
               ...middle,
@@ -531,7 +590,7 @@ function act(
   conn: string,
   member: Member,
   msg: Action,
-  now: number,
+  { now, keepOut }: StepEnv,
 ): Output {
   const { state, bindings } = live;
   switch (msg.t) {
@@ -568,6 +627,8 @@ function act(
         now,
       );
     case "propose":
+      // Not on offer: a late tap on a point that is gone, or a place of one's own.
+      if (isKeptOut(keepOut, msg)) return refuse(live, conn, "stale-proposal");
       return changed(
         {
           ...state,

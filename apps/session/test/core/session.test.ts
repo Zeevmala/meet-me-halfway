@@ -499,7 +499,11 @@ describe("eviction and crash", () => {
 
   it("drops a binding to a member that no longer exists", () => {
     const { sim } = twoPeople();
-    const rebuilt = restore(sim.persisted, [{ conn: "ghost", memberId: "m9" }]);
+    const rebuilt = restore(
+      sim.persisted,
+      [{ conn: "ghost", memberId: "m9" }],
+      { polygons: [] },
+    );
     expect(rebuilt.bindings.get("ghost")).toBeNull();
   });
 });
