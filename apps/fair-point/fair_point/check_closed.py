@@ -67,8 +67,8 @@ def closed_report(data: RoutingData, ask: Ask, seed: int) -> dict[str, Any]:
     """What the routing data, its routes and the service do about the areas."""
     chance = random.Random(seed)
     closed, streets = data.ground.no_routes, np.asarray(data.street_points)
-    inside = streets[closed.contains(streets)]
-    open_streets = data.ground.street_points
+    is_inside = closed.contains(streets)
+    inside, open_streets = streets[is_inside], streets[~is_inside]
     routed: dict[str, int] = dict.fromkeys(PROFILES, 0)
     entering: dict[str, int] = dict.fromkeys(PROFILES, 0)
     pairs = _pairs_across(streets, closed, chance)
