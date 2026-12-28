@@ -1,5 +1,8 @@
 # Architecture
 
+This is about the live app, `apps/web`. The rebuild is described in
+[`docs/designs`](docs/designs).
+
 **Meet Me Halfway** is a zero-backend PWA. Every participant's browser runs the
 same pipeline: read locations, compute a midpoint, find venues near it, and
 route everyone to the meeting point. There is no server to coordinate them.

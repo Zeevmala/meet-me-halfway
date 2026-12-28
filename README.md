@@ -1,12 +1,59 @@
 # Meet Me Halfway
 
+People share a link, see each other on a map and agree on a place to meet in the middle, all from the browser.
+
+This repository holds two apps:
+
+| | Where | State |
+|---|---|---|
+| **The live app** | `apps/web` | Online at [meet-me-halfway-4ae79.web.app](https://meet-me-halfway-4ae79.web.app). Firebase and Mapbox, no server of its own |
+| **The rebuild** | `apps/meet`, `apps/session`, `apps/fair-point` | Its first version is built and tested, for two people in Israel. Not online |
+
+They share no code that runs and no data. What each part of the rebuild does, and why, is in its own README and in [`docs/designs`](docs/designs).
+
+---
+
+## The rebuild
+
+Two people open one link and get a point that is fair by travel time, driving, cycling or walking. One of them suggests it, or a place near it, and the other agrees.
+
+| Part | What it does | Built with |
+|---|---|---|
+| [`apps/meet`](apps/meet/README.md) | What the two phones show | React 19, MapLibre GL, OpenFreeMap |
+| [`apps/session`](apps/session/README.md) | One object per session: who is in it, where they are, what they agreed on. Someone who drops and comes back is still in it | Cloudflare Workers and Durable Objects |
+| [`apps/fair-point`](apps/fair-point/README.md) | Finds the fair point and the places near it, and stores no location | Python, OSRM, OpenStreetMap |
+
+```mermaid
+graph LR
+    A[Phone 1] <-->|WebSocket| S[apps/session]
+    B[Phone 2] <-->|WebSocket| S
+    S -->|people and modes| F[apps/fair-point]
+```
+
+To run it on your own computer, with Node 22.19 or later and no account or key:
+
+```bash
+npm --prefix apps/meet ci
+npm --prefix apps/session ci
+npm --prefix apps/meet run build
+npm --prefix apps/session run dev   # http://localhost:8787
+```
+
+Without `apps/fair-point` running it shows the middle by distance, says that it is not fair by travel time, and offers no places. `apps/fair-point/README.md` says how to run that part.
+
+---
+
+# The live app
+
+Everything below is about `apps/web`.
+
 **A real-time midpoint PWA for up to 5 participants.** Share a link, stream locations live, find nearby venues, and meet in the middle — all from the browser.
 
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)
 ![Mapbox](https://img.shields.io/badge/Mapbox_GL-3.x-000?logo=mapbox&logoColor=white)
-![Firebase](https://img.shields.io/badge/Firebase-12-FFCA28?logo=firebase&logoColor=black)
+![Firebase](https://img.shields.io/badge/Firebase-13-FFCA28?logo=firebase&logoColor=black)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 <!-- Screenshot / demo GIF placeholder -->
@@ -32,7 +79,7 @@
 - **i18n + RTL** — English, Hebrew with full RTL support via CSS logical properties
 - **PWA** — Installable, offline fallback, service worker caching
 - **Declared execution graph** — the derived pipeline runs as a DAG with cycle detection, per-node circuit breakers, retry and last-known-good degradation ([ARCHITECTURE.md](ARCHITECTURE.md))
-- **344 Unit + Integration Tests** — geo-math, slot allocation, session codes, auth (retry), live session (throttle/stale/expiry), venue ranking, GPS errors, graph runtime, resource policies, page lifecycle
+- **Unit + Integration Tests** — geo-math, slot allocation, session codes, auth (retry), live session (throttle/stale/expiry), venue ranking, GPS errors, graph runtime, resource policies, page lifecycle
 
 ---
 
@@ -108,13 +155,13 @@ nodes carry retry, circuit breaking and last-known-good degradation. See
 | Maps | Mapbox GL JS 3.x (dark-v11 basemap) |
 | Auth | Firebase Anonymous Auth (silent sign-in) |
 | Security | Firebase App Check (reCAPTCHA Enterprise) |
-| Real-time | Firebase 12 Realtime Database |
+| Real-time | Firebase 13 Realtime Database |
 | Routing | Mapbox Directions API with live traffic (client-side) |
 | Venues | Google Places API (New) — optional |
 | Midpoint | Geographic centroid (Cartesian mean on unit sphere); balanced by travel time behind a flag |
 | i18n | i18next — English, Hebrew (full RTL) |
 | Pipeline | Declared DAG + resource combinator (retry / breaker / degrade) |
-| Tests | Vitest + React Testing Library (344 tests) |
+| Tests | Vitest + React Testing Library |
 
 ---
 
@@ -161,7 +208,7 @@ Create a `.env` file at the project root:
 
 ```
 meet-me-halfway/
-├── apps/web/                      # React PWA
+├── apps/web/                      # The live app: React PWA
 │   ├── src/
 │   │   ├── core/dag/                  # execution core: Result, breaker, resource combinator
 │   │   ├── features/live-midpoint/    # Core feature
@@ -176,9 +223,11 @@ meet-me-halfway/
 │   │   └── main.tsx
 │   ├── public/                        # PWA manifest, service worker, icons
 │   └── package.json
+├── apps/meet, session, fair-point # The rebuild, see above
+├── docs/                          # Designs and decisions of the rebuild
 ├── infra/
-│   ├── database.rules.json            # Firebase RTDB security rules
-│   └── firebase.json                  # Firebase Hosting config
+│   └── database.rules.json            # Firebase RTDB security rules
+├── firebase.json                      # Firebase Hosting config
 ├── ARCHITECTURE.md                    # Pipeline topology, resilience, Big-O
 ├── .github/workflows/web.yml          # CI: lint + typecheck + test + build + e2e
 ├── .env.example
@@ -204,7 +253,7 @@ meet-me-halfway/
 
 ```bash
 cd apps/web
-npx vitest run     # 344 unit + integration tests
+npx vitest run     # unit + integration tests
 npm run tsc        # TypeScript strict mode check
 ```
 
