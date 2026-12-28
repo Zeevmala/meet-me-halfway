@@ -14,8 +14,8 @@ from fair_point.keep_out import IN_FORCE, NO_ROUTES, BadKeepOutFile, KeepOut, al
 
 FIXTURES = Path(__file__).with_name("fixtures")
 
-# Inside and outside the line in force: Jerusalem's municipal line, and Latrun's no man's land
-# allowed (the owner, 2026-12-28).
+# Inside and outside the line in force: Jerusalem's municipal line up to the separation barrier,
+# and Latrun's no man's land allowed (the owner, 2026-12-28).
 ALWAYS_INSIDE = {
     "Ramallah": (35.2034, 31.9038),
     "Nablus": (35.2610, 32.2211),
@@ -27,6 +27,8 @@ ALWAYS_INSIDE = {
     "Givat Ze'ev": (35.1680, 31.8620),
     "Modi'in Illit": (35.0420, 31.9330),
     "Canada Park": (34.9930, 31.8410),
+    "Kafr Aqab": (35.2220, 31.8750),
+    "Shuafat camp": (35.2480, 31.8120),
     "Gaza City": (34.4668, 31.5017),
     "Rafah": (34.2500, 31.2900),
 }
