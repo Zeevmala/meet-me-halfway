@@ -23,6 +23,9 @@ import numpy.typing as npt
 from .geo import LonLat, Points
 
 IN_FORCE = Path(__file__).with_name("keep_out.geojson")
+NO_ROUTES = Path(__file__).with_name("no_routes.geojson")
+"""The areas no route may enter: the owner's rule of 2026-12-28, "Never in Gaza". The build takes
+their roads out of the routing data (``closed_roads.py``), so a change here needs a new build."""
 
 Mask = npt.NDArray[np.bool_]
 
@@ -58,7 +61,7 @@ def _polygons(geometry: Mapping[str, Any]) -> list[list[Points]]:
 
 @dataclass(frozen=True)
 class KeepOut:
-    """Areas that no meeting point may lie in."""
+    """Areas that no meeting point may lie in, or that no route may enter."""
 
     name: str
     polygons: tuple[tuple[Points, ...], ...]
@@ -110,13 +113,17 @@ class KeepOut:
 
 @dataclass(frozen=True)
 class Ground:
-    """Where people may be sent. Made by :func:`allowed_ground` only."""
+    """Where people may be sent. Made by :func:`allowed_ground` only.
+
+    ``no_routes`` are the areas without roads in the data. Nobody can be routed from there.
+    """
 
     street_points: Points
     keep_out: KeepOut
+    no_routes: KeepOut
 
 
-def allowed_ground(street_points: Points, keep_out: KeepOut) -> Ground:
+def allowed_ground(street_points: Points, keep_out: KeepOut, no_routes: KeepOut) -> Ground:
     """The street points outside every area to keep out of."""
     allowed: Points = np.asarray(street_points)[~keep_out.contains(street_points)]
-    return Ground(allowed, keep_out)
+    return Ground(allowed, keep_out, no_routes)

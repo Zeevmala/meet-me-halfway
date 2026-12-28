@@ -86,6 +86,7 @@ def places_summary(
         "checks": {
             "places answered": all(row["status"] == 200 for row in rows),
             "enough places": bool(enough),
+            "no place inside the areas": all(row.get("inside", 0) == 0 for row in rows),
             # A second to spare: the answer's seconds are rounded.
             "nobody pays over five minutes": all(
                 seconds <= MAX_ANYONE_PAYS_S + 1.0

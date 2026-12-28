@@ -196,4 +196,4 @@ def open_ground() -> Ground:
     lon = chance.uniform(34.70, 34.91, 120_000)
     lat = chance.uniform(31.95, 32.13, 120_000)
     points = thin_to_lattice(np.column_stack([lon, lat]), 100.0)
-    return Ground(points, KeepOut("none", ()))
+    return Ground(points, KeepOut("none", ()), KeepOut("none", ()))

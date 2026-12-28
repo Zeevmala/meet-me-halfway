@@ -182,7 +182,7 @@ No place in the 92 lists costs anyone more than five minutes. Before the change,
 
 **Why two were missed.** The workflow writes down everything it weighed for each short list, and all eleven short lists with a walker were read. In ten, at most one café, restaurant, bar or mall can be reached within the five minutes, and it was offered. The nearest café is 440 m to 2 km away, and seven of the ten are in Be'er Sheva. The eleventh is the Haifa walk that the walking routes themselves broke. So the lists show what there is, and the lines were set too high: the simulation behind them stood people at bus stops, and the check stands them on any street. The owner was given both figures and told that merging lowers the two goals, and answered "Merge all five" (2026-12-28). So the two lines that were missed are now at what was measured: 68% for a driver and a walker, 58% for two cities. A list that gets shorter still turns the check red.
 
-One list was short for another reason. A cyclist in Haifa was sent 20 minutes around for cafés 100 m from the point, because the bicycle data left out the main street between them. That is mended with the walking routes, in the change after this one.
+One list was short for another reason. A cyclist in Haifa was sent 20 minutes around for cafés 100 m from the point, because the bicycle data left out the main street between them. "Walking and cycling" in `2026-12-26-fair-point-service.md` has the cause and the fix. With it, driving and cycling is at 100%, two walkers at 62%, which holds, and no list is empty in one city. A driver and a walker are at 69%. That line and the two-city one are the two the owner lowered.
 
 ## Defaults
 

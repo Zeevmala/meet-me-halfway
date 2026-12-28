@@ -6,7 +6,21 @@ Status: **proposed, 2026-12-27.** The rule is the owner's (2026-12-27): "the mid
 
 Let K be the areas. No point the service returns lies in K: not a new one, and not the one on the screen when it is sent back as `current`. Suggested places, when they come, keep to it with both their door and their stop on the street. The session's fallback, the middle by distance, needs the same check in `apps/session`.
 
-It is about where the point lies. Someone who stands in K still gets a point, outside it, and a route may pass through K. How often that happens is measured below and is a question for the owner.
+It is about where the point lies. Someone who stands in the West Bank still gets a point, outside it, and a route may pass through there. The owner settled that on 2026-12-28: "Routes can cross". How often it happens is measured below. Gaza has a stricter rule, next.
+
+## No route enters Gaza (added 2026-12-28)
+
+The owner's answer on routes that cross the areas (2026-12-28): "Never in Gaza." So no route, midpoint or suggested place is there, for any way of travelling.
+
+- **How.** `fair_point/no_routes.geojson` holds Gaza, the same ring as in K with its 50 m margin. The data build takes every road in it out of the map before OSRM reads it (`closed_roads.py`). What is not in the data cannot be routed over, whatever is asked. The other way was to mark those roads and ask OSRM to leave them out on each request, which has to be right in every call.
+- **A road that crosses the edge keeps its parts outside.** Leaving such roads out whole would have closed 113 km of road that is not in Gaza, much of it along the fence on the Israeli side. The cut is tested every 10 m along each road, so one that clips a corner between two mapped positions is cut too.
+- **Someone who starts in Gaza gets no midpoint.** The service answers `outside-area` with that person's id, as for anyone outside the map, and the app says "Only Israel is covered for now". Without this rule, a person just inside the line would be moved to the nearest road outside and given a route from there.
+- **A changed area needs a new build.** The file is part of the build's fingerprint, so the workflow builds anew and the service refuses data built with another one. This is unlike K, which is applied at start.
+- **The West Bank is not in this file,** by the owner's choice. Closing it would also close Highway 443, and Highway 1 at Latrun, where 1.7 km of it is on the West Bank side. If that ever changes, its rings go into the same file.
+
+Measured on Israel's data on 2026-12-28 (map data of that week): 16,909 ways reach into Gaza, and 137 parts of them outside it are kept. Of 16,954 places on Gaza's streets, none gets a road there, in any mode. 40 pairs with Gaza between them have a route in every mode, and none of the 120 routes enters. 12 of 12 people inside are refused. No route to any of the 124 points in the point's own check enters.
+
+The rule covers the times and the choice of the point. The way there is shown by the navigation app each person opens, and this service has no say in it.
 
 ## How it is kept
 
@@ -39,7 +53,7 @@ Settled by the owner on 2026-12-28: "Municipal line", and for Kafr Aqab and the 
 1. **East Jerusalem** (70 km²) is allowed, and people there get points near home. Kafr Aqab (1.9 km²) and the Shuafat camp (1.1 km²) are out, because one of the two people could face a checkpoint. For the same reason so are the strips between the barrier and the city line, 1.8 km² in all and nearly empty: that part is a default and not the owner's word. The Mount Scopus enclave, a gap in the Green Line, is simply part of the city.
 2. **The no man's land around Latrun** (50 km²) is allowed. This is a default and not the owner's word. It belongs to neither side of the 1949 line, and Shilat, Lapid, Kfar Ruth, Neve Shalom and part of Maccabim-Re'ut stand in it. The West Bank side of Latrun, with the monastery and Canada Park, stays out.
 3. **When no allowed point is good,** the best allowed point is shown like any other, with each person's trip beside it, and nothing more is said. The numbers below are why. It is far only for people who are themselves inside the areas, and their own trip time already tells them so. When no allowed point can be reached at all, the service answers `no-fair-point` and the app says that it found none.
-4. **Routes through the areas.** Unchanged here. Keeping routes out means building the routing data without those roads.
+4. **Routes through the areas.** Settled on 2026-12-28: never in Gaza, and through the West Bank they may go. See "No route enters Gaza".
 
 South of the city, two slivers of the West Bank (1.5 hectares together) lie between the municipal line and the 1949 line, near Ramat Rachel. They are kept out like the rest.
 
@@ -68,3 +82,4 @@ Map data of this week, the municipal line up to the barrier, through HTTP agains
 - Unit tests on the file, a hole, a shared corner, overlaps, and files that must be refused.
 - A property test: with a square kept out of the middle, for any two people, any modes and any `current`, the point is never in the square and is as good as trying every allowed street point.
 - On Israel's data, in the workflow: no answer lies in K, for the 92 seeded pairs, for 36 more beside and inside the line, and for 24 within a kilometre of it in Jerusalem and around Latrun. The workflow file is unchanged.
+- For Gaza, unit tests on the cut and a small map routed by OSRM in all three modes: the way through is taken before the cut and never after it. On Israel's data, in the workflow: every street point in Gaza is given to OSRM, and none may get a road that is in Gaza; 40 pairs with Gaza between them are routed in each mode, and no route may enter; 12 people in Gaza are all refused; and no route of the 152 pairs may enter.

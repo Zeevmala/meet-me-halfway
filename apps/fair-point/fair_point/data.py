@@ -10,16 +10,17 @@ import numpy as np
 
 from .engine import OsrmTravelTimes, engine_version
 from .geo import Points
-from .keep_out import Ground, KeepOut, allowed_ground
+from .keep_out import NO_ROUTES, Ground, KeepOut, allowed_ground
 from .places import PlaceBook
 
 MANIFEST = "manifest.json"
 STREET_POINTS = "street_points.npy"
 
-PLACE_RULES = "ae9c92b923a7"
-"""A digest of the modules that decide what a place is. ``tests/test_place_rules.py`` fails until
-it matches them. The workflow keeps built data by this file's content, among others, so a changed
-rule always builds new places, and a folder built by other rules does not open."""
+BUILD_RULES = "9929bda32308"
+"""A digest of the files that decide what a place is, how people walk and cycle, and where no
+route may go. ``tests/test_build_rules.py`` fails until it matches them. The workflow keeps built
+data by this file's content, among others, so a changed rule always builds new data, and a folder
+built by other rules does not open."""
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,7 @@ class Manifest:
     street_points: int
     extract_md5: str
     places: int
-    place_rules: str
+    build_rules: str
     overture_release: str | None
 
 
@@ -64,7 +65,7 @@ def open_data(folder: Path, keep_out: KeepOut) -> RoutingData:
     the next start, on whatever data there is.
 
     :raises RuntimeError: when it was written by another OSRM version, whose files this
-        version may misread, or by other rules for places
+        version may misread, or by other rules
     """
     manifest = Manifest(**json.loads((folder / MANIFEST).read_text(encoding="utf-8")))
     if manifest.engine_version != engine_version():
@@ -72,10 +73,10 @@ def open_data(folder: Path, keep_out: KeepOut) -> RoutingData:
             f"data was built with OSRM {manifest.engine_version}, "
             f"this service runs {engine_version()}: build the data again"
         )
-    if manifest.place_rules != PLACE_RULES:
-        raise RuntimeError("the places were built by other rules: build the data again")
+    if manifest.build_rules != BUILD_RULES:
+        raise RuntimeError("the data was built by other rules: build the data again")
     street_points: Points = np.load(folder / STREET_POINTS, mmap_mode="r")
-    ground = allowed_ground(street_points, keep_out)
+    ground = allowed_ground(street_points, keep_out, KeepOut.read(NO_ROUTES))
     if len(ground.street_points) == 0:
         raise RuntimeError("no street is left to meet on")
     return RoutingData(

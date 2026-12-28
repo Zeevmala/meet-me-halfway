@@ -10,7 +10,9 @@ import hmac
 import json
 import logging
 import os
-from collections.abc import Iterable, Mapping
+import re
+import traceback
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -26,13 +28,22 @@ from .data import open_data
 from .engine import TravelTimes
 from .keep_out import IN_FORCE, Ground, KeepOut
 from .places import PlaceBook
-from .search import NoFairPoint, OutsideArea, find_fair_point
+from .search import NoFairPoint, OutsideArea, Person, find_fair_point
 
 if TYPE_CHECKING:
     from _typeshed.wsgi import StartResponse, WSGIApplication, WSGIEnvironment
 
 LOG = logging.getLogger(__name__)
 MIN_TOKEN_LENGTH = 24
+
+_COORDINATE = re.compile(r"\d+\.\d+|\d{6,}")
+"""Degrees, or the whole microdegrees OSRM counts in."""
+
+
+def _without_locations(text: str) -> str:
+    """A traceback names code, but the message in it can come from a library and quote a value."""
+    return _COORDINATE.sub("#", text)
+
 
 _REASONS: Mapping[int, str] = {
     200: "200 OK",
@@ -61,6 +72,16 @@ def _read_body(environ: WSGIEnvironment) -> bytes:
     return body
 
 
+def _refuse_closed(people: Sequence[Person], ground: Ground) -> None:
+    """Nobody is routed from inside an area no route may enter, however near a road outside is.
+
+    :raises OutsideArea: naming the first person who is in one
+    """
+    for person in people:
+        if ground.no_routes.holds((person.lon, person.lat)):
+            raise OutsideArea(person.id)
+
+
 def create_app(
     ground: Ground, times: TravelTimes, places: PlaceBook, data_date: str | None, token: str
 ) -> WSGIApplication:
@@ -76,7 +97,12 @@ def create_app(
         if path == "/healthz":
             if method != "GET":
                 return 405, {"error": "method-not-allowed"}
-            return 200, {"ok": True, "dataDate": data_date, "keepOut": ground.keep_out.name}
+            return 200, {
+                "ok": True,
+                "dataDate": data_date,
+                "keepOut": ground.keep_out.name,
+                "noRoutes": ground.no_routes.name,
+            }
         if path not in {"/v1/fair-point", "/v1/places"}:
             return 404, {"error": "not-found"}
         if method != "POST":
@@ -86,9 +112,11 @@ def create_app(
         try:
             if path == "/v1/places":
                 asked = read_places_request(_read_body(environ))
+                _refuse_closed(asked.people, ground)
                 offers = places.offers(asked.people, asked.point, times)
                 return 200, write_places(asked.people, asked.point, offers, data_date)
             request = read_request(_read_body(environ))
+            _refuse_closed(request.people, ground)
             point = find_fair_point(request.people, ground, times, current=request.current)
         except BadRequest:
             return 400, {"error": "bad-request"}
@@ -102,8 +130,7 @@ def create_app(
         try:
             status, payload = answer(environ)
         except Exception:
-            # The traceback names code, never values, so no location reaches the log.
-            LOG.exception("request failed")
+            LOG.error("request failed\n%s", _without_locations(traceback.format_exc()))
             status, payload = 500, {"error": "internal"}
         body = json.dumps(payload).encode()
         start_response(

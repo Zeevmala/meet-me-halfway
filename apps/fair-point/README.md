@@ -58,10 +58,10 @@ To get an image: run the **Fair point CI** workflow by hand on `main` with "publ
 | --- | --- | --- |
 | 400 | `{"error": "bad-request"}` | The body does not match this format |
 | 401 | `{"error": "unauthorized"}` | Missing or wrong token |
-| 422 | `{"error": "outside-area", "id": "m1"}` | That person is more than 500 m from a road of the map data |
+| 422 | `{"error": "outside-area", "id": "m1"}` | That person is more than 500 m from a road of the map data, or in an area no route may enter (Gaza) |
 | 422 | `{"error": "no-fair-point"}` | No street between them that everyone can reach |
 
-`GET /healthz` answers `{"ok": true, "dataDate": "...", "keepOut": "..."}` once the data is open. It needs no token. `keepOut` is the name of the areas in force (below).
+`GET /healthz` answers `{"ok": true, "dataDate": "...", "keepOut": "...", "noRoutes": "..."}` once the data is open. It needs no token. `keepOut` and `noRoutes` name the areas in force: where no point may be, and where no route may go.
 
 ## Places near the point
 
@@ -101,6 +101,8 @@ docker build -t fair-point . && FAIR_POINT_TOKEN=<secret> ./run-for-check.sh fai
 FAIR_POINT_TOKEN=<secret> python -m fair_point.check accuracy --url http://127.0.0.1:8080 --data data --out accuracy
 ```
 
+On a CI runner `run-for-check.sh` first empties the machine's file cache with `sudo`, so that the container's memory is measured as on a fresh host. Elsewhere it leaves the machine alone, and its memory figures read too low.
+
 ## Layout
 
 ```
@@ -108,6 +110,7 @@ fair_point/
   geo.py            distances and the middle by distance
   keep_out.py       the areas no point may lie in, and the ground left without them
   keep_out.geojson  those areas
+  no_routes.geojson the areas no route may enter
   candidates.py     the middle zone and thinning to a lattice
   fairness.py       the rule: shortest longest trip, a tolerance, then the lowest average
   engine.py         OSRM tables, with how far OSRM moved each place
@@ -117,15 +120,19 @@ fair_point/
   data.py           the data folder and its manifest
   street_points.py  candidates out of an OpenStreetMap extract (build only)
   build_data.py     extract to data folder (build only)
+  closed_roads.py   the extract without the roads no route may use (build only)
+  walk.lua          how people walk, on top of OSRM's own foot profile (build only)
+  cycle.lua         the same for cycling (build only)
+  town_streets.lua  which trunk roads both may use (build only)
   places.py         the places a running service can suggest, and which it offers
   build_places.py   two sources to one list of places (build only)
   place_*.py        kinds, names, merging, sources and stops of places (build only, but for kinds)
-  check.py          accuracy and speed of a running service on real data, and its places
+  check.py          accuracy and speed of a running service on real data, and its places and detours
 ```
 
 ## Data
 
-`build_data` takes the extract from disk and downloads the newest release of Overture Places from its public bucket. A change to the rules for places changes `PLACE_RULES` in `data.py`: `tests/test_place_rules.py` says to what.
+`build_data` takes the extract from disk and downloads the newest release of Overture Places from its public bucket. A change to the rules for places or roads, `no_routes.geojson` included, changes `BUILD_RULES` in `data.py`: `tests/test_build_rules.py` says to what.
 
 Places © OpenStreetMap contributors, Overture Maps Foundation. Overture's part is under CDLA Permissive 2.0, Apache 2.0 (Foursquare) and CC0 (All The Places); merged with OpenStreetMap the list is under ODbL.
 
