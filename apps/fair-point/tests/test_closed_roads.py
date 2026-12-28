@@ -81,8 +81,12 @@ WAYS: dict[int, tuple[list[int], dict[str, str]]] = {
 
 
 @pytest.fixture(scope="module")
-def engines(tmp_path_factory: pytest.TempPathFactory) -> dict[str, OsrmTravelTimes]:
-    folder = tmp_path_factory.mktemp("closed")
+def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("closed")
+
+
+@pytest.fixture(scope="module")
+def engines(folder: Path) -> dict[str, OsrmTravelTimes]:
     whole, cut = folder / "whole.osm.pbf", folder / "cut.osm.pbf"
     with osmium.SimpleWriter(str(whole)) as writer:
         for node, place in NODES.items():
@@ -100,9 +104,9 @@ def engines(tmp_path_factory: pytest.TempPathFactory) -> dict[str, OsrmTravelTim
 
 
 def test_what_is_outside_is_copied_as_it_is(
-    engines: dict[str, OsrmTravelTimes], tmp_path_factory: pytest.TempPathFactory
+    engines: dict[str, OsrmTravelTimes], folder: Path
 ) -> None:
-    (cut,) = Path(tmp_path_factory.getbasetemp()).glob("closed*/cut.osm.pbf")
+    cut = folder / "cut.osm.pbf"
     ways = {
         way.id: ([node.ref for node in way.nodes], dict(way.tags))
         for way in osmium.FileProcessor(str(cut), osmium.osm.WAY)

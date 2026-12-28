@@ -636,7 +636,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     token = os.environ["FAIR_POINT_TOKEN"]
     data = open_data(arguments.data, KeepOut.read(IN_FORCE))
-    pairs = draw_pairs(data.street_points, REGIONS, SEED)
+    routable = ~data.ground.no_routes.contains(data.street_points)
+    pairs = draw_pairs(np.asarray(data.street_points)[routable], REGIONS, SEED)
     first = ask(arguments.url, token, pairs[0].people)
     if arguments.what == "accuracy":
         replies = [(pair, ask(arguments.url, token, pair.people)) for pair in pairs]
