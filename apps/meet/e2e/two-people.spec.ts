@@ -123,53 +123,71 @@ test("pick a place beside the midpoint, and agree on it", async ({
   expect([...dana.errors, ...noa.errors]).toEqual([]);
 });
 
-test("a tap meant for the places never sends the midpoint", async ({
-  browser,
-}) => {
-  let takePlacesAway = (): void => undefined;
-  const { dana, noa } = await bothIn(browser, {
-    onNoa: async (context) => {
-      await context.routeWebSocket(/\/api\/sessions\//, (socket) => {
-        const server = socket.connectToServer();
-        let last = "";
-        server.onMessage((message) => {
-          const text = String(message);
-          if (text.startsWith('{"t":"snapshot"')) last = text;
-          socket.send(message);
+for (const { what, isOpen, left } of [
+  { what: "when the button to them goes", isOpen: false, left: 0 },
+  // Places are left, only not the picked one, which is the first.
+  { what: "when their list closes", isOpen: true, left: 2 },
+]) {
+  test(`a tap meant for the places never sends the midpoint, ${what}`, async ({
+    browser,
+  }) => {
+    let takeAway = (): void => undefined;
+    const { dana, noa } = await bothIn(browser, {
+      onNoa: async (context) => {
+        await context.routeWebSocket(/\/api\/sessions\//, (socket) => {
+          const server = socket.connectToServer();
+          let last = "";
+          server.onMessage((message) => {
+            const text = String(message);
+            if (text.startsWith('{"t":"snapshot"')) last = text;
+            socket.send(message);
+          });
+          takeAway = () => {
+            const snapshot = JSON.parse(last) as { places: unknown[] };
+            const places = left === 0 ? [] : snapshot.places.slice(-left);
+            socket.send(JSON.stringify({ ...snapshot, places }));
+          };
         });
-        takePlacesAway = () =>
-          socket.send(JSON.stringify({ ...JSON.parse(last), places: [] }));
-      });
-    },
+      },
+    });
+    const button = noa.page.getByRole("button", { name: "Places nearby" });
+    const list = noa.page.getByRole("radiogroup");
+    await expect(button).toBeVisible();
+    if (isOpen) {
+      await button.click();
+      await expect(list.getByRole("radio")).toHaveCount(3);
+    }
+    // The finger lands the moment they are gone, where "Meet here" is now.
+    await noa.page.evaluate((isOpen) => {
+      const labelled = (label: string) =>
+        [...document.querySelectorAll("button")].find(
+          ({ textContent }) => textContent === label,
+        );
+      new MutationObserver((_changes, observer) => {
+        const isThere = isOpen
+          ? document.querySelector("[role=radiogroup]") !== null
+          : labelled("Places nearby") !== undefined;
+        if (isThere) return;
+        observer.disconnect();
+        const meetHere = labelled("Meet here");
+        meetHere?.click();
+        document.body.dataset.tapped = String(meetHere !== undefined);
+      }).observe(document.body, { childList: true, subtree: true });
+    }, isOpen);
+    takeAway();
+    await expect(noa.page.locator("body[data-tapped=true]")).toBeAttached();
+    await expect(list).toBeHidden();
+    await expect(button).toHaveCount(left === 0 ? 0 : 1);
+    await noa.page.waitForTimeout(1000);
+    const suggested = dana.page.getByRole("heading", {
+      name: "Noa suggests meeting here",
+    });
+    await expect(suggested).toBeHidden();
+    // And then it works again.
+    await noa.page.getByRole("button", { name: "Meet here" }).click();
+    await expect(suggested).toBeVisible();
   });
-  await expect(
-    noa.page.getByRole("button", { name: "Places nearby" }),
-  ).toBeVisible();
-  // The finger lands the moment the button is gone, where "Meet here" is now.
-  await noa.page.evaluate(() => {
-    const labelled = (label: string) =>
-      [...document.querySelectorAll("button")].find(
-        ({ textContent }) => textContent === label,
-      );
-    new MutationObserver((_changes, observer) => {
-      if (labelled("Places nearby") !== undefined) return;
-      observer.disconnect();
-      labelled("Meet here")?.click();
-      document.body.dataset.tapped = "yes";
-    }).observe(document.body, { childList: true, subtree: true });
-  });
-  takePlacesAway();
-  await expect(noa.page.locator("body[data-tapped]")).toBeAttached();
-  await noa.page.waitForTimeout(1000);
-  await expect(
-    dana.page.getByRole("heading", { name: "Noa suggests meeting here" }),
-  ).toBeHidden();
-  // And then it works again.
-  await noa.page.getByRole("button", { name: "Meet here" }).click();
-  await expect(
-    dana.page.getByRole("heading", { name: "Noa suggests meeting here" }),
-  ).toBeVisible();
-});
+}
 
 test("without a travel-time service the middle is labelled for what it is", async ({
   browser,
