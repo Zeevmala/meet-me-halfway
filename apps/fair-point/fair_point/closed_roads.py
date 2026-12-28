@@ -136,6 +136,8 @@ def open_roads(pbf: Path, out: Path, closed: KeepOut) -> Cut:
             .handler_for_filtered(writer)
         )
         for way in touched:
+            if not isinstance(way, osmium.osm.Way):
+                continue
             for index, refs in enumerate(kept[way.id]):
                 way_id = way.id if index == 0 else new_id
                 new_id += index > 0
