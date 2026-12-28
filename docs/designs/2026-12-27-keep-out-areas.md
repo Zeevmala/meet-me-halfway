@@ -18,6 +18,8 @@ The owner's answer on routes that cross the areas (2026-12-28): "Never in Gaza."
 - **A changed area needs a new build.** The file is part of the build's fingerprint, so the workflow builds anew and the service refuses data built with another one. This is unlike K, which is applied at start.
 - **If the owner says the same for the West Bank,** its rings go into the same file.
 
+Measured on Israel's data on 2026-12-28 (map data of that week): 16,909 ways reach into Gaza, and 137 parts of them outside it are kept. Of 16,954 places on Gaza's streets, none gets a road there, in any mode. 40 pairs with Gaza between them have a route in every mode, and none of the 120 routes enters. 12 of 12 people inside are refused. No route to any of the 124 points in the point's own check enters.
+
 The rule covers the times and the choice of the point. The way there is shown by the navigation app each person opens, and this service has no say in it.
 
 ## How it is kept
