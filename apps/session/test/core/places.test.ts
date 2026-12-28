@@ -272,27 +272,26 @@ describe("suggesting a listed place", () => {
     });
   });
 
-  it("is a bare place on the map when the list no longer has it", () => {
+  it("is refused when the list no longer has it", () => {
     const sim = withPlaces();
+    const { seq } = stateOf(sim);
     for (const message of [
       { lat, lng, placeId: "osm:n2" },
       { lat: lat + 0.001, lng, placeId },
-      { lat, lng },
+      { ...POINT, placeId },
     ]) {
       sim.send("a", { t: "propose", ...message });
-      expect(stateOf(sim).proposal).toMatchObject({
-        venue: null,
-        estimate: null,
-      });
+      expect(sim.last("a")).toEqual({ t: "error", code: "stale-proposal" });
     }
+    expect(stateOf(sim)).toMatchObject({ seq, proposal: null });
   });
 
-  it("is never the point under a place's name", () => {
+  it("is a bare place on the map without an id", () => {
     const sim = withPlaces();
-    sim.send("a", { t: "propose", ...POINT, placeId });
+    sim.send("a", { t: "propose", lat, lng });
     expect(stateOf(sim).proposal).toMatchObject({
       venue: null,
-      estimate: { times: [{ seconds: 2400 }, { seconds: 2460 }] },
+      estimate: null,
     });
   });
 });

@@ -127,6 +127,7 @@ const reached = {
   travelTimePointKeptThroughAFailure: 0,
   proposalOfTheCurrentPoint: 0,
   proposalOfAListedPlace: 0,
+  suggestionNoLongerListedRefused: 0,
   placesListed: 0,
   placesDroppedAsTooLate: 0,
   listGoneWithItsPoint: 0,
@@ -135,6 +136,7 @@ const reached = {
   memberCrowdedOut: 0,
   endedForEveryone: 0,
   answerInAnAreaRefused: 0,
+  suggestionInAnAreaRefused: 0,
   noStandInWhereItMayNotBe: 0,
 };
 
@@ -304,6 +306,20 @@ function transition(
       }
       return null;
     case "propose": {
+      if (inTheWest(message)) {
+        reached.suggestionInAnAreaRefused += 1;
+        return "stale-proposal";
+      }
+      const listed = m.listed?.place;
+      const isListed =
+        listed !== undefined &&
+        listed.id === message.placeId &&
+        listed.lat === message.lat &&
+        listed.lng === message.lng;
+      if (message.placeId !== undefined && !isListed) {
+        reached.suggestionNoLongerListedRefused += 1;
+        return "stale-proposal";
+      }
       m.seq += 1;
       const isThePoint =
         m.meeting !== null &&
@@ -311,12 +327,6 @@ function transition(
         m.meeting.lat === message.lat &&
         m.meeting.lng === message.lng;
       if (isThePoint) reached.proposalOfTheCurrentPoint += 1;
-      const listed = m.listed?.place;
-      const isListed =
-        listed !== undefined &&
-        listed.id === message.placeId &&
-        listed.lat === message.lat &&
-        listed.lng === message.lng;
       if (isListed) reached.proposalOfAListedPlace += 1;
       m.proposal = {
         id: `p${m.seq}`,

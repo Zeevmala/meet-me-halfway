@@ -73,6 +73,21 @@ Map data of 2026-12-26, the placeholder line, through HTTP against the container
 - Two of the 36 pairs near the line got no point. One place was more than 500 m from a road a car may use, and one had no road to any allowed place.
 - The 24 minutes are a walk from the north of East Jerusalem, which is inside this placeholder.
 
+## In the session (added 2026-12-28)
+
+`apps/session` reads both files as they are when it starts, and does not start with a bad one. So there is one line and not two. It uses them here:
+
+| When | What the session does |
+| --- | --- |
+| The service can't answer, and the middle by distance lies in K | No point: `{ kind: "none", reason: "not-yet" }`. The phones say "No midpoint yet", and the service is asked again after 30 s, as after any failure. The middle is never moved to the edge of K: without routing nobody can say that such a place can be reached |
+| The service answers with a point in K | The same as no answer. The service keeps to K itself, so this is a second look |
+| The service can't answer, and someone stands where no route may go | No point: `outside-area` with that person's id, which is what the service would say. This goes before a travel-time point held from earlier, because that person has no way to it any more |
+| A stored session is read back after a new line came into force | A midpoint, a suggestion or an agreed place that K now covers is forgotten, and the service is asked afresh |
+
+`not-yet` is a new reason in the snapshot. Nothing is deployed, so protocol version 1 is extended in place, as before. Two people with no middle at all, on opposite sides of the globe, still get `no-fair-point`.
+
+**Nobody can suggest a place in K,** by a late tap on a point that is gone or by naming a place of their own. The session refuses it, the phone shows what is on offer now, and nobody else sees it. Today's screens only offer the midpoint, so this takes nothing away.
+
 ## Checks
 
 - Unit tests on the file, a hole, a shared corner, overlaps, and files that must be refused.

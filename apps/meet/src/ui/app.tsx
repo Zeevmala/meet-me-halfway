@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -207,10 +208,24 @@ function SessionSheet({
   const picked = offers.find(({ place }) => place.id === pick) ?? null;
   // It then closes under a finger that may be on its way to a button, and
   // another button is there now. So for a moment nothing can be pressed.
-  const isSettling = pick !== null && picked === null;
+  const hasClosed = pick !== null && picked === null;
+  // The same goes for the button that opens it: "Meet here" grows into its place.
+  const isOnPoint = shown.screen === "meet" && shown.status.kind === "point";
+  const hasButton = isOnPoint && offers.length > 0;
+  const hadButton = useRef(false);
+  const [hasLostButton, setLostButton] = useState(false);
+  // Before the screen is drawn, so that no tap comes in between.
+  useLayoutEffect(() => {
+    if (hadButton.current && !hasButton && isOnPoint) setLostButton(true);
+    hadButton.current = hasButton;
+  }, [hasButton, isOnPoint]);
+  const isSettling = hasClosed || hasLostButton;
   useEffect(() => {
     if (!isSettling) return;
-    const timer = setTimeout(() => setPick(null), SETTLE_MS);
+    const timer = setTimeout(() => {
+      setPick(null);
+      setLostButton(false);
+    }, SETTLE_MS);
     return () => clearTimeout(timer);
   }, [isSettling]);
   const meeting = useRef<HTMLDivElement>(null);

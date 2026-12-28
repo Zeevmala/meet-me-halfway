@@ -123,6 +123,54 @@ test("pick a place beside the midpoint, and agree on it", async ({
   expect([...dana.errors, ...noa.errors]).toEqual([]);
 });
 
+test("a tap meant for the places never sends the midpoint", async ({
+  browser,
+}) => {
+  let takePlacesAway = (): void => undefined;
+  const { dana, noa } = await bothIn(browser, {
+    onNoa: async (context) => {
+      await context.routeWebSocket(/\/api\/sessions\//, (socket) => {
+        const server = socket.connectToServer();
+        let last = "";
+        server.onMessage((message) => {
+          const text = String(message);
+          if (text.startsWith('{"t":"snapshot"')) last = text;
+          socket.send(message);
+        });
+        takePlacesAway = () =>
+          socket.send(JSON.stringify({ ...JSON.parse(last), places: [] }));
+      });
+    },
+  });
+  await expect(
+    noa.page.getByRole("button", { name: "Places nearby" }),
+  ).toBeVisible();
+  // The finger lands the moment the button is gone, where "Meet here" is now.
+  await noa.page.evaluate(() => {
+    const labelled = (label: string) =>
+      [...document.querySelectorAll("button")].find(
+        ({ textContent }) => textContent === label,
+      );
+    new MutationObserver((_changes, observer) => {
+      if (labelled("Places nearby") !== undefined) return;
+      observer.disconnect();
+      labelled("Meet here")?.click();
+      document.body.dataset.tapped = "yes";
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  takePlacesAway();
+  await expect(noa.page.locator("body[data-tapped]")).toBeAttached();
+  await noa.page.waitForTimeout(1000);
+  await expect(
+    dana.page.getByRole("heading", { name: "Noa suggests meeting here" }),
+  ).toBeHidden();
+  // And then it works again.
+  await noa.page.getByRole("button", { name: "Meet here" }).click();
+  await expect(
+    dana.page.getByRole("heading", { name: "Noa suggests meeting here" }),
+  ).toBeVisible();
+});
+
 test("without a travel-time service the middle is labelled for what it is", async ({
   browser,
 }) => {

@@ -22,15 +22,15 @@ Protocol version 1 is extended in place, as before: `snapshot.places`, `propose.
 
 ## Suggesting a place
 
-The phone sends the place's coordinates and its `id`. The object fills in what it is and what it costs from its own list, and only when both match: the list may have changed under the finger, and then the suggestion is a bare point on the map, never another place's name.
+The phone sends the place's coordinates and its `id`. The object fills in what it is and what it costs from its own list, and only when both match: the list may have changed under the finger, and then the suggestion is refused. The other person is never asked about a spot without a name, its minutes and its street. The phone shows what is on offer now.
 
-**The minutes are the point's own plus what the place adds.** The point's times are asked for again as people move, and the list's are not. So Noa sees her time from where she is now.
+**The minutes are the point's own plus what the place adds.** The point's times are asked for again as people move, and what a place adds is not. So the minutes to a place are exact when the list comes, and drift for someone who has moved far while the point stayed where it was. A new point brings a new list.
 
 ## On the screen
 
 - The button is on the midpoint's own screen only, and only when there is something behind it.
 - The list replaces the sheet, with the first place picked. "Back to the midpoint" is always there. The map moves in to the midpoint and the places. They are dots, and the picked one is larger. The midpoint's mark never moves to a place that is only picked.
-- When the picked place is no longer offered, the list closes. For 0.6 s after that no button takes a tap, because a finger on its way to one would find another there.
+- When the picked place is no longer offered, the list closes. For 0.6 s after that no button takes a tap, because a finger on its way to one would find another there. The same goes for "Places nearby" when it goes and "Meet here" takes its room.
 - A place is called by its English name. Without one it is what it is and what the sign says ("Café · קפה נחת"), or else only what it is ("Bench").
 - "No extra time" is under half a minute for everyone. Otherwise it says who pays: "+3 min for Noa". A shorter trip for one person isn't mentioned.
 - "Look it up" opens Google Maps, which has the opening hours, the photos and the opinions this app doesn't.
@@ -52,3 +52,16 @@ The midpoint's "Near Sarona Gardens" used to take the nearest name, however far.
 
 - Pull request 143 gives it places. Without it the service answers 404, and the app is as it was, with no button.
 - Pull request 151 (areas no midpoint may be in) reads the points. The service keeps places out of the same areas, by door and by stop, and the session looks at each a second time: one that lies inside is not listed, and a stored one that a new version of the areas covers is forgotten.
+
+## Challenges (design-skeptic, 2026-12-28)
+
+1. **The first place, already picked, can be the worst one for the person with the shorter trip.** The service orders places and limits them to five minutes by how much the longest trip grows (`apps/fair-point/fair_point/places.py`). With a driver at 25 minutes and a walker at 5, a café that costs the walker 16 more came first, on made-up inputs.
+   - Resolution: _open_. The rule is the service's and goes with pull request 143, which has been told. The list shows whose trip grows either way.
+2. **A suggestion can be agreed inside the areas no point may be in.** A late tap on a point that new areas cover was not checked.
+   - Resolution: changed. The session refuses every suggestion there, and forgets a stored one (pull request 151).
+3. **A late tap on a café asks the other person to agree to a nameless spot with no minutes.** When the list had changed, the suggestion became a bare point.
+   - Resolution: changed. It is refused, and the phone shows the new list or the new point.
+4. **Old extras are added to new times.** The point can stay while the person with the shorter trip moves a long way, and the list is asked for once for each point.
+   - Resolution: kept, and the sentence that claimed more is corrected. Two people agree before they set out, a point goes once it is no longer fair, and a list that changes under the finger is worse than minutes that drift.
+5. **"Meet here" grows into the space where "Places nearby" was.** A tap meant for the list then sends a suggestion.
+   - Resolution: changed. The guard of 0.6 s covers it too.
