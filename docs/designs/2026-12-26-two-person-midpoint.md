@@ -106,7 +106,7 @@ The upgrade's 404 is invisible to a browser (a failed WebSocket has no status), 
 | | |
 | --- | --- |
 | Tiles | OpenFreeMap's public server, OpenMapTiles schema |
-| Style | Ours, `src/map/style.ts`, dark, English labels first (`name:en`, then `name:latin`, then `name`). Labels are drawn with the phone's own font, so no font files are fetched |
+| Style | Ours, `src/map/style.ts`, dark, English labels first (`name:en`, then a `name` written in Latin letters, and otherwise none, since 2026-12-28: `name:latin` is Hebrew spelled out by a machine, without its vowels). Labels are drawn with the phone's own font, so no font files are fetched |
 | Licence | Data © OpenStreetMap contributors (ODbL), schema © OpenMapTiles (CC BY). Both are credited on the map |
 | Cost | None. No key and no published request limit |
 | Risk | Donation-funded, no uptime promise, "may discontinue it at any time without notice" (its terms, read 2026-12-26) |
