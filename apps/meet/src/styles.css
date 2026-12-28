@@ -1,7 +1,7 @@
 :root {
   color-scheme: dark;
   --land: #0d1118;
-  --panel: rgb(18 23 33 / 0.94);
+  --panel: #121721;
   --raised: #1d2432;
   --raised-more: #273043;
   --line: rgb(255 255 255 / 0.09);
@@ -48,6 +48,7 @@ body {
 .map {
   position: fixed;
   inset: 0;
+  font-family: inherit;
   background: var(--land);
 }
 
@@ -64,8 +65,6 @@ body {
   gap: 16px;
   padding: 22px 20px calc(14px + env(safe-area-inset-bottom));
   background: var(--panel);
-  backdrop-filter: blur(28px) saturate(1.5);
-  -webkit-backdrop-filter: blur(28px) saturate(1.5);
   border-top: 1px solid var(--line);
   border-radius: var(--round) var(--round) 0 0;
   box-shadow: 0 -12px 40px rgb(0 0 0 / 0.45);
@@ -96,6 +95,16 @@ h1 {
   margin-top: 6px;
   color: var(--quiet);
   text-wrap: pretty;
+}
+
+.where {
+  margin-top: 6px;
+  font-weight: 560;
+  text-wrap: pretty;
+}
+
+.where + .lead {
+  margin-top: 2px;
 }
 
 .waiting {
@@ -417,7 +426,9 @@ input.link {
 }
 
 .target.is-agreed {
-  background: #fff;
+  background: #fff
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230d1118' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.8 4.6 4.6L19 7.4'/%3E%3C/svg%3E")
+    center / 22px no-repeat;
 }
 
 @keyframes arrive {
@@ -454,8 +465,53 @@ input.link {
   }
 }
 
-@media (prefers-reduced-transparency: reduce) {
+/* A phone with its browser's bars showing: the map needs the room more. */
+@media (max-height: 740px) and (max-width: 719px) {
   .sheet {
-    background: #121721;
+    gap: 10px;
+    padding-top: 16px;
+    padding-bottom: calc(4px + env(safe-area-inset-bottom));
+  }
+
+  h1 {
+    font-size: 21px;
+  }
+
+  .where,
+  .lead {
+    margin-top: 2px;
+    font-size: 15px;
+  }
+
+  .where + .lead {
+    margin-top: 0;
+  }
+
+  .people li {
+    min-height: 38px;
+  }
+
+  .primary,
+  .secondary {
+    min-height: 46px;
+  }
+
+  .modes {
+    padding: 2px;
+  }
+
+  .ways-out {
+    margin-top: -6px;
+  }
+
+  .person {
+    width: 34px;
+    height: 34px;
+    font-size: 15px;
+  }
+
+  .target {
+    width: 30px;
+    height: 30px;
   }
 }

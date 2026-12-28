@@ -16,13 +16,18 @@ import { FrameIcon } from "./icons";
 import { MeetSheet } from "./meet";
 import { useScreenOn } from "./screen-on";
 
+/** With no answer from the session, the map is there all the same after this. */
+const MAP_AT_LATEST_MS = 4000;
+
 const EMPTY: SceneContent = { people: [], target: null };
 
-/** The map behind everything. Its code is loaded after the sheet is on screen. */
+/** The map behind everything. Its code is large, and is loaded once the sheet says something. */
 function MapStage({
+  wanted,
   content,
   sheet,
 }: {
+  readonly wanted: boolean;
   readonly content: SceneContent;
   readonly sheet: HTMLElement | null;
 }) {
@@ -32,6 +37,7 @@ function MapStage({
   const [following, setFollowing] = useState(true);
 
   useEffect(() => {
+    if (!wanted) return;
     let gone = false;
     let made: Scene | null = null;
     import("../map/scene")
@@ -45,7 +51,7 @@ function MapStage({
       gone = true;
       made?.destroy();
     };
-  }, []);
+  }, [wanted]);
 
   useEffect(() => {
     if (scene === null || sheet === null) return;
@@ -170,11 +176,14 @@ function useView(session: OpenSession): View {
 
 function SessionSheet({
   session,
+  onOpened,
   onContent,
   onRestart,
   onRejoin,
 }: {
   readonly session: OpenSession;
+  /** The session has said what is in it, or that there is none. */
+  readonly onOpened: () => void;
   readonly onContent: (content: SceneContent) => void;
   readonly onRestart: () => void;
   readonly onRejoin: () => void;
@@ -182,6 +191,10 @@ function SessionSheet({
   const shown = useView(session);
   const location = session.locator.getState();
   const isIn = shown.screen === "meet";
+  const isOpen = shown.screen !== "connecting";
+  useEffect(() => {
+    if (isOpen) onOpened();
+  }, [isOpen, onOpened]);
 
   useEffect(() => {
     onContent(
@@ -275,6 +288,15 @@ export function App() {
     };
   }, [code, key, attempt]);
 
+  // A shared link's first screen needs an answer from the session. On a slow
+  // network the map would take the line from it.
+  const [opened, setOpened] = useState(false);
+  const onOpened = useCallback(() => setOpened(true), []);
+  useEffect(() => {
+    const timer = setTimeout(onOpened, code === null ? 0 : MAP_AT_LATEST_MS);
+    return () => clearTimeout(timer);
+  }, [code, onOpened]);
+
   const start = async (name: string, mode: TravelMode) => {
     setStarting("busy");
     const created = await createSession(name, mode);
@@ -294,7 +316,7 @@ export function App() {
 
   return (
     <>
-      <MapStage content={content} sheet={sheet} />
+      <MapStage wanted={opened} content={content} sheet={sheet} />
       <main className="sheet" ref={setSheet}>
         {address === null ? (
           <StartSheet
@@ -312,6 +334,7 @@ export function App() {
           <SessionSheet
             key={attempt}
             session={session}
+            onOpened={onOpened}
             onContent={setContent}
             onRestart={restart}
             onRejoin={rejoin}

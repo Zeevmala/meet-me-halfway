@@ -4,7 +4,7 @@ import { directionsTo } from "../directions";
 import type { LocationState } from "../location/locator";
 import { INVITATION, whatsAppUrl } from "../session/address";
 import type { ClientMessage } from "../session/protocol";
-import type { MeetView, Person, Status } from "../view";
+import type { MeetView, Person, Status, Target } from "../view";
 import { LinkIcon, ModeIcon } from "./icons";
 import { ModePicker } from "./mode-picker";
 
@@ -84,6 +84,41 @@ function words(
         text: "Travel times aren't available right now. This keeps trying by itself.",
       };
   }
+}
+
+const ASK_AGAIN_MS = [3000, 10_000, 30_000];
+
+/** What the target's surroundings are called, once that is known. Null until then, and where nothing is near. */
+function useNearby(target: Target | null): string | null {
+  const [found, setFound] = useState<{ at: string; name: string | null }>();
+  const at = target === null ? null : `${target.lat},${target.lng}`;
+  useEffect(() => {
+    if (at === null) return;
+    const [lat = 0, lng = 0] = at.split(",").map(Number);
+    let stale = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = (attempt: number): void => {
+      // Loaded late, like the map: the first screen needs neither.
+      import("../map/nearby")
+        .then(({ nearby }) => nearby({ lat, lng }))
+        .then(
+          (name) => {
+            if (!stale) setFound({ at, name });
+          },
+          () => {
+            const wait = ASK_AGAIN_MS[attempt];
+            if (stale || wait === undefined) return;
+            timer = setTimeout(() => ask(attempt + 1), wait);
+          },
+        );
+    };
+    ask(0);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [at]);
+  return found !== undefined && found.at === at ? found.name : null;
 }
 
 function PersonRow({ person }: { readonly person: Person }) {
@@ -257,6 +292,7 @@ export function MeetSheet({
 }) {
   const { status, people, online } = view;
   const { title, text } = words(status, view);
+  const near = useNearby(view.target);
   const me = people.find(({ isMe }) => isMe);
   const act = (label: string, message: ClientMessage, main = false) => (
     <button
@@ -351,6 +387,7 @@ export function MeetSheet({
     <>
       <header aria-live="polite">
         <h1>{title}</h1>
+        {near !== null && <p className="where">Near {near}</p>}
         {text !== null && <p className="lead">{text}</p>}
       </header>
       <ul className="people" aria-label="Who's here">
