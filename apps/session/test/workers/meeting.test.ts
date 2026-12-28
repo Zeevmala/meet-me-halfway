@@ -8,10 +8,12 @@ import type { Snapshot } from "../../src/core/types";
 import {
   connect,
   createSession,
+  dial,
   join,
-  request,
+  NOTHING_HERE,
   resume,
-  socketPath,
+  token,
+  turnedAway,
 } from "./client";
 
 const TEL_AVIV = { lat: 32.0853, lng: 34.7818, accuracyM: 12 };
@@ -167,23 +169,20 @@ describe("the fair point", () => {
 describe("the link's secret", () => {
   it("opens the session, and a wrong one looks like no session at all", async () => {
     const link = await createSession();
-    const status = async (path: string) => (await request(path)).status;
+    expect((await connect(link)).hello.roster).toEqual([]);
     const wrong = { ...link, key: "A".repeat(22) };
-    expect(await status(`/api/sessions/${link.code}?k=${link.key}`)).toBe(204);
-    expect(await status(`/api/sessions/${link.code}?k=${wrong.key}`)).toBe(404);
-    expect(await status(`/api/sessions/${link.code}`)).toBe(404);
-    expect(await status(`/api/sessions/ZZZZZZ?k=${link.key}`)).toBe(404);
+    expect(await turnedAway(wrong)).toEqual(NOTHING_HERE);
+    expect(await turnedAway({ ...link, key: "" })).toEqual(NOTHING_HERE);
+    expect(await turnedAway({ ...link, code: "ZZZZZZ" })).toEqual(NOTHING_HERE);
+  });
 
-    const upgrade = { headers: { Upgrade: "websocket" } };
-    for (const path of [
-      socketPath(wrong),
-      `/api/sessions/${link.code}/ws`,
-      socketPath({ ...link, code: "ZZZZZZ" }),
-    ]) {
-      const response = await request(path, upgrade);
-      expect(response.status).toBe(404);
-      expect(response.webSocket).toBeNull();
-    }
+  it("comes first: nothing else is listened to before it", async () => {
+    const link = await createSession();
+    const client = await dial(link);
+    client.send({ t: "join", token: token(1), name: "Dana" });
+    expect(await client.closed()).toBe(NOTHING_HERE.code);
+    expect(client.messages).toEqual(NOTHING_HERE.said);
+    expect((await connect(link)).hello.roster).toEqual([]);
   });
 
   it("is never in what a phone is sent", async () => {

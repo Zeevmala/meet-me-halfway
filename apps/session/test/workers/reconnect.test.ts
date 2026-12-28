@@ -11,15 +11,22 @@ import {
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { CLOSE, type SessionState, type Snapshot } from "../../src/core/types";
+import {
+  CLOSE,
+  LIMITS,
+  type SessionState,
+  type Snapshot,
+} from "../../src/core/types";
 import {
   connect,
   createSession,
+  NOTHING_HERE,
   join,
   request,
   resume,
   socketPath,
   token,
+  turnedAway,
   type Link,
 } from "./client";
 
@@ -52,22 +59,17 @@ describe("the Worker's routes", () => {
   });
 
   it("refuses what is not a route", async () => {
-    expect((await request("/")).status).toBe(404);
+    expect((await request("/api/nothing")).status).toBe(404);
     expect((await request("/api/sessions")).status).toBe(405);
     expect((await request("/api/sessions/abc/ws")).status).toBe(400);
     const link = await createSession();
     expect((await request(socketPath(link))).status).toBe(426);
   });
 
-  it("answers 404 for a code nobody created, before any socket exists", async () => {
-    const response = await request(
-      `/api/sessions/ZZZZZZ/ws?k=${"A".repeat(22)}`,
-      {
-        headers: { Upgrade: "websocket" },
-      },
-    );
-    expect(response.status).toBe(404);
-    expect(response.webSocket).toBeNull();
+  it("has no route that says whether a session exists", async () => {
+    const { code } = await createSession();
+    expect((await request(`/api/sessions/${code}`)).status).toBe(404);
+    expect((await request("/api/sessions/ZZZZZZ")).status).toBe(404);
   });
 });
 
@@ -157,6 +159,42 @@ describe("a session with two people", () => {
     expect(seen.members[1]).toMatchObject({ name: "Noa", connected: true });
   });
 
+  it("lets someone back in past sixteen sockets that nobody closed", async () => {
+    const { link, dana, noa } = await twoPeople();
+    // Two are open. The rest are what lost networks leave behind.
+    for (let i = 2; i < LIMITS.connections; i++) await connect(link);
+    // Dana's page is alive and says so. Noa's phone has gone silent.
+    const pong = dana.client.nextPong();
+    dana.client.sendRaw("ping");
+    await pong;
+
+    const back = await resume(link, 2);
+    expect(back.welcome.memberId).toBe(noa.memberId);
+    expect(await noa.client.closed()).toBe(CLOSE.crowdedOut);
+    expect(dana.client.closeCode).toBeNull();
+    expect(back.welcome.snapshot.members).toMatchObject([
+      { name: "Dana", connected: true, position: TEL_AVIV },
+      { name: "Noa", connected: true, position: HAIFA },
+    ]);
+  });
+
+  // This runtime drops a closed socket from its list at once, so the mark that
+  // `close` leaves on one is not what passes here. Cloudflare's may keep it.
+  it("does not take a socket it closed for a live one after an eviction", async () => {
+    const { link, dana, noa } = await twoPeople();
+    const pong = dana.client.nextPong();
+    dana.client.sendRaw("ping");
+    await pong;
+    for (let i = 2; i <= LIMITS.connections; i++) await connect(link);
+    expect(await noa.client.closed()).toBe(CLOSE.crowdedOut);
+    await evictDurableObject(stubFor(link));
+    const back = await resume(link, 1);
+    expect(back.welcome.snapshot.members).toMatchObject([
+      { name: "Dana", connected: true },
+      { name: "Noa", connected: false },
+    ]);
+  });
+
   it("removes a member only when they leave, and tells them", async () => {
     const { link, dana, noa } = await twoPeople();
     noa.client.send({ t: "leave" });
@@ -177,6 +215,23 @@ describe("a session with two people", () => {
       state.storage.get<SessionState>("session"),
     );
     expect(JSON.stringify(record)).not.toContain(token(2));
+  });
+
+  it("ends for everyone when one of them says so, and keeps nothing", async () => {
+    const { link, dana, noa } = await twoPeople();
+    dana.client.send({ t: "end" });
+    await noa.client.take("ended");
+    await dana.client.take("ended");
+    expect(await noa.client.closed()).toBe(CLOSE.ended);
+    const left = await runInDurableObject(
+      stubFor(link),
+      async (_object, state) => ({
+        keys: (await state.storage.list()).size,
+        alarm: await state.storage.getAlarm(),
+      }),
+    );
+    expect(left).toEqual({ keys: 0, alarm: null });
+    expect(await turnedAway(link)).toEqual(NOTHING_HERE);
   });
 
   it("answers a binary frame and garbage with an error and carries on", async () => {
@@ -306,9 +361,6 @@ describe("eviction, crash and expiry", () => {
       alarm: await state.storage.getAlarm(),
     }));
     expect(left).toEqual({ keys: 0, alarm: null });
-    const response = await request(socketPath(link), {
-      headers: { Upgrade: "websocket" },
-    });
-    expect(response.status).toBe(404);
+    expect(await turnedAway(link)).toEqual(NOTHING_HERE);
   });
 });

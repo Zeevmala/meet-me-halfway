@@ -9,7 +9,8 @@
  * value and does no I/O, so every order of inputs can be replayed in a test.
  *
  * The rule it exists to keep: a member is removed only by a `leave` sent on a
- * connection bound to that member, or by the session's expiry.
+ * connection bound to that member, by an `end` from any member, which ends the
+ * session for everyone, or by the session's expiry.
  */
 import { sphericalMiddle } from "./geo";
 import { heldPoint, originsOf, samePeople } from "./meeting";
@@ -43,7 +44,12 @@ export interface StepEnv {
 
 export type Input =
   | { readonly kind: "create"; readonly code: string; readonly key: string }
-  | { readonly kind: "open"; readonly conn: string }
+  /** `quietest` is the connection not heard from for the longest. It makes room when the session holds all it may. */
+  | {
+      readonly kind: "open";
+      readonly conn: string;
+      readonly quietest?: string | null;
+    }
   /** `data` is the text frame as received; null stands for a binary frame. */
   | {
       readonly kind: "message";
@@ -146,11 +152,11 @@ export function step(runtime: Runtime, input: Input, env: StepEnv): Output {
     return create(runtime, input.code, input.key, env.now);
   if (state === null) return withoutSession(runtime, input);
   if (input.kind === "expire" || env.now >= state.expiresAt)
-    return expire(runtime);
+    return finish(runtime, "expired");
   const live = { state, bindings: runtime.bindings };
   switch (input.kind) {
     case "open":
-      return open(live, input.conn);
+      return open(live, input.conn, input.quietest ?? null, env.now);
     case "message":
       return message(live, input.conn, input.data, env.now);
     case "close":
@@ -181,7 +187,7 @@ function create(
 ): Output {
   const ended =
     runtime.state !== null && now >= runtime.state.expiresAt
-      ? expire(runtime)
+      ? finish(runtime, "expired")
       : null;
   if (runtime.state !== null && ended === null) {
     return { ...unchanged(runtime), created: false };
@@ -220,34 +226,31 @@ function withoutSession(runtime: Runtime, input: Input): Output {
   };
 }
 
-function expire(runtime: Runtime): Output {
+/** The session is over: everyone is told, and nothing of it is kept. */
+function finish(runtime: Runtime, how: "expired" | "ended"): Output {
   const conns = [...runtime.bindings.keys()];
   return {
     runtime: NO_SESSION,
-    send: conns.map((conn) => ({ conn, message: { t: "expired" } })),
+    send: conns.map((conn) => ({ conn, message: { t: how } })),
     close: conns.map((conn) => ({
       conn,
-      code: CLOSE.expired,
-      reason: "session expired",
+      code: CLOSE[how],
+      reason: `session ${how}`,
     })),
     persist: false,
     wipe: runtime.state !== null,
   };
 }
 
-function open(live: Live, conn: string): Output {
+function open(
+  live: Live,
+  conn: string,
+  quietest: string | null,
+  now: number,
+): Output {
   if (live.bindings.has(conn)) return unchanged(live);
   if (live.bindings.size >= LIMITS.connections) {
-    return {
-      ...refuse(live, conn, "too-many-connections"),
-      close: [
-        {
-          conn,
-          code: CLOSE.tooManyConnections,
-          reason: "too many connections",
-        },
-      ],
-    };
+    return openInPlaceOf(live, conn, quietest, now);
   }
   const bindings = new Map(live.bindings).set(conn, null);
   const hello: ServerMessage = {
@@ -257,6 +260,39 @@ function open(live: Live, conn: string): Output {
     full: live.state.members.length >= LIMITS.members,
   };
   return unchanged({ state: live.state, bindings }, [{ conn, message: hello }]);
+}
+
+/**
+ * A phone that lost its network leaves a socket behind that nobody closes. So
+ * someone who comes back is never turned away for want of room: the connection
+ * heard from longest ago goes, and its member stays.
+ */
+function openInPlaceOf(
+  live: Live,
+  conn: string,
+  quietest: string | null,
+  now: number,
+): Output {
+  const [oldest] = live.bindings.keys();
+  const gone =
+    quietest !== null && live.bindings.has(quietest) ? quietest : oldest;
+  if (gone === undefined) return unchanged(live);
+  const without = close(live, gone, now);
+  const { state, bindings } = without.runtime;
+  if (state === null) return without;
+  const opened = open({ state, bindings }, conn, null, now);
+  return {
+    ...opened,
+    send: [...without.send, ...opened.send],
+    close: [
+      {
+        conn: gone,
+        code: CLOSE.crowdedOut,
+        reason: "a newer connection took its place",
+      },
+    ],
+    persist: without.persist,
+  };
 }
 
 /**
@@ -277,11 +313,17 @@ function changed(
   farewell: readonly Outgoing[] = [],
 ): Output {
   // A point is for the people who are placed. With fewer than two it is gone.
-  const placed = originsOf(state).length >= 2;
+  const origins = originsOf(state);
+  const placed = origins.length >= 2;
+  // The last question holds places, and nobody's place outlives their leaving.
+  const gone = state.asked?.origins.some(
+    ({ id }) => !origins.some((origin) => origin.id === id),
+  );
   const runtime: Runtime = {
     state: {
       ...state,
-      ...(placed ? {} : { meeting: null, asked: null }),
+      ...(placed ? {} : { meeting: null }),
+      ...(placed && gone !== true ? {} : { asked: null }),
       seq: state.seq + 1,
     },
     bindings,
@@ -554,6 +596,8 @@ function act(
         {
           ...state,
           proposal: null,
+          // Nothing is looked for until it is unlocked, and it holds places.
+          asked: null,
           destination: {
             lat: proposal.lat,
             lng: proposal.lng,
@@ -576,6 +620,8 @@ function act(
     case "unlock":
       if (state.destination === null) return unchanged(live);
       return changed({ ...state, destination: null }, bindings, now);
+    case "end":
+      return finish(live, "ended");
     case "leave": {
       const theirs = [...bindings]
         .filter(([, memberId]) => memberId === member.id)

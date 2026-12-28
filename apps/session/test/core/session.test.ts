@@ -67,16 +67,27 @@ describe("opening a connection", () => {
     expect(sim.lastSnapshot("c")).toBeUndefined();
   });
 
-  it("refuses a seventeenth connection", () => {
+  it("makes room for a seventeenth connection by closing the quietest, and loses nobody", () => {
+    const { sim, noa } = twoPeople();
+    for (let i = 2; i < LIMITS.connections; i++) sim.open(`c${i}`);
+    sim.open("extra", "b");
+    expect(sim.last("extra")).toMatchObject({ t: "hello" });
+    expect(sim.closed.get("b")?.code).toBe(CLOSE.crowdedOut);
+    expect(sim.runtime.bindings.size).toBe(LIMITS.connections);
+    expect(sim.lastSnapshot("a")?.members[1]).toMatchObject({
+      id: noa,
+      connected: false,
+    });
+    sim.send("extra", { t: "resume", token: token(2) });
+    expect(sim.last("extra")).toMatchObject({ t: "welcome", memberId: noa });
+  });
+
+  it("closes the oldest connection when it isn't told which is quietest", () => {
     const sim = new Sim();
     for (let i = 0; i < LIMITS.connections; i++) sim.open(`c${i}`);
     sim.open("extra");
-    expect(sim.last("extra")).toEqual({
-      t: "error",
-      code: "too-many-connections",
-    });
-    expect(sim.closed.get("extra")?.code).toBe(CLOSE.tooManyConnections);
-    expect(sim.runtime.bindings.has("extra")).toBe(false);
+    expect(sim.closed.get("c0")?.code).toBe(CLOSE.crowdedOut);
+    expect(sim.last("extra")).toMatchObject({ t: "hello" });
   });
 });
 

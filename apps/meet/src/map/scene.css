@@ -1,0 +1,2 @@
+/* In a layer, so that the app's own looks win although this arrives later. */
+@import "maplibre-gl/dist/maplibre-gl.css" layer(maplibre);

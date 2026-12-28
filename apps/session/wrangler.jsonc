@@ -2,13 +2,30 @@
   "name": "meet-me-halfway-session",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
-  // The built client. Only /api/* runs the Worker; any other path that is no
-  // file gets index.html, which reads the session's link from the address.
+  // The built client. A file is served without running the Worker, and any
+  // other path gets index.html, which reads the session's link from the
+  // address. The Worker runs for the API, and for the two kinds of page a
+  // preview is made of.
   "assets": {
     "directory": "../meet/dist",
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"],
+    "run_worker_first": ["/api/*", "/", "/m/*"],
   },
+  // For each visitor, by address. Far over what a person does: every reconnect
+  // is one connection, and a carrier can put many phones behind one address.
+  "ratelimits": [
+    {
+      "name": "CREATE_LIMIT",
+      "namespace_id": "1001",
+      "simple": { "limit": 30, "period": 60 },
+    },
+    {
+      "name": "CONNECT_LIMIT",
+      "namespace_id": "1002",
+      "simple": { "limit": 300, "period": 60 },
+    },
+  ],
   "durable_objects": {
     "bindings": [{ "name": "SESSION", "class_name": "SessionObject" }],
   },

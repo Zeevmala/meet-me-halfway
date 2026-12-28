@@ -10,7 +10,11 @@ Nothing here is deployed, and running it needs no Cloudflare account. The live a
 
 ## The rule
 
-A member is removed by two things only: a `leave` sent on a connection that speaks for that member, and the session's expiry 24 hours after it was created. A dropped socket, a second browser, a lost reply, an evicted or crashed object and any amount of silence remove nobody.
+A member is removed by three things only: a `leave` sent on a connection that speaks for that member, an `end` from any member, which ends the session for everyone, and the session's expiry 24 hours after it was created. A dropped socket, a second browser, a lost reply, an evicted or crashed object and any amount of silence remove nobody.
+
+## The link's key
+
+It is in no address, because servers write addresses to their logs. A phone says it first on its WebSocket (`open`), and hears nothing before that. A wrong key, no key and a session that never existed get the same answer.
 
 ## Commands
 
@@ -39,11 +43,13 @@ src/core/            no I/O, no clock, nothing from Cloudflare
   session.ts         the reducer: step(runtime, input, { now }) -> what to store, send and close
   meeting.ts         when a fair point has to be looked for
   geo.ts             distance and the middle of some places on the sphere
+  allowance.ts       how much may be done, and how soon again
+  visitor.ts         whose requests count together
   session-code.ts    six-character codes, ported from apps/web, and the link's key
   result.ts          Result<T, E>
 src/session-object.ts  the Durable Object: runs the reducer, stores its record, holds the sockets
 src/fair-point.ts      asks the fair point service, by its contract, version 1
-src/worker.ts          POST /api/sessions, GET /api/sessions/{code}, GET /api/sessions/{code}/ws
+src/worker.ts          POST /api/sessions, GET /api/sessions/{code}/ws, the limits on both, and the page's preview
 test/core/           sim.ts drives the reducer as the object does, with a clock stepped by hand
 test/workers/        client.ts is a phone: one WebSocket through the Worker
 ```
@@ -53,6 +59,7 @@ test/workers/        client.ts is a phone: one WebSocket through the Worker
 - `test/core/session.model.test.ts` generates sequences of real inputs (500 runs of up to 60, fixed seed) and holds the reducer to a small model after every one. It includes the bad orders: a handshake whose reply is lost and sent again, a message delivered twice, a connection that never reports closing, an eviction, a crash. It fails if the runs never reached the situations it is for.
   A second set of 500 runs starts with two people on the map and is about the point: a search that ends after the session changed, a failed one, a proposal, an agreement.
 - `test/workers/meeting.test.ts` runs the point and the link's key through the real Worker and object, with the fair point service faked at `fetch`.
+- `test/workers/limits.test.ts` reaches every limit: links started by one visitor, connections that never show the key, a connection that sends without end, searches.
 - `test/workers/reconnect.test.ts` runs the same promises through the Worker and the Durable Object in Cloudflare's local runtime, with real WebSockets, a real eviction, real storage and the real alarm.
 
 What neither can show: real phones (a backgrounded page, WhatsApp's in-app browser, airplane mode) and Cloudflare's production network.
