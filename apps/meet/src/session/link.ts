@@ -110,6 +110,17 @@ const START: LinkState = {
   knownRejoins: 0,
 };
 
+/** What the session said, or null when it can't be read. */
+function read(text: string): ServerMessage | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    const isMessage = typeof value === "object" && value !== null;
+    return isMessage && "t" in value ? (value as ServerMessage) : null;
+  } catch {
+    return null;
+  }
+}
+
 export class Link {
   state: LinkState = START;
   private readonly listeners = new Set<() => void>();
@@ -246,7 +257,14 @@ export class Link {
     if (text === "pong") this.doubted = false;
     if (!this.doubted) this.heard();
     if (text === "pong") return;
-    const message = JSON.parse(text) as ServerMessage;
+    const message = read(text);
+    if (message === null) {
+      // It may have been the answer this waits for. A new connection gets another.
+      this.generation += 1;
+      this.socket?.close();
+      this.lost();
+      return;
+    }
     switch (message.t) {
       case "hello":
         this.hello(message);
@@ -335,21 +353,34 @@ export class Link {
       case "unknown-member":
       case "name-taken":
       case "session-full":
-        this.remember(null);
-        this.update({
-          phase: "choosing",
-          online: true,
-          refusal: code === "unknown-token" ? null : code,
-          memberId: null,
-          snapshot: null,
-        });
-        this.forgetTaps();
+        this.startOver(code === "unknown-token" ? null : code);
+        return;
+      // The session can't read who this browser says it is. What is kept would
+      // be sent again on every visit, so it goes, and the person can start over.
+      case "bad-message":
+      case "too-large":
+        if (this.saved === null) return;
+        if (this.state.phase === "in" && this.state.online) return;
+        this.startOver(code);
         return;
       // The others change nothing here: the next snapshot shows how things
       // stand, and a refused connection is closed by the session.
       default:
         return;
     }
+  }
+
+  /** This browser is nobody here: ask for a name. */
+  private startOver(refusal: ErrorCode | null): void {
+    this.remember(null);
+    this.update({
+      phase: "choosing",
+      online: true,
+      refusal,
+      memberId: null,
+      snapshot: null,
+    });
+    this.forgetTaps();
   }
 
   private lost(): void {
