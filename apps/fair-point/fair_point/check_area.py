@@ -95,6 +95,13 @@ def _pairs_beside(data: RoutingData, chance: random.Random) -> list[tuple[Person
     return pairs
 
 
+def _leaves(data: RoutingData, people: Sequence[Person], point: LonLat) -> bool:
+    """Whether someone's own way to the point runs abroad, by more than the outline's margin."""
+    target = np.array(point, dtype=np.float64)
+    ways = [data.times.route_line(p.mode, np.array([p.lon, p.lat]), target) for p in people]
+    return any(not data.ground.rules.people_area.contains(way).all() for way in ways)
+
+
 def _without_the_rule(data: RoutingData) -> Ground:
     """The ground as it was before the outline: only the areas to keep out of are left out."""
     streets = np.asarray(data.street_points)
@@ -125,6 +132,7 @@ def area_report(
                 "point": list(point),
                 "seconds": [entry["seconds"] for entry in body["people"]],
                 "point_outside": not rules.meeting_area.holds(point),
+                "route_leaves": _leaves(data, people, point),
             }
         try:
             old = find_fair_point(people, before, data.times)
@@ -149,6 +157,7 @@ def area_report(
         "pairs": len(rows),
         "answered": len(answered),
         "outside_before": sum(row.get("before_outside", False) for row in rows),
+        "routes_leaving": sum(row["route_leaves"] for row in answered),
         "refused": refused,
         "rows": rows,
         "checks": {
@@ -175,7 +184,8 @@ def area_markdown(report: Mapping[str, Any]) -> str:
         f"The map holds {report['streets_beyond']} of {report['streets']} places on streets beyond "
         f"the outline, {report['streets_far_beyond']} of them by more than 500 m. "
         f"{report['answered']} of {report['pairs']} pairs got a point. Without the outline, "
-        f"{report['outside_before']} would have been sent beyond it.",
+        f"{report['outside_before']} would have been sent beyond it. "
+        f"In {report['routes_leaving']} pairs someone's own way to the point runs abroad.",
         "",
     ]
     out += [

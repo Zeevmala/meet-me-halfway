@@ -12,6 +12,7 @@ import pytest
 
 from fair_point import check_area
 from fair_point.data import RoutingData
+from fair_point.geo import Points
 from fair_point.keep_out import Areas, Ground, allowed_ground
 from fair_point.search import NoFairPoint, Person, find_fair_point
 
@@ -32,6 +33,13 @@ BANKS = [
 ACROSS = check_area.Meeting("bank to bank", (34.76, 32.08), (34.85, 32.08))
 
 
+class StraightRoads(StraightLines):
+    def route_line(self, mode: str, start: Points, end: Points) -> Points:
+        share = np.linspace(0.0, 1.0, 200)[:, None]
+        line: Points = start + (end - start) * share
+        return line
+
+
 @pytest.fixture(scope="module")
 def data(open_ground: Ground) -> RoutingData:
     rules = dataclasses.replace(
@@ -41,7 +49,7 @@ def data(open_ground: Ground) -> RoutingData:
     )
     streets = open_ground.street_points
     ground = allowed_ground(streets, rules)
-    parts = SimpleNamespace(street_points=streets, ground=ground, times=StraightLines())
+    parts = SimpleNamespace(street_points=streets, ground=ground, times=StraightRoads())
     return cast(RoutingData, parts)
 
 
@@ -70,6 +78,8 @@ def test_a_service_that_keeps_to_the_outline_passes(data: RoutingData) -> None:
     assert 0 < report["streets_beyond"] < report["streets"]
     # The outline is what does it: without it these two, and others, would meet in the water.
     assert report["rows"][0]["before_outside"] and report["outside_before"] > 1
+    # Bank to bank there is no way but over the water, and the report says so.
+    assert report["rows"][0]["route_leaves"] and 0 < report["routes_leaving"] < report["answered"]
     assert "**NO**" not in check_area.area_markdown(report)
 
 
