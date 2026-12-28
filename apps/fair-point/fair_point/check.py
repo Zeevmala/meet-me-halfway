@@ -282,9 +282,14 @@ def line_row(data: RoutingData, pair: Pair, reply: Reply) -> dict[str, Any]:
     ``route_inside`` is the share of each person's own way that lies in the areas. The rule
     says where a point may be and nothing about the way there.
     """
-    row: dict[str, Any] = {"group": pair.group, "where": pair.where, "status": reply.status}
+    row: dict[str, Any] = {
+        "group": pair.group,
+        "where": pair.where,
+        "status": reply.status,
+        "places_lon_lat": [[round(p.lon, 5), round(p.lat, 5)] for p in pair.people],
+    }
     if reply.status != 200:
-        return row | {"error": reply.body.get("error")}
+        return row | {"error": reply.body.get("error"), "id": reply.body.get("id")}
     point = (float(reply.body["point"]["lng"]), float(reply.body["point"]["lat"]))
     told = [float(entry["seconds"]) for entry in reply.body["people"]]
     every, _ = reference(data, pair.people, max(told), np.asarray(data.street_points))
@@ -294,7 +299,6 @@ def line_row(data: RoutingData, pair: Pair, reply: Reply) -> dict[str, Any]:
         for p in pair.people
     ]
     return row | {
-        "places_lon_lat": [[round(p.lon, 5), round(p.lat, 5)] for p in pair.people],
         "point_lon_lat": list(point),
         "seconds": told,
         "without_rule_s": float(longest_trips(every).min()),
