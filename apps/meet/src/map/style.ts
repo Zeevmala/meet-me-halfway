@@ -55,7 +55,7 @@ const SEMIBOLD = ownFont("Semibold");
  * letters. Otherwise nothing: `name:latin` is then the Hebrew spelled out by a
  * machine, without its vowels, and nobody can read "hntybym hmhyrym".
  */
-const NAME: ExpressionSpecification = [
+export const NAME: ExpressionSpecification = [
   "coalesce",
   ["get", "name:en"],
   ["case", ["==", ["get", "name:latin"], ["get", "name"]], ["get", "name"], ""],

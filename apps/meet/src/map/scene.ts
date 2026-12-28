@@ -133,7 +133,7 @@ export class Scene {
   private loaded = false;
   private marks = "";
   private madeWay = "";
-  private readonly credits: ReturnType<typeof setTimeout>;
+  private credits: ReturnType<typeof setTimeout> | undefined;
 
   /** Throws when the browser can't draw a map. */
   constructor(
@@ -169,13 +169,14 @@ export class Scene {
       });
       this.loaded = true;
       this.makeWay();
+      // Counted from here, so that a slow network doesn't use up the time.
+      this.credits = setTimeout(() => {
+        const credits = container.querySelector(".maplibregl-ctrl-attrib");
+        credits?.removeAttribute("open");
+        credits?.classList.remove("maplibregl-compact-show");
+      }, CREDITS_MS);
     });
     this.map.on("moveend", () => this.makeWay());
-    this.credits = setTimeout(() => {
-      const credits = container.querySelector(".maplibregl-ctrl-attrib");
-      credits?.removeAttribute("open");
-      credits?.classList.remove("maplibregl-compact-show");
-    }, CREDITS_MS);
   }
 
   /** Tell the labels where the marks are, and how much ground they cover at this zoom. */
