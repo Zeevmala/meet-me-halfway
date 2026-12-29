@@ -22,11 +22,50 @@ Measured on Israel's data on 2026-12-28 (map data of that week): 16,909 ways rea
 
 The rule covers the times and the choice of the point. The way there is shown by the navigation app each person opens, and this service has no say in it.
 
+## Inside Israel and on land (added 2026-12-28)
+
+The first full review found that only the West Bank and Gaza were excluded, so a point could lie abroad or in water. The owner was offered "a rule that keeps midpoints inside Israel and on land" and answered "Prepare the fixes" (2026-12-28). It adds to the rules above and changes none of them.
+
+Let M be the covered land. Every point, every suggested place and its stop lie in M and outside K. A `current` outside M is dropped.
+
+- **`fair_point/meeting_area.geojson` holds M:** the land inside the outer borders and the coast. It includes the West Bank and Gaza, because K takes them away with its own margin, and one line drawn twice is a line that can disagree with itself. So M alone is never enough.
+- **`fair_point/people_area.geojson` holds where someone may stand:** the same outline with its lakes filled and 500 m more. Someone outside it gets `outside-area` before anything is searched. Until now someone in another country cost a full first look. The 500 m is the distance to a road that the search already allows, so a phone's error at a beach or beside a border refuses nobody who was served before for standing in Israel.
+- **Two files and not one,** because a point has to be on land and a person need not be: at the waterline, or on a boat on the Kinneret.
+
+What the outline had to take a side on. Each is a default and not the owner's word, chosen to take away nothing on land that the rules allowed before:
+
+| | |
+| --- | --- |
+| The Golan | In, with Ghajar, Majdal Shams and Har Dov, up to the line OpenStreetMap draws for the Golan subdistrict. The strip beyond it with Quneitra is out |
+| Latrun's no man's land, East Jerusalem | In, as before |
+| The border with Lebanon, Syria, Jordan and Egypt | As OpenStreetMap maps it, with no margin either way. Naharayim is in Jordan, so it is out |
+| The coast | OpenStreetMap's coastline, 15 m further out, so quays, marinas and breakwaters are land. Open piers and jetties are not |
+| Lakes | The Kinneret, the Dead Sea and its two evaporation ponds are water, starting 30 m from the shore. Smaller reservoirs, the largest 1.4 km², are not cut out |
+
+| The files | |
+| --- | --- |
+| Source | OpenStreetMap relations 1473946 (Israel), 11585174 (Golan), 12331025 (West Bank), 1473938 (Gaza) and 13950791 (no man's land), its coastline and four lakes, by way of Overture Maps divisions and base, release 2026-12-16.0 |
+| Licence and CRS | As for K |
+| Simplified | M by at most 5 m, the people's outline by at most 50 m |
+| Size | 10,500 positions and 208 kB, and 901 positions and 17 kB |
+
+Against the road network of the same release: of 5.6 million positions of roads on this side of the borders, 62 lie outside M, nearly all on piers and jetties. Of 2.58 million positions of roads across the borders, none lies in M.
+
+Measured on Israel's map on 2026-12-29, through HTTP against the container:
+
+- The extract does reach across the borders. 18,451 of its 358,224 places on streets lie outside M, 13,912 of them by more than 500 m.
+- Seven pairs of towns whose middle on the map is abroad or in water, and 40 seeded pairs beside the outer line, all get a point, and every one lies in M. Haifa and Ashdod meet north of Tel Aviv (54 and 52 minutes), Metula and Shlomi on the road between them (39 each), Tiberias and Ein Gev at the south of the Kinneret (14 each).
+- The same 47 pairs were searched without the outline too. None of them would have got a point beyond it, because hardly any road joins across a border. So for travel times the outline is a guarantee and seldom a change. The middle by distance is where it matters.
+- People in Bint Jbeil, Irbid, Aqaba, Dahab and Damascus and at sea off Netanya are all refused.
+- Of the 92 seeded pairs in and between four cities, one point moved: a pair from Haifa and Be'er Sheva, where many points are as good as one another. Its list of places changed with it, and no other list did.
+
+**Not covered by this:** a route may still run over a road abroad where the map data joins one at both ends, as at the Naharayim, Sheikh Hussein, Allenby and Eilat crossings. It happened for 1 of the 47 pairs: from the southern Golan and the Yarmouk valley, 47 minutes each. The rule is about where the point lies. Taking those roads out of the data, as is done for Gaza, would settle it, and it is a rule about routes that the owner has not been asked about.
+
 ## How it is kept
 
-- `fair_point/keep_out.geojson` holds K. The service reads it when it starts, and does not start when the file is missing, empty or not clearly areas in degrees.
-- Every street point in K is taken out before anything is searched, so no search can return one. The search takes a `Ground`, which can only be had with the areas applied, and not a bare list of points.
-- A `current` in K is dropped, and the search answers afresh.
+- `fair_point/keep_out.geojson` holds K. The service reads it and the three other files when it starts, and does not start when one is missing, empty or not clearly areas in degrees.
+- Every street point in K or outside M is taken out before anything is searched, so no search can return one. The search takes a `Ground`, which can only be had with the areas applied, and not a bare list of points.
+- A `current` in K or outside M is dropped, and the search answers afresh.
 - When every street in the middle is in K, the first look widens, doubling up to six times, until it finds an allowed street. The best trip found then bounds the second look, as always, so the answer is the best allowed point and not merely the first one.
 - The areas are applied at start and not when the data is built. A new line needs a new file and a restart, and the kept routing data stays good.
 - `/healthz` names the areas in force, so what a running service keeps out of can be checked from outside.
@@ -97,4 +136,5 @@ Map data of this week, the municipal line up to the barrier, through HTTP agains
 - Unit tests on the file, a hole, a shared corner, overlaps, and files that must be refused.
 - A property test: with a square kept out of the middle, for any two people, any modes and any `current`, the point is never in the square and is as good as trying every allowed street point.
 - On Israel's data, in the workflow: no answer lies in K, for the 92 seeded pairs, for 36 more beside and inside the line, and for 24 within a kilometre of it in Jerusalem and around Latrun. The workflow file is unchanged.
+- For the outline: named places on both sides of every border, on the coast and in the lakes, 240 samples 25 m from the source's own line, the two middles of the review, and a test that nobody abroad starts a search. On Israel's data, in the workflow, the pairs under "Inside Israel and on land". Each of its lines is also shown to fail, on a made-up outline.
 - For Gaza, unit tests on the cut and a small map routed by OSRM in all three modes: the way through is taken before the cut and never after it. On Israel's data, in the workflow: every street point in Gaza is given to OSRM, and none may get a road that is in Gaza; 40 pairs with Gaza between them are routed in each mode, and no route may enter; 12 people in Gaza are all refused; and no route of the 152 pairs may enter.
