@@ -58,10 +58,10 @@ To get an image: run the **Fair point CI** workflow by hand on `main` with "publ
 | --- | --- | --- |
 | 400 | `{"error": "bad-request"}` | The body does not match this format |
 | 401 | `{"error": "unauthorized"}` | Missing or wrong token |
-| 422 | `{"error": "outside-area", "id": "m1"}` | That person is more than 500 m from a road of the map data, or in an area no route may enter (Gaza) |
+| 422 | `{"error": "outside-area", "id": "m1"}` | That person is outside the covered area, more than 500 m from a road of the map data, or in an area no route may enter (Gaza) |
 | 422 | `{"error": "no-fair-point"}` | No street between them that everyone can reach |
 
-`GET /healthz` answers `{"ok": true, "dataDate": "...", "keepOut": "...", "noRoutes": "..."}` once the data is open. It needs no token. `keepOut` and `noRoutes` name the areas in force: where no point may be, and where no route may go.
+`GET /healthz` answers `{"ok": true, "dataDate": "...", "keepOut": "...", "noRoutes": "...", "meetingArea": "..."}` once the data is open. It needs no token. `keepOut`, `noRoutes` and `meetingArea` name the areas in force: where no point may be, where no route may go, and the land where a point has to be.
 
 ## Places near the point
 
@@ -78,6 +78,8 @@ An empty list is a normal answer. Errors are as above, without `no-fair-point`.
 The point never lies in the West Bank or Gaza (`docs/designs/2026-12-27-keep-out-areas.md`). `fair_point/keep_out.geojson` holds the areas, and the service does not start without a valid one. To change the line, replace that file and its `tests/fixtures/keep_out_<name>.json`, and start the service again. The routing data does not have to be built again.
 
 The rule is about where the point lies. People inside the areas still get a point, outside them, and a route may pass through.
+
+The point also stays inside the borders and on land: it lies in `fair_point/meeting_area.geojson`. People have to stand in `fair_point/people_area.geojson`, the same outline and 500 m more, or they are refused before any search. The same document says how the two were made ("Inside Israel and on land").
 
 ## Work on it
 
@@ -108,9 +110,11 @@ On a CI runner `run-for-check.sh` first empties the machine's file cache with `s
 ```
 fair_point/
   geo.py            distances and the middle by distance
-  keep_out.py       the areas no point may lie in, and the ground left without them
-  keep_out.geojson  those areas
+  keep_out.py       where people may meet and stand, and the ground left
+  keep_out.geojson  the areas no point may lie in
   no_routes.geojson the areas no route may enter
+  meeting_area.geojson  the land every point lies in
+  people_area.geojson   where someone may stand
   candidates.py     the middle zone and thinning to a lattice
   fairness.py       the rule: shortest longest trip, a tolerance, then the lowest average
   engine.py         OSRM tables, with how far OSRM moved each place

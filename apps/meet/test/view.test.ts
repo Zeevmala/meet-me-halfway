@@ -132,7 +132,6 @@ describe("what the sheet says", () => {
     id: "p7",
     by: "m1",
     at: NOW,
-    label: null,
     estimate: ESTIMATE,
     venue: null,
   };
@@ -193,7 +192,6 @@ describe("what the sheet says", () => {
       {
         destination: {
           ...AT,
-          label: null,
           proposedBy: "m1",
           acceptedBy: "m2",
           at: NOW,
@@ -244,7 +242,6 @@ describe("what the sheet says", () => {
   it("keeps the agreement on screen when my location stops", () => {
     const destination = {
       ...AT,
-      label: null,
       proposedBy: "m1",
       acceptedBy: "m2",
       at: NOW,
@@ -268,7 +265,6 @@ describe("the point on the map", () => {
       id: "p7",
       by: "m2",
       at: NOW,
-      label: null,
       estimate: null,
       venue: null,
       ...proposed,
@@ -281,7 +277,6 @@ describe("the point on the map", () => {
     const agreed = { lat: 32.6, lng: 34.95 };
     const destination = {
       ...agreed,
-      label: null,
       proposedBy: "m1",
       acceptedBy: "m2",
       at: NOW,
@@ -302,7 +297,6 @@ describe("the point on the map", () => {
       id: "p7",
       by: "m2",
       at: NOW,
-      label: null,
       estimate: standIn,
       venue: null,
       ...AT,
@@ -310,7 +304,6 @@ describe("the point on the map", () => {
     expect(meet({ meeting: STAND_IN, proposal }).basis).toBe("straight-line");
     const destination = {
       ...AT,
-      label: null,
       proposedBy: "m1",
       acceptedBy: "m2",
       at: NOW,
@@ -358,7 +351,6 @@ describe("places beside the point", () => {
       id: "p7",
       by: "m2",
       at: NOW,
-      label: null,
       ...AT,
       estimate: null,
       venue: null,
@@ -373,7 +365,6 @@ describe("places beside the point", () => {
       id: "p7",
       by: "m2",
       at: NOW,
-      label: null,
       lat,
       lng,
       estimate: null,
@@ -402,7 +393,6 @@ describe("the people", () => {
   it("shows no minutes for the stand-in, or once a place is agreed", () => {
     const destination = {
       ...AT,
-      label: null,
       proposedBy: "m1",
       acceptedBy: "m2",
       at: NOW,
@@ -425,7 +415,6 @@ describe("the people", () => {
       id: "p7",
       by: "m2",
       at: NOW,
-      label: null,
       venue: null,
       lat: 32.5,
       lng: 34.9,

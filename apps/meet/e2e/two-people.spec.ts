@@ -200,6 +200,34 @@ for (const { what, isOpen, left } of [
   });
 }
 
+test("a tap meant for the midpoint never agrees to a suggestion that has just come", async ({
+  browser,
+}) => {
+  const { dana, noa } = await bothIn(browser);
+  const mine = noa.page.getByRole("button", { name: "Meet here" });
+  await expect(mine).toBeVisible();
+  // The finger lands the moment "Agree" is where "Meet here" was.
+  await noa.page.evaluate(() => {
+    new MutationObserver((_changes, observer) => {
+      const agree = [...document.querySelectorAll("button")].find(
+        ({ textContent }) => textContent === "Agree",
+      );
+      if (agree === undefined) return;
+      observer.disconnect();
+      agree.click();
+      document.body.dataset.tapped = "true";
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await dana.page.getByRole("button", { name: "Meet here" }).click();
+  await expect(noa.page.locator("body[data-tapped=true]")).toBeAttached();
+  await noa.page.waitForTimeout(1000);
+  const agreed = noa.page.getByRole("heading", { name: "You're meeting here" });
+  await expect(agreed).toBeHidden();
+  // And then it works.
+  await noa.page.getByRole("button", { name: "Agree" }).click();
+  await expect(agreed).toBeVisible();
+});
+
 test("a tap on how you travel counts, also the moment the places go", async ({
   browser,
 }) => {

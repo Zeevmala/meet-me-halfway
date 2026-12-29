@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Origin } from "../../src/core/types";
 import {
+  fairPointConfig,
   findMeeting,
   findPlaces,
   type FairPointConfig,
@@ -34,6 +35,39 @@ function service(status: number, body: unknown) {
   };
   return { requests, fetchFn };
 }
+
+describe("the service's address", () => {
+  const at = (url: string) =>
+    fairPointConfig({ FAIR_POINT_URL: url, FAIR_POINT_TOKEN: "secret" });
+
+  it.each([
+    "https://fair-point.test",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+    "http://[::1]:8000",
+  ])("is used when it is %s", (url) => {
+    expect(at(url)).toEqual({ url, token: "secret" });
+  });
+
+  // Each of these would carry people's places and the token in the clear.
+  it.each([
+    "http://fair-point.test",
+    "http://localhost.fair-point.test",
+    "http://192.168.1.20:8000",
+    "ftp://localhost",
+    "fair-point.test",
+  ])("is not used when it is %s", (url) => {
+    const log = vi.spyOn(console, "error").mockReturnValue(undefined);
+    expect(at(url)).toBeNull();
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
+  });
+
+  it("may be missing", () => {
+    expect(fairPointConfig({})).toBeNull();
+    expect(at("")).toBeNull();
+  });
+});
 
 describe("asking for a fair point", () => {
   it("sends the contract's request: ids, places and modes, and nothing else", async () => {
@@ -208,6 +242,11 @@ describe("asking for places", () => {
         Promise.reject(new Error("offline")),
       ),
     ).toBeNull();
+  });
+
+  // Such a service would say the same every half minute.
+  it("takes a service that doesn't know the question for one with no places", async () => {
+    expect(await listed({ error: "not-found" }, 404)).toEqual([]);
   });
 
   it("leaves out a place it can't read, or has already, and keeps the rest", async () => {

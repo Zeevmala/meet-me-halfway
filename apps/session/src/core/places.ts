@@ -56,6 +56,13 @@ export function placesWanted(
   return pointNow(state);
 }
 
+/** When a question about places that failed is due again, or null when nobody waits for its answer. */
+export function placesDueAt(state: SessionState): number | null {
+  if (state.places?.failed !== true) return null;
+  const due = state.places.at + LIMITS.searchRetryMs;
+  return placesWanted(state, due) === null ? null : due;
+}
+
 /**
  * Each person's time to a listed place: their time to the point now, and what
  * the place adds. The point's times are asked for again as people move, and

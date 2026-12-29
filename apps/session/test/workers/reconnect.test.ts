@@ -9,7 +9,6 @@ import {
   runDurableObjectAlarm,
   runInDurableObject,
 } from "cloudflare:test";
-import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
   CLOSE,
@@ -25,17 +24,13 @@ import {
   request,
   resume,
   socketPath,
+  stubFor,
   token,
   turnedAway,
-  type Link,
 } from "./client";
 
 const TEL_AVIV = { lat: 32.0853, lng: 34.7818, accuracyM: 12 };
 const HAIFA = { lat: 32.794, lng: 34.9896, accuracyM: 20 };
-
-function stubFor({ code }: Link) {
-  return env.SESSION.get(env.SESSION.idFromName(code));
-}
 
 /** Dana and Noa in a session, both with a position. */
 async function twoPeople() {
@@ -291,7 +286,6 @@ describe("eviction, crash and expiry", () => {
       t: "propose",
       lat: 32.43,
       lng: 34.92,
-      label: "The bench",
     });
     const proposed = await noa.client.until(
       (snapshot) => snapshot.proposal !== null,
@@ -317,7 +311,6 @@ describe("eviction, crash and expiry", () => {
     expect(back.welcome.snapshot.destination).toMatchObject({
       lat: 32.43,
       lng: 34.92,
-      label: "The bench",
       proposedBy: dana.memberId,
       acceptedBy: noa.memberId,
     });

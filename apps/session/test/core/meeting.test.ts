@@ -410,10 +410,10 @@ describe("where no meeting point may be", () => {
     expect(stateOf(sim).meeting?.kind).not.toBe("point");
   });
 
-  it("shows nobody a stand-in while one of them stands where no route may go", () => {
+  it("shows no point while one of them stands outside the area, whatever the service says", () => {
     const sim = placed();
     ask(sim, found());
-    sim.noRoutes = between(32.9, 33);
+    sim.noPeople = between(32.9, 33);
     sim.send("b", { t: "position", ...HAIFA, lat: 32.95 });
     // The travel-time point there was goes too: nobody knows her way to it.
     ask(sim, null);
@@ -423,12 +423,32 @@ describe("where no meeting point may be", () => {
       memberId: "m2",
       at: sim.now,
     });
-    // It is the service that knows, so it is asked again.
+    // Asking again would say the same, until she has moved.
     sim.now += LIMITS.searchRetryMs;
-    expect(wanted(sim)).not.toBeNull();
-    sim.noRoutes = { polygons: [] };
+    expect(wanted(sim)).toBeNull();
+    sim.send("b", { t: "position", ...HAIFA, lat: 32.955 });
+    ask(sim, found());
+    expect(stateOf(sim).meeting).toMatchObject({ reason: "outside-area" });
+    sim.send("b", { t: "position", ...HAIFA });
     ask(sim, null);
     expect(stateOf(sim).meeting).toMatchObject({ basis: "straight-line" });
+  });
+
+  it("looks afresh as soon as someone steps in or out, however short the step", () => {
+    const sim = placed();
+    sim.noPeople = between(32.9, 33);
+    sim.send("b", { t: "position", ...HAIFA, lat: 32.90001 });
+    ask(sim, null);
+    expect(stateOf(sim).meeting).toMatchObject({ reason: "outside-area" });
+    sim.send("b", { t: "position", ...HAIFA, lat: 32.90002 });
+    expect(wanted(sim)).toBeNull();
+    // CRS: WGS84. About two metres to the south.
+    sim.send("b", { t: "position", ...HAIFA, lat: 32.89999 });
+    ask(sim, found());
+    expect(stateOf(sim).meeting).toEqual(found());
+    sim.send("b", { t: "position", ...HAIFA, lat: 32.90001 });
+    ask(sim, found());
+    expect(stateOf(sim).meeting).toMatchObject({ reason: "outside-area" });
   });
 
   it("forgets one that was agreed, somebody's own place included", () => {
@@ -461,15 +481,8 @@ describe("where no meeting point may be", () => {
     sim.keepOut = between(lat - 0.01, lat + 0.01);
     sim.evict();
     const { seq } = stateOf(sim);
-    for (const label of [undefined, "Our place"]) {
-      sim.send("a", {
-        t: "propose",
-        lat,
-        lng,
-        ...(label === undefined ? {} : { label }),
-      });
-      expect(sim.last("a")).toEqual({ t: "error", code: "stale-proposal" });
-    }
+    sim.send("a", { t: "propose", lat, lng });
+    expect(sim.last("a")).toEqual({ t: "error", code: "stale-proposal" });
     expect(stateOf(sim)).toMatchObject({ seq, proposal: null });
     sim.send("a", { t: "propose", lat: lat + 0.02, lng });
     expect(stateOf(sim).proposal).not.toBeNull();

@@ -34,13 +34,29 @@ type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 
 const TIMEOUT_MS = 5000;
 
-/** The service this Worker is configured with, or null when there is none. */
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+/** Locations and the token travel to it, so only encrypted, or not off this machine. */
+function isSafe(address: string): boolean {
+  if (!URL.canParse(address)) return false;
+  const { protocol, hostname } = new URL(address);
+  return (
+    protocol === "https:" ||
+    (protocol === "http:" && LOCAL_HOSTS.includes(hostname))
+  );
+}
+
+/** The service this Worker is configured with, or null when there is none or its address is not safe. */
 export function fairPointConfig(env: {
   readonly FAIR_POINT_URL?: string;
   readonly FAIR_POINT_TOKEN?: string;
 }): FairPointConfig | null {
   const { FAIR_POINT_URL: url, FAIR_POINT_TOKEN: token } = env;
   if (url === undefined || url === "") return null;
+  if (!isSafe(url)) {
+    console.error("FAIR_POINT_URL is not an https address, so it is not used");
+    return null;
+  }
   return { url: url.replace(/\/+$/, ""), token: token ?? "" };
 }
 
@@ -270,6 +286,8 @@ export async function findPlaces(
       config,
       fetchFn,
     );
+    // A service from before there were places. Asking again would not help.
+    if (response.status === 404) return [];
     if (response.status !== 200) return null;
     return readPlaces(await response.json(), point, origins);
   } catch {

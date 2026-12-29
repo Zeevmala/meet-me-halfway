@@ -10,13 +10,13 @@ import numpy as np
 
 from .engine import OsrmTravelTimes, engine_version
 from .geo import Points
-from .keep_out import NO_ROUTES, Ground, KeepOut, allowed_ground
+from .keep_out import Ground, Rules, allowed_ground
 from .places import PlaceBook
 
 MANIFEST = "manifest.json"
 STREET_POINTS = "street_points.npy"
 
-BUILD_RULES = "9929bda32308"
+BUILD_RULES = "5e507592ee9f"
 """A digest of the files that decide what a place is, how people walk and cycle, and where no
 route may go. ``tests/test_build_rules.py`` fails until it matches them. The workflow keeps built
 data by this file's content, among others, so a changed rule always builds new data, and a folder
@@ -58,11 +58,11 @@ def write_manifest(folder: Path, manifest: Manifest) -> None:
     (folder / MANIFEST).write_text(json.dumps(asdict(manifest), indent=1), encoding="utf-8")
 
 
-def open_data(folder: Path, keep_out: KeepOut) -> RoutingData:
+def open_data(folder: Path, rules: Rules) -> RoutingData:
     """Open a data folder.
 
-    The areas are applied here and not in the build, so that a change of line is in force at
-    the next start, on whatever data there is.
+    The areas where people may meet are applied here and not in the build, so that a change of
+    line is in force at the next start, on whatever data there is.
 
     :raises RuntimeError: when it was written by another OSRM version, whose files this
         version may misread, or by other rules
@@ -76,9 +76,9 @@ def open_data(folder: Path, keep_out: KeepOut) -> RoutingData:
     if manifest.build_rules != BUILD_RULES:
         raise RuntimeError("the data was built by other rules: build the data again")
     street_points: Points = np.load(folder / STREET_POINTS, mmap_mode="r")
-    ground = allowed_ground(street_points, keep_out, KeepOut.read(NO_ROUTES))
+    ground = allowed_ground(street_points, rules)
     if len(ground.street_points) == 0:
         raise RuntimeError("no street is left to meet on")
     return RoutingData(
-        manifest, street_points, ground, OsrmTravelTimes(folder), PlaceBook(folder, keep_out)
+        manifest, street_points, ground, OsrmTravelTimes(folder), PlaceBook(folder, rules)
     )

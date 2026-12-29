@@ -89,6 +89,24 @@ describe("the phone's location", () => {
     expect(sent).toHaveLength(3);
   });
 
+  it("is sent no more often from a page nobody sees, and not every few seconds when still", () => {
+    locator.start();
+    phone.fix(HOME);
+    locator.hide();
+    for (let second = 0; second <= 10; second++) {
+      phone.fix(north(second * 25));
+      clock.advance(1000);
+    }
+    expect(sent.length).toBeGreaterThanOrEqual(3);
+    expect(sent.length).toBeLessThanOrEqual(5);
+    const moving = sent.length;
+    for (let second = 0; second < 20; second++) {
+      phone.fix(sent.at(-1) ?? HOME);
+      clock.advance(1000);
+    }
+    expect(sent).toHaveLength(moving);
+  });
+
   it("is sent again every half minute while the phone is still", () => {
     locator.start();
     phone.fix(HOME);

@@ -72,6 +72,47 @@ describe("coming in", () => {
   });
 });
 
+describe("a session it can't talk to", () => {
+  const named = { name: "x".repeat(200), mode: "driving" } as const;
+  it.each<Saved>([
+    { token: "not a token", pending: null },
+    {
+      token: "A".repeat(43),
+      pending: { t: "join", token: "A".repeat(43), ...named },
+    },
+  ])("asks for the name again when it can't read who this is", (value) => {
+    const saved: { value: Saved | null } = { value };
+    const { link } = open(saved);
+    expect(link.state).toMatchObject({
+      phase: "choosing",
+      online: true,
+      refusal: "bad-message",
+    });
+    expect(saved.value).toBeNull();
+    link.join("Dana", "driving");
+    expect(link.state).toMatchObject({ phase: "in", refusal: null });
+  });
+
+  it("keeps who it is when a message of someone who is in can't be read", () => {
+    const phone = dana();
+    phone.link.send({ t: "accept", proposalId: "" });
+    expect(phone.link.state).toMatchObject({ phase: "in", online: true });
+    expect(phone.saved.value).not.toBeNull();
+  });
+
+  it.each(["not json", "null", "7", "{}"])(
+    "tries a new connection when it is sent %s",
+    (text) => {
+      const { link } = dana();
+      server.sockets.get(lastConn())?.events.onMessage(text);
+      expect(link.state).toMatchObject({ phase: "in", online: false });
+      clock.advance(1000);
+      expect(link.state).toMatchObject({ phase: "in", online: true });
+      expect(server.names).toEqual(["Dana"]);
+    },
+  );
+});
+
 describe("staying in", () => {
   it("comes back by itself after a drop, and keeps showing what it knew", () => {
     const { link } = dana();

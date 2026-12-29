@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 
 from .candidates import CELL_M, thin_to_count, within_each
+from .check_area import MEETINGS, area_markdown, area_report
 from .check_closed import closed_markdown, closed_report
 from .check_detours import KNOWN_WAYS, detours_markdown, detours_report
 from .check_places import (
@@ -35,7 +36,7 @@ from .closed_roads import enters
 from .data import RoutingData, open_data
 from .fairness import Seconds, longest_trips, pick_fairest
 from .geo import METRES_PER_DEGREE_LAT, LonLat, Points, centre_of, distances_m
-from .keep_out import IN_FORCE, KeepOut
+from .keep_out import Areas, Rules
 from .search import (
     Person,
     Settings,
@@ -170,12 +171,13 @@ def draw_line_pairs(data: RoutingData, seed: int) -> list[Pair]:
     """
     chance = random.Random(seed)
     streets = np.asarray(data.street_points)
-    vertices = [ring for rings in data.ground.keep_out.polygons for ring in rings]
+    vertices = [ring for rings in data.ground.rules.keep_out.polygons for ring in rings]
     if not vertices:
         return []
-    # Nobody is routed from where no route may go: ``check_closed.py`` has those people.
-    streets = streets[~data.ground.no_routes.contains(streets)]
-    inside = data.ground.keep_out.contains(streets)
+    # Nobody is searched for from elsewhere: ``check_closed.py`` and ``check_area.py`` ask there.
+    rules = data.ground.rules
+    streets = streets[rules.people_area.contains(streets) & ~rules.no_routes.contains(streets)]
+    inside = data.ground.rules.keep_out.contains(streets)
     away = _metres_to(np.concatenate(vertices), streets)
     beside = ~inside & (away <= BESIDE_THE_LINE_M)
     kinds = [
@@ -263,7 +265,7 @@ def _place(lonlat: LonLat) -> Points:
     return np.array([lonlat], dtype=np.float64)
 
 
-def _share_inside(line: Points, keep_out: KeepOut) -> float:
+def _share_inside(line: Points, keep_out: Areas) -> float:
     """The share of a way's length that lies in the areas, judged at each piece's middle."""
     if len(line) < 2:
         return 0.0
@@ -293,7 +295,7 @@ def line_row(data: RoutingData, pair: Pair, reply: Reply) -> dict[str, Any]:
     point = (float(reply.body["point"]["lng"]), float(reply.body["point"]["lat"]))
     told = [float(entry["seconds"]) for entry in reply.body["people"]]
     every, _ = reference(data, pair.people, max(told), np.asarray(data.street_points))
-    keep_out = data.ground.keep_out
+    keep_out = data.ground.rules.keep_out
     lines = [
         data.times.route_line(p.mode, _place((p.lon, p.lat))[0], _place(point)[0])
         for p in pair.people
@@ -304,7 +306,7 @@ def line_row(data: RoutingData, pair: Pair, reply: Reply) -> dict[str, Any]:
         "without_rule_s": float(longest_trips(every).min()),
         "point_inside": keep_out.holds(point),
         "people_inside": [keep_out.holds((p.lon, p.lat)) for p in pair.people],
-        "route_closed": any(enters(line, data.ground.no_routes) for line in lines),
+        "route_closed": any(enters(line, data.ground.rules.no_routes) for line in lines),
         "route_inside": [round(_share_inside(line, keep_out), 3) for line in lines],
     }
 
@@ -621,7 +623,7 @@ def ask_places(
             row = places_row(pair.group, pair.where, places.status, places.body)
             if data is not None:
                 row["inside"] = sum(
-                    data.ground.keep_out.holds((spot["lng"], spot["lat"]))
+                    not data.ground.rules.may_meet_at((spot["lng"], spot["lat"]))
                     for place in places.body.get("places", [])
                     for spot in (place, place["stop"])
                 )
@@ -651,8 +653,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--report-only", action="store_true")
     arguments = parser.parse_args(argv)
     token = os.environ["FAIR_POINT_TOKEN"]
-    data = open_data(arguments.data, KeepOut.read(IN_FORCE))
-    routable = ~data.ground.no_routes.contains(data.street_points)
+    data = open_data(arguments.data, Rules.in_force())
+    routable = ~data.ground.rules.no_routes.contains(data.street_points)
     pairs = draw_pairs(np.asarray(data.street_points)[routable], REGIONS, SEED)
     first = ask(arguments.url, token, pairs[0].people)
     if arguments.what == "accuracy":
@@ -671,7 +673,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else []
         )
         text = accuracy_markdown(report, variants)
-        text += "\n" + line_markdown(line, data.ground.keep_out.name)
+        text += "\n" + line_markdown(line, data.ground.rules.keep_out.name)
         place_rows, near = ask_places(arguments.url, token, replies, data)
         if place_rows:
             text += "\n" + places_markdown(near, place_rows[::9])
@@ -685,6 +687,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         closed = closed_report(data, told, SEED)
         text += "\n" + closed_markdown(closed)
+        area = area_report(data, told, MEETINGS, SEED)
+        text += "\n" + area_markdown(area)
+        for row in area.pop("rows"):
+            print("AREA_ROW", json.dumps(row, ensure_ascii=False))
+        report["area"] = area
+        report["checks"] |= area["checks"]
         report["closed"] = closed
         report["checks"] |= closed["checks"]
         report["checks"] |= line["checks"] | near["checks"] | detours["checks"]

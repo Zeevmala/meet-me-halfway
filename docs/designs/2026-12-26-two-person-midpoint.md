@@ -22,7 +22,7 @@ Not in this slice: the fair point service itself (a separate pull request, built
 
 The session object is the only caller of the fair point service, because the call carries a secret.
 
-`POST {FAIR_POINT_URL}/v1/fair-point` with `{ people: [{ id, lat, lng, mode }], current? }` answers `{ v: 1, point, people: [{ id, seconds }], kept, basis: "free-flow", dataDate }`. No name or session code is sent.
+`POST {FAIR_POINT_URL}/v1/fair-point` with `{ people: [{ id, lat, lng, mode }], current? }` answers `{ v: 1, point, people: [{ id, seconds }], kept, basis: "free-flow", dataDate }`. No name or session code is sent. `FAIR_POINT_URL` has to be https, or http on the same machine: the request carries where people are, and the token. Any other address is treated as no service at all, and the Worker logs why (since 2026-12-28).
 
 **Holding still.** The service remembers nothing, so the object sends the point on the screen as `current`. The service gives it back with fresh times (`kept`) unless another point makes the longest trip at least 60 s and 5% shorter, the plan's own rule for switching. A phone's drifting location then changes the minutes and not the marker. `current` is left out the first time, over the stand-in, and after a mode change, a join or a leave, when the old point was the answer to another question.
 
@@ -34,7 +34,7 @@ The session object is the only caller of the fair point service, because the cal
 
 The threshold is 10% of the farthest distance between two people, and never under 50 m or over 300 m. Ten metres of GPS noise moves nothing; a person walking one kilometre to a friend is not held to a 300 m step.
 
-**How it asks.** One search at a time per session. While one runs, inputs are applied as usual. When it answers, the answer goes through the reducer as an input (`answer`), like everything else that changes state. The reducer drops it if the people or modes it was asked about are no longer the session's, or if a destination was locked meanwhile. Then `searchWanted` is asked again. Nothing about a search is stored before its answer, so a crash in the middle loses only the question, and the next input asks it again.
+**How it asks.** One search at a time per session. While one runs, inputs are applied as usual. When it answers, the answer goes through the reducer as an input (`answer`), like everything else that changes state. The reducer drops it if the people or modes it was asked about are no longer the session's, or if a destination was locked meanwhile. Then `searchWanted` is asked again. After a failure the object also sets its one alarm for the moment the question is due again, so two phones that lie still don't wait for a message to do it (since 2026-12-28). It does so only while someone has the page open. Nothing about a search is stored before its answer, so a crash in the middle loses only the question, and the next input asks it again.
 
 **When the service cannot answer.**
 
@@ -63,12 +63,13 @@ Nothing is deployed and no client exists, so protocol version 1 is extended in p
 
 ## Agreeing on it
 
-Slice 1's `propose`, `accept` and `unlock` carry the agreement. Four changes:
+Slice 1's `propose`, `accept` and `unlock` carry the agreement. Five changes:
 
 - **A proposal carries what was known about its place.** When its coordinates are the current point's, the object copies that point's `basis` and `times` into the proposal, and from there into the destination. A tap made on a point that was replaced a moment earlier becomes a proposal of that older place with no minutes, never the older place beside the newer minutes. The fields are filled by the object, not taken from the phone.
 - **A pending proposal is what both screens show** until it is accepted or cleared. The search goes on underneath, so the current point is there when it is.
 - **`withdraw { proposalId }`** is new: any member clears the pending proposal. The person who asked sees "Cancel", the other sees "Not here".
 - **A travel mode change, or its sender leaving, clears a pending proposal.** The first because the place is no longer what was fair, the second because slice 1 let a proposal name a member who left, and left the question to this slice.
+- **Once a place is agreed no suggestion is taken** (since 2026-12-28), until someone taps "Change". Without this a late tap left a question behind the agreement that no screen showed.
 
 Once a place is agreed the screen shows no minutes. They would be the minutes at the moment of agreeing, and Waze and Google Maps show live ones.
 

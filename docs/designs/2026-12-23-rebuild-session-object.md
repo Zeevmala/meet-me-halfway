@@ -95,7 +95,7 @@ The handshake. A browser context makes its token (32 random bytes, base64url) be
 - `resume { token, lastSeq? }`: the same member as before. This is the whole reconnect: one message in, one `welcome` with a full snapshot out. The client replaces its state with it and has no merge logic. `unknown-token` if the token speaks for nobody, which is also how a context learns that its member left. `serverBehind` is true when `lastSeq` is greater than the object's `seq`, which can only mean the object lost state; it is there to be logged.
 - `rejoin { token, memberId }`: a context that never joined takes up an existing member, and its token is added to that member's. The member's `rejoinedAt` and `rejoinCount` change, so everyone sees that Dana rejoined from a new device. Earlier tokens keep working, because the same person moves between WhatsApp's browser, Safari and the installed app. The token the member joined with is never dropped; of tokens added by rejoins the newest three are kept.
 
-Then, on a bound connection: `position { lat, lng, accuracyM }`, `stopSharing {}`, `mode { mode }`, `propose { lat, lng, label? }`, `accept { proposalId }`, `unlock {}`, `leave {}`.
+Then, on a bound connection: `position { lat, lng, accuracyM }`, `stopSharing {}`, `mode { mode }`, `propose { lat, lng }`, `accept { proposalId }`, `unlock {}`, `leave {}`.
 
 Destination rules:
 
@@ -162,8 +162,7 @@ Chosen to build the slice. Each is one constant or one rule, cheap to change bef
 | Who may unlock | Any member | "Until someone changes it on purpose" |
 | Travel mode at join | driving | The current app's default |
 | Name length | 1 to 24 characters after trimming | |
-| Place label | Up to 80 characters | |
-| Message size | 2,048 bytes | Largest valid message is a proposal with a label |
+| Message size | 2,048 bytes | Several times the largest valid message |
 | Connections per session | 16 | Five people, three contexts each, plus one |
 | An old position | Stays until `stopSharing`, `leave` or expiry | The plan's "last seen 3 min ago". Dropping it at some age is one rule if wanted |
 | After expiry | Everything deleted, the code can be drawn again | Nothing is kept. The link secret is what makes an old link dead |

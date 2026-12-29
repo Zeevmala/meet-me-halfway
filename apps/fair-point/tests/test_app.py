@@ -19,7 +19,7 @@ from fair_point.contract import MAX_BODY_BYTES
 from fair_point.data import RoutingData
 from fair_point.engine import Table
 from fair_point.geo import Points
-from fair_point.keep_out import IN_FORCE, KeepOut
+from fair_point.keep_out import KEEP_OUT, MEETING_AREA, Areas
 
 from .conftest import CAFE_DOOR, ISLAND, SOUTH, WEST
 
@@ -230,24 +230,47 @@ def test_nobody_is_routed_from_where_no_route_may_go(town: RoutingData, path: st
     # B stands on a street of the data, so only the rule can refuse them.
     lon, lat = B["lng"], B["lat"]
     ring = [(lon - 1e-3, lat - 1e-3), (lon + 1e-3, lat - 1e-3), (lon, lat + 1e-3)]
-    closed = KeepOut("here", ((np.array([*ring, ring[0]]),),))
+    closed = Areas("here", ((np.array([*ring, ring[0]]),),))
     client = Client(town)
     question: dict[str, Any] = {"people": [A, B]}
     if path == "/v1/places":
         question["point"] = {"lat": A["lat"], "lng": A["lng"]}
     body = json.dumps(question).encode()
     assert client.call(body, path=path)[0] == 200
-    ground = dataclasses.replace(town.ground, no_routes=closed)
+    ground = dataclasses.replace(
+        town.ground, rules=dataclasses.replace(town.ground.rules, no_routes=closed)
+    )
     client.app = create_app(ground, town.times, town.places, None, TOKEN)
     assert client.call(body, path=path) == (422, {"error": "outside-area", "id": "m2"})
+
+
+@pytest.mark.parametrize("path", ["/v1/fair-point", "/v1/places"])
+@pytest.mark.parametrize("where", [(33.2700, 35.2000), (29.5300, 35.0050), (32.0000, 34.6000)])
+def test_someone_outside_the_covered_area_is_refused_before_any_search(
+    town: RoutingData, path: str, where: tuple[float, float]
+) -> None:
+    class Unasked:
+        def table(self, mode: str, origins: Points, targets: Points) -> Table:
+            raise AssertionError("a search was started")
+
+    # In Lebanon, in Aqaba, and 15 km out at sea.
+    abroad = person(id="m2", lat=where[0], lng=where[1])
+    question: dict[str, Any] = {"people": [A, abroad]}
+    if path == "/v1/places":
+        question["point"] = {"lat": A["lat"], "lng": A["lng"]}
+    client = Client(town)
+    client.app = create_app(town.ground, Unasked(), town.places, None, TOKEN)
+    refused = 422, {"error": "outside-area", "id": "m2"}
+    assert client.call(json.dumps(question).encode(), path=path) == refused
 
 
 def test_health_needs_no_token_and_other_routes_do_not_exist(client: Client) -> None:
     health = {
         "ok": True,
         "dataDate": "2026-12-25",
-        "keepOut": KeepOut.read(IN_FORCE).name,
+        "keepOut": Areas.read(KEEP_OUT).name,
         "noRoutes": "gaza",
+        "meetingArea": Areas.read(MEETING_AREA).name,
     }
     assert client.call(method="GET", path="/healthz", token=None) == (200, health)
     assert client.call(method="POST", path="/healthz")[0] == 405

@@ -19,7 +19,7 @@ import numpy.typing as npt
 from .engine import TravelTimes
 from .fairness import Seconds
 from .geo import LonLat, Points, distances_m
-from .keep_out import KeepOut
+from .keep_out import Rules
 from .place_kinds import EAT, GROUP_OF, KINDS, OUTDOORS, PRACTICAL
 from .place_names import chain_of
 from .search import Person, Settings, everyones_seconds
@@ -80,14 +80,14 @@ class Offer:
 class PlaceBook:
     """The place table, mapped from disk so that worker processes share one copy."""
 
-    def __init__(self, folder: Path, keep_out: KeepOut) -> None:
+    def __init__(self, folder: Path, rules: Rules) -> None:
         """Open the table and leave out every place no meeting point may be at."""
         rows = np.load(folder / PLACES, mmap_mode="r")
         if rows.dtype != ROW:
             raise RuntimeError("the places were built by another version: build the data again")
         doors = np.column_stack([rows["lon"], rows["lat"]])
         stops = np.column_stack([rows["stop_lon"], rows["stop_lat"]])
-        allowed = ~(keep_out.contains(doors) | keep_out.contains(stops))
+        allowed = rules.may_meet(doors) & rules.may_meet(stops)
         self._rows: npt.NDArray[Any] = np.asarray(rows)[allowed]
         self._doors: Points = doors[allowed]
         self._stops: Points = stops[allowed]

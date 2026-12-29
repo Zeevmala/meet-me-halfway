@@ -2,6 +2,7 @@
  * The meeting point through the real Worker and Durable Object, with the fair
  * point service faked at `fetch`, and the link's secret at the front door.
  */
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Snapshot } from "../../src/core/types";
@@ -12,8 +13,10 @@ import {
   join,
   NOTHING_HERE,
   resume,
+  stubFor,
   token,
   turnedAway,
+  type Link,
 } from "./client";
 
 const TEL_AVIV = { lat: 32.0853, lng: 34.7818, accuracyM: 12 };
@@ -103,6 +106,16 @@ async function twoPlaced() {
   dana.client.send({ t: "position", ...TEL_AVIV });
   noa.client.send({ t: "position", ...HAIFA });
   return { link, dana, noa };
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+function timeUntilAlarm(link: Link): Promise<number> {
+  return runInDurableObject(stubFor(link), async (_object, state) => {
+    const alarm = await state.storage.getAlarm();
+    if (alarm === null) throw new Error("no alarm");
+    return alarm - Date.now();
+  });
 }
 
 const hasMeeting = (snapshot: Snapshot) => snapshot.meeting !== null;
@@ -243,7 +256,7 @@ describe("places beside the point", () => {
   it("leave the point alone when the service has none, or doesn't know the question", async () => {
     respondPlaces = () =>
       Response.json({ error: "not-found" }, { status: 404 });
-    const { dana } = await twoPlaced();
+    const { link, dana } = await twoPlaced();
     const first = await dana.client.until(hasMeeting);
     await vi.waitFor(() => expect(askedPlaces).toHaveLength(1));
     const after = await dana.client.until((s) => s.seq > first.seq);
@@ -252,6 +265,66 @@ describe("places beside the point", () => {
     dana.client.send({ t: "position", ...TEL_AVIV });
     await dana.client.until((s) => s.seq > after.seq);
     expect(askedPlaces).toHaveLength(1);
+    // It is no failure, so nobody waits for another try.
+    expect(await timeUntilAlarm(link)).toBeGreaterThan(HOUR_MS);
+  });
+});
+
+describe("a search that failed", () => {
+  const down = () => Response.json({ error: "busy" }, { status: 503 });
+
+  /** Half a minute goes by, and the session's alarm rings. */
+  async function halfAMinuteLater(link: Link): Promise<void> {
+    const later = Date.now() + 31_000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    expect(await runDurableObjectAlarm(stubFor(link))).toBe(true);
+  }
+
+  it("is tried again after half a minute, though nobody says a thing", async () => {
+    respond = down;
+    const { link, dana } = await twoPlaced();
+    const standIn = await dana.client.until(hasMeeting);
+    expect(standIn.meeting).toMatchObject({ basis: "straight-line" });
+    await vi.waitFor(async () =>
+      expect(await timeUntilAlarm(link)).toBeLessThanOrEqual(30_000),
+    );
+    respond = (body) => found(body);
+    await halfAMinuteLater(link);
+    const seen = await dana.client.until(
+      ({ meeting }) =>
+        meeting?.kind === "point" && meeting.basis === "free-flow",
+    );
+    expect(seen.meeting).toMatchObject(POINT);
+    expect(asked).toHaveLength(2);
+    await vi.waitFor(async () =>
+      expect(await timeUntilAlarm(link)).toBeGreaterThan(HOUR_MS),
+    );
+  });
+
+  it("is tried again for the places too, and again if that fails", async () => {
+    respondPlaces = down;
+    const { link, dana } = await twoPlaced();
+    await dana.client.until(hasMeeting);
+    const isArmed = async () =>
+      expect(await timeUntilAlarm(link)).toBeLessThanOrEqual(30_000);
+    await vi.waitFor(isArmed);
+    await halfAMinuteLater(link);
+    expect(askedPlaces).toHaveLength(2);
+    await isArmed();
+    expect(asked).toHaveLength(1);
+  });
+
+  it("waits for the next message when nobody has the page open", async () => {
+    respond = down;
+    const { link, dana, noa } = await twoPlaced();
+    await dana.client.until(hasMeeting);
+    dana.client.drop();
+    noa.client.drop();
+    await vi.waitFor(async () => {
+      await runDurableObjectAlarm(stubFor(link));
+      expect(await timeUntilAlarm(link)).toBeGreaterThan(HOUR_MS);
+    });
+    expect(asked).toHaveLength(1);
   });
 });
 

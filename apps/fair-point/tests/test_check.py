@@ -16,7 +16,7 @@ from fair_point import check, check_closed, check_places
 from fair_point.app import create_app
 from fair_point.build_data import build
 from fair_point.data import RoutingData, open_data
-from fair_point.keep_out import IN_FORCE, KeepOut
+from fair_point.keep_out import Areas, Rules
 from fair_point.search import Person
 
 from .conftest import SIZE, SOUTH, STEP_DEG, TOWN_OVERTURE, WEST
@@ -52,7 +52,7 @@ def closed(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     path.write_text(json.dumps({"type": "FeatureCollection", "features": [area]}), "utf-8")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr("fair_point.build_data.NO_ROUTES", path)
-        patch.setattr("fair_point.data.NO_ROUTES", path)
+        patch.setattr("fair_point.keep_out.NO_ROUTES", path)
         yield
 
 
@@ -65,7 +65,7 @@ def town_folder(closed: None, town_pbf: Path, tmp_path_factory: pytest.TempPathF
 
 @pytest.fixture(scope="module")
 def town(town_folder: Path) -> RoutingData:
-    return open_data(town_folder, KeepOut.read(IN_FORCE))
+    return open_data(town_folder, Rules.in_force())
 
 
 class Quiet(WSGIRequestHandler):
@@ -108,6 +108,7 @@ def test_a_healthy_service_passes_its_lines(
     monkeypatch.setattr(check_places, "SHARE_WITH_NAMED", {})
     monkeypatch.setattr(check_places, "SHARE_TWO_CITIES", 0.0)
     monkeypatch.setattr(check, "KNOWN_WAYS", ())
+    monkeypatch.setattr(check, "MEETINGS", ())
     monkeypatch.setenv("FAIR_POINT_TOKEN", TOKEN)
     out = tmp_path / what
     command = [what, "--url", url, "--data", str(town_folder), "--out", str(out)]
@@ -138,7 +139,10 @@ def test_routes_that_enter_a_closed_area_miss_the_line(
     # The same data judged against a wider area, whose roads were never taken out.
     wide = np.array([(WEST + x, SOUTH + y) for x, y in ((0.01, 0.01), (0.04, 0.01), (0.03, 0.04))])
     ground = dataclasses.replace(
-        town.ground, no_routes=KeepOut("wide", ((np.array([*wide, wide[0]]),),))
+        town.ground,
+        rules=dataclasses.replace(
+            town.ground.rules, no_routes=Areas("wide", ((np.array([*wide, wide[0]]),),))
+        ),
     )
     checks = check_closed.closed_report(dataclasses.replace(town, ground=ground), refuses, 1)
     assert not checks["checks"]["no road inside in the routing data"]

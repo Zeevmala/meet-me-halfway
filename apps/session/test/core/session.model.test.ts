@@ -11,7 +11,7 @@
 import * as fc from "fast-check";
 import { expect, it } from "vitest";
 import { sphericalMiddle } from "../../src/core/geo";
-import { readKeepOut } from "../../src/core/keep-out";
+import { type KeepOut, readKeepOut } from "../../src/core/keep-out";
 import { nameKey } from "../../src/core/protocol";
 import { memberForToken, snapshotOf } from "../../src/core/session";
 import {
@@ -56,7 +56,6 @@ interface ModelMember {
 interface ModelPlace {
   lat: number;
   lng: number;
-  label: string | null;
   /** The listed place it is. */
   venue: string | null;
 }
@@ -137,26 +136,52 @@ const reached = {
   endedForEveryone: 0,
   answerInAnAreaRefused: 0,
   suggestionInAnAreaRefused: 0,
+  suggestionWhileAgreedRefused: 0,
   noStandInWhereItMayNotBe: 0,
+  nothingForSomeoneOutside: 0,
 };
 
-/** In these runs no point may lie west of Greenwich. The poles are left out of it. */
-const WEST = {
+/**
+ * In these runs no point may lie west of Greenwich, the poles left out of it.
+ * South of the equator an area says so, and north of it the covered area ends.
+ */
+const SOUTH_WEST = {
   type: "Polygon",
   coordinates: [
     [
       [-180, -89],
       [0, -89],
-      [0, 89],
-      [-180, 89],
+      [0, 0],
+      [-180, 0],
       [-180, -89],
     ],
   ],
 };
-const KEEP_OUT = readKeepOut({
-  type: "FeatureCollection",
-  features: [{ type: "Feature", properties: {}, geometry: WEST }],
-});
+/** A ring a little larger than the globe, so that its edge is inside. */
+const upTo = (north: number): [number, number][] => [
+  [-181, -91],
+  [181, -91],
+  [181, north],
+  [-181, north],
+  [-181, -91],
+];
+const NORTH_WEST: [number, number][] = [
+  [-180, 0],
+  [0, 0],
+  [0, 89],
+  [-180, 89],
+  [-180, 0],
+];
+const KEEP_OUT: KeepOut = {
+  ...readKeepOut({
+    type: "FeatureCollection",
+    features: [{ type: "Feature", properties: {}, geometry: SOUTH_WEST }],
+  }),
+  within: [[upTo(91), NORTH_WEST]],
+};
+/** Nobody gets a point who stands this far north. */
+const NO_PEOPLE_FROM = 80;
+const NO_PEOPLE: KeepOut = { polygons: [], within: [[upTo(NO_PEOPLE_FROM)]] };
 const inTheWest = (place: { lat: number; lng: number }): boolean =>
   place.lng < 0 && place.lng >= -180 && place.lat >= -89 && place.lat < 89;
 
@@ -306,6 +331,10 @@ function transition(
       }
       return null;
     case "propose": {
+      if (m.destination !== null) {
+        reached.suggestionWhileAgreedRefused += 1;
+        return "stale-proposal";
+      }
       if (inTheWest(message)) {
         reached.suggestionInAnAreaRefused += 1;
         return "stale-proposal";
@@ -333,7 +362,6 @@ function transition(
         by: bound,
         lat: message.lat,
         lng: message.lng,
-        label: message.label ?? null,
         venue: isListed ? listed.id : null,
         timed:
           (isThePoint || isListed) && m.meeting !== null && m.meeting !== "none"
@@ -350,8 +378,8 @@ function transition(
         return "stale-proposal";
       }
       if (m.proposal.by === bound && m.members.size > 1) return "own-proposal";
-      const { lat, lng, label, venue, timed } = m.proposal;
-      m.destination = { lat, lng, label, venue, timed };
+      const { lat, lng, venue, timed } = m.proposal;
+      m.destination = { lat, lng, venue, timed };
       m.proposal = null;
       reached.destinationLocked += 1;
       m.seq += 1;
@@ -490,7 +518,6 @@ function assertAgrees(m: Model, r: Real): void {
           by: state.proposal.by,
           lat: state.proposal.lat,
           lng: state.proposal.lng,
-          label: state.proposal.label,
           venue: state.proposal.venue?.mapsQuery ?? null,
           timed: timedIn(state.proposal.estimate?.times),
         },
@@ -501,7 +528,6 @@ function assertAgrees(m: Model, r: Real): void {
       : {
           lat: state.destination.lat,
           lng: state.destination.lng,
-          label: state.destination.label,
           venue: state.destination.venue?.mapsQuery ?? null,
           timed: timedIn(state.destination.estimate?.times),
         },
@@ -875,6 +901,12 @@ class AnswerCmd implements Cmd {
       reached.answerApplied += 1;
       const held = m.meeting;
       const refused = meeting?.kind === "point" && inTheWest(meeting);
+      if (origins.some(({ lat }) => lat >= NO_PEOPLE_FROM)) {
+        reached.nothingForSomeoneOutside += 1;
+        m.meeting = "none";
+        assertAgrees(m, r);
+        return;
+      }
       if (refused) reached.answerInAnAreaRefused += 1;
       if (meeting?.kind === "point" && !refused) {
         const { lat, lng, basis, times } = meeting;
@@ -984,9 +1016,6 @@ const ctx = fc.oneof(fc.nat({ max: 5 }), fc.nat({ max: CONTEXTS - 1 }));
 const lat = fc.double({ min: -90, max: 90, noNaN: true }).map((x) => x + 0);
 const lng = fc.double({ min: -180, max: 180, noNaN: true }).map((x) => x + 0);
 const accuracyM = fc.double({ min: 0, max: 5000, noNaN: true });
-const label = fc.option(fc.constantFrom("The bench", "Café", "Parking lot"), {
-  nil: undefined,
-});
 
 // Joins mostly come from contexts nobody has seen, so sessions fill up.
 // Rejoins mostly come from such contexts too and mostly aim at the first
@@ -1015,8 +1044,21 @@ function handshake(kind: "join" | "resume" | "rejoin"): fc.Arbitrary<Cmd> {
     );
 }
 
+// Most doubles lie close to zero, so some people are put far off: outside the
+// covered area, or west, which draws the middle by distance there.
 const position: fc.Arbitrary<Cmd> = fc
-  .tuple(index, lat, lng, accuracyM)
+  .tuple(
+    index,
+    fc.oneof(
+      { weight: 9, arbitrary: lat },
+      { weight: 1, arbitrary: fc.constant(85) },
+    ),
+    fc.oneof(
+      { weight: 4, arbitrary: lng },
+      { weight: 1, arbitrary: fc.constant(-120) },
+    ),
+    accuracyM,
+  )
   .map(
     ([c, la, ln, acc]) =>
       new MessageCmd(
@@ -1140,15 +1182,14 @@ const commands: fc.Arbitrary<Cmd>[] = [
   ),
   modeChange,
   ...[0, 1].map(() =>
-    fc.tuple(index, lat, lng, label).map(
-      ([c, la, ln, text]) =>
+    fc.tuple(index, lat, lng).map(
+      ([c, la, ln]) =>
         new MessageCmd(
           c,
           () => ({
             t: "propose",
             lat: la,
             lng: ln,
-            ...(text === undefined ? {} : { label: text }),
           }),
           "propose",
         ),
@@ -1207,7 +1248,7 @@ function setup(): { model: Model; real: Real } {
       seq: 0,
       elapsed: 0,
     },
-    real: { sim: new Sim("ABCDEF", KEEP_OUT) },
+    real: { sim: new Sim("ABCDEF", KEEP_OUT, NO_PEOPLE) },
   };
 }
 

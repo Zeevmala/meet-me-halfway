@@ -1,5 +1,8 @@
 # Meet Me Halfway — Project Plan
 
+This is about the live app, `apps/web`. The rebuild is planned in
+[`docs/designs`](docs/designs).
+
 ## v1 MVP Status
 
 | Phase | Status | Tests |

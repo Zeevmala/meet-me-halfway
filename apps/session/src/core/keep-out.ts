@@ -1,5 +1,6 @@
 /**
- * The areas no meeting point may lie in: the owner's rule of 2026-12-27.
+ * The areas no meeting point may lie in: the owner's rule of 2026-12-27, and
+ * everything outside the covered area.
  *
  * Which areas those are is the file's business and not this module's. The file
  * belongs to the fair point service, which keeps its own points out of the
@@ -13,8 +14,12 @@ import type { LatLng } from "./geo";
 type Position = readonly [lng: number, lat: number];
 type Ring = readonly Position[];
 
+type Polygons = readonly (readonly Ring[])[];
+
 export interface KeepOut {
-  readonly polygons: readonly (readonly Ring[])[];
+  readonly polygons: Polygons;
+  /** When given, everywhere outside these is kept out of as well. */
+  readonly within?: Polygons;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -75,6 +80,15 @@ export function readKeepOut(value: unknown): KeepOut {
   return { polygons };
 }
 
+/**
+ * What may lie nowhere but in the areas of one file, and there not in those of
+ * another. Neither file says enough alone: the covered area has the kept-out
+ * ones in it.
+ */
+export function readCovered(within: unknown, keepOut: unknown): KeepOut {
+  return { ...readKeepOut(keepOut), within: readKeepOut(within).polygons };
+}
+
 /** Even-odd ray casting over all rings together, so a hole counts as outside. */
 function holds(rings: readonly Ring[], { lat, lng }: LatLng): boolean {
   let inside = false;
@@ -91,7 +105,11 @@ function holds(rings: readonly Ring[], { lat, lng }: LatLng): boolean {
   return inside;
 }
 
-/** Whether a place lies in an area no meeting point may lie in. */
-export function isKeptOut(keepOut: KeepOut, place: LatLng): boolean {
-  return keepOut.polygons.some((rings) => holds(rings, place));
+/** Whether a place lies in an area to keep out of, or outside the one to stay in. */
+export function isKeptOut(
+  { polygons, within }: KeepOut,
+  place: LatLng,
+): boolean {
+  const isIn = (areas: Polygons) => areas.some((rings) => holds(rings, place));
+  return isIn(polygons) || (within !== undefined && !isIn(within));
 }

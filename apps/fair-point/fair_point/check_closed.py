@@ -15,7 +15,7 @@ from .closed_roads import enters
 from .data import RoutingData
 from .engine import PROFILES
 from .geo import METRES_PER_DEGREE_LAT, Points, distances_m
-from .keep_out import KeepOut
+from .keep_out import Areas
 from .search import Person
 
 PAIRS = 40
@@ -27,7 +27,7 @@ _CHUNK = 2_000
 Ask = Callable[[tuple[Person, Person]], tuple[int, Mapping[str, Any]]]
 
 
-def _roads_inside(data: RoutingData, closed: KeepOut, streets_inside: Points) -> dict[str, int]:
+def _roads_inside(data: RoutingData, closed: Areas, streets_inside: Points) -> dict[str, int]:
     """For every street point in the areas, by mode: how many get a road that is in them.
 
     The street points are one per 100 m and come from the whole map, so a road left in the
@@ -43,7 +43,7 @@ def _roads_inside(data: RoutingData, closed: KeepOut, streets_inside: Points) ->
     return found
 
 
-def _pairs_across(streets: Points, closed: KeepOut, chance: random.Random) -> list[Points]:
+def _pairs_across(streets: Points, closed: Areas, chance: random.Random) -> list[Points]:
     """Pairs of places outside the areas with a part of them on the straight line between."""
     edge = np.concatenate([rings[0] for rings in closed.polygons])
     reach = WITHIN_M / METRES_PER_DEGREE_LAT
@@ -66,7 +66,7 @@ def _pairs_across(streets: Points, closed: KeepOut, chance: random.Random) -> li
 def closed_report(data: RoutingData, ask: Ask, seed: int) -> dict[str, Any]:
     """What the routing data, its routes and the service do about the areas."""
     chance = random.Random(seed)
-    closed, streets = data.ground.no_routes, np.asarray(data.street_points)
+    closed, streets = data.ground.rules.no_routes, np.asarray(data.street_points)
     is_inside = closed.contains(streets)
     inside, open_streets = streets[is_inside], streets[~is_inside]
     routed: dict[str, int] = dict.fromkeys(PROFILES, 0)

@@ -19,7 +19,7 @@ import numpy as np
 import osmium
 
 from .geo import METRES_PER_DEGREE_LAT, LonLat, Points
-from .keep_out import KeepOut
+from .keep_out import Areas
 
 ROUTABLE = (
     "highway",
@@ -65,12 +65,12 @@ def _with_steps(line: Points) -> tuple[Points, np.ndarray[tuple[int], np.dtype[n
     return line[piece] + delta[piece] * share[:, None], piece
 
 
-def enters(line: Points, closed: KeepOut) -> bool:
+def enters(line: Points, closed: Areas) -> bool:
     """Whether a line goes into a closed area anywhere."""
     return bool(closed.contains(_with_steps(line)[0]).any())
 
 
-def open_parts(line: Points, closed: KeepOut) -> list[slice]:
+def open_parts(line: Points, closed: Areas) -> list[slice]:
     """The runs of a line's positions that are joined without entering a closed area."""
     if len(line) < 2:
         return []
@@ -88,14 +88,14 @@ def open_parts(line: Points, closed: KeepOut) -> list[slice]:
     return parts
 
 
-def _box(closed: KeepOut) -> tuple[LonLat, LonLat]:
+def _box(closed: Areas) -> tuple[LonLat, LonLat]:
     corners = np.concatenate([rings[0] for rings in closed.polygons])
     west, south = corners.min(axis=0)
     east, north = corners.max(axis=0)
     return (float(west), float(south)), (float(east), float(north))
 
 
-def _roads_to_cut(pbf: Path, closed: KeepOut) -> dict[int, list[list[int]]]:
+def _roads_to_cut(pbf: Path, closed: Areas) -> dict[int, list[list[int]]]:
     """The node ids of what stays of every way that reaches into a closed area."""
     (west, south), (east, north) = _box(closed)
     ways = (
@@ -121,7 +121,7 @@ def _roads_to_cut(pbf: Path, closed: KeepOut) -> dict[int, list[list[int]]]:
     return kept
 
 
-def open_roads(pbf: Path, out: Path, closed: KeepOut) -> Cut:
+def open_roads(pbf: Path, out: Path, closed: Areas) -> Cut:
     """Write the extract again without what lies in the closed areas.
 
     Everything that does not reach into one is copied as it is.
