@@ -321,7 +321,11 @@ export class SessionObject extends DurableObject {
       ({ ws, attachment }) =>
         !attachment.stranger && this.heardAt(ws, attachment) >= since,
     );
-    return isWatched ? (searchDueAt(state) ?? placesDueAt(state)) : null;
+    if (!isWatched) return null;
+    const due = [searchDueAt(state), placesDueAt(state)].filter(
+      (at) => at !== null,
+    );
+    return due.length === 0 ? null : Math.min(...due);
   }
 
   /** Set the object's one alarm: to the session's end, or sooner to the next try. */

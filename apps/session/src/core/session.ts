@@ -681,24 +681,27 @@ function act(
   conn: string,
   member: Member,
   msg: Action,
-  { now, keepOut }: StepEnv,
+  { now, keepOut, noPeople }: StepEnv,
 ): Output {
   const { state, bindings } = live;
   switch (msg.t) {
-    case "position":
-      return changed(
-        replaceMember(state, {
-          ...member,
-          position: {
-            lat: msg.lat,
-            lng: msg.lng,
-            accuracyM: msg.accuracyM,
-            at: now,
-          },
-        }),
-        bindings,
-        now,
-      );
+    case "position": {
+      const next = replaceMember(state, {
+        ...member,
+        position: {
+          lat: msg.lat,
+          lng: msg.lng,
+          accuracyM: msg.accuracyM,
+          at: now,
+        },
+      });
+      // Back inside the covered area: one step is enough to look afresh.
+      const isBack =
+        member.position !== null &&
+        isKeptOut(noPeople, member.position) &&
+        !isKeptOut(noPeople, msg);
+      return changed(isBack ? { ...next, asked: null } : next, bindings, now);
+    }
     case "stopSharing":
       if (member.position === null) return unchanged(live);
       return changed(

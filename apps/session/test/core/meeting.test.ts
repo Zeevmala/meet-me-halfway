@@ -434,6 +434,20 @@ describe("where no meeting point may be", () => {
     expect(stateOf(sim).meeting).toMatchObject({ basis: "straight-line" });
   });
 
+  it("looks afresh as soon as someone is back inside, however short the step", () => {
+    const sim = placed();
+    sim.noPeople = between(32.9, 33);
+    sim.send("b", { t: "position", ...HAIFA, lat: 32.90001 });
+    ask(sim, null);
+    expect(stateOf(sim).meeting).toMatchObject({ reason: "outside-area" });
+    sim.send("b", { t: "position", ...HAIFA, lat: 32.90002 });
+    expect(wanted(sim)).toBeNull();
+    // CRS: WGS84. About two metres to the south.
+    sim.send("b", { t: "position", ...HAIFA, lat: 32.89999 });
+    ask(sim, found());
+    expect(stateOf(sim).meeting).toEqual(found());
+  });
+
   it("forgets one that was agreed, somebody's own place included", () => {
     const point = found();
     if (point.kind !== "point") throw new Error("not a point");

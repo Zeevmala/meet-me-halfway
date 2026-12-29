@@ -38,7 +38,7 @@ npm test               # both
 npm run format:check   # prettier
 ```
 
-To use a fair point service locally, put `FAIR_POINT_URL` and `FAIR_POINT_TOKEN` in `.dev.vars` (ignored by git). The address has to be https, or http on `localhost`. Without them the session shows the middle by distance, labelled as that.
+To use a fair point service locally, put `FAIR_POINT_URL` and `FAIR_POINT_TOKEN` in `.dev.vars` (ignored by git). The address has to be https, or http on `localhost`. Check its path too: a 404 to the question about places is taken for a service without places. Without them the session shows the middle by distance, labelled as that.
 
 Compatibility: to add or upgrade a dependency use npm 11 (`npx npm@11 install`). npm 10 fails while resolving this tree (`Cannot read properties of null (reading 'edgesOut')`); `npm ci` works with either.
 

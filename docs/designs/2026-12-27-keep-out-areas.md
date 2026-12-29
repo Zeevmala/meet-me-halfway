@@ -24,7 +24,7 @@ The rule covers the times and the choice of the point. The way there is shown by
 
 ## Inside Israel and on land (added 2026-12-28)
 
-The first full review found that only the West Bank and Gaza were excluded, so a point could lie abroad or in water. The owner was offered "a rule that keeps midpoints inside Israel and on land" and answered "Prepare the fixes" (2026-12-28). It adds to the rules above and changes none of them.
+The first full review found that only the West Bank and Gaza were excluded, so a point could lie abroad or in water. This rule closes that. It is a proposal prepared for the owner, and only merging it approves it. It adds to the rules above and changes none of them.
 
 Let M be the covered land. Every point, every suggested place and its stop lie in M and outside K. A `current` outside M is dropped.
 
