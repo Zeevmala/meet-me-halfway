@@ -89,7 +89,7 @@ describe("the phone's location", () => {
     expect(sent).toHaveLength(3);
   });
 
-  it("is sent no more often from a page nobody sees, and not at all when still", () => {
+  it("is sent no more often from a page nobody sees, and not every few seconds when still", () => {
     locator.start();
     phone.fix(HOME);
     locator.hide();

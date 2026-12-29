@@ -1,8 +1,9 @@
 """Where people may meet and where they may stand: areas read from files, and the ground left.
 
-The owner's rules: the midpoint must never land on the West Bank or Gaza (2026-12-27), no route
-enters Gaza (2026-12-28), and midpoints stay inside Israel and on land (2026-12-28). Which lines
-that means is the files' business and not this module's. The files beside it are in force;
+The owner's rules: the midpoint must never land on the West Bank or Gaza (2026-12-27), and no
+route enters Gaza (2026-12-28). A third was proposed in the change that added it and approved by
+merging that: midpoints stay inside Israel and on land. Which lines all this means is the files'
+business and not this module's. The files beside it are in force;
 replacing one is the whole change. Without valid files nothing starts.
 
 CRS: the files are WGS84 (EPSG:4326), longitude first, as GeoJSON always is. A point is tested
