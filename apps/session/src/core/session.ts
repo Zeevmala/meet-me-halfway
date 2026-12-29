@@ -695,12 +695,11 @@ function act(
           at: now,
         },
       });
-      // Back inside the covered area: one step is enough to look afresh.
-      const isBack =
+      // In or out of the covered area: one step is enough to look afresh.
+      const isAcross =
         member.position !== null &&
-        isKeptOut(noPeople, member.position) &&
-        !isKeptOut(noPeople, msg);
-      return changed(isBack ? { ...next, asked: null } : next, bindings, now);
+        isKeptOut(noPeople, member.position) !== isKeptOut(noPeople, msg);
+      return changed(isAcross ? { ...next, asked: null } : next, bindings, now);
     }
     case "stopSharing":
       if (member.position === null) return unchanged(live);

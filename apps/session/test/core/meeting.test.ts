@@ -434,7 +434,7 @@ describe("where no meeting point may be", () => {
     expect(stateOf(sim).meeting).toMatchObject({ basis: "straight-line" });
   });
 
-  it("looks afresh as soon as someone is back inside, however short the step", () => {
+  it("looks afresh as soon as someone steps in or out, however short the step", () => {
     const sim = placed();
     sim.noPeople = between(32.9, 33);
     sim.send("b", { t: "position", ...HAIFA, lat: 32.90001 });
@@ -446,6 +446,9 @@ describe("where no meeting point may be", () => {
     sim.send("b", { t: "position", ...HAIFA, lat: 32.89999 });
     ask(sim, found());
     expect(stateOf(sim).meeting).toEqual(found());
+    sim.send("b", { t: "position", ...HAIFA, lat: 32.90001 });
+    ask(sim, found());
+    expect(stateOf(sim).meeting).toMatchObject({ reason: "outside-area" });
   });
 
   it("forgets one that was agreed, somebody's own place included", () => {

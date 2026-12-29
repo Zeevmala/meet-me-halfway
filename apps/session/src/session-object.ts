@@ -330,11 +330,11 @@ export class SessionObject extends DurableObject {
 
   /** Set the object's one alarm: to the session's end, or sooner to the next try. */
   private async setTimer(): Promise<void> {
-    const now = await this.ctx.storage.getAlarm();
+    const armed = await this.ctx.storage.getAlarm();
     const { state } = this.runtime;
     if (state === null) return;
     const at = Math.min(state.expiresAt, this.retryAt(state) ?? Infinity);
-    if (at !== now) await this.ctx.storage.setAlarm(at);
+    if (at !== armed) await this.ctx.storage.setAlarm(at);
   }
 
   /**
