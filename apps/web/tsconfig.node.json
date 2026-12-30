@@ -23,6 +23,7 @@
     "e2e",
     "e2e-live",
     "src/lib/register-sw.test.ts",
+    "src/features/live-midpoint/styles/live-midpoint.contrast.test.ts",
     "vite.config.ts",
     "sw-cache-bust.ts",
     "vitest.rules.config.ts",
