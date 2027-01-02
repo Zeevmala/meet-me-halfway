@@ -17,10 +17,10 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.13.2",
-    "@cloudflare/workers-types": "5.20261217.1",
+    "@cloudflare/workers-types": "5.20261227.1",
     "fast-check": "5.0.1",
     "prettier": "3.10.3",
-    "typescript": "6.0.3",
+    "typescript": "7.1.2",
     "vitest": "5.1.2",
     "wrangler": "4.177.0"
   }
